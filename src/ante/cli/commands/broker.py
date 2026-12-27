@@ -58,10 +58,7 @@ async def _get_broker(
     reconcile: bool = False,
     before_connect: Callable[[Any], None] | None = None,
 ) -> tuple[Any, Any]:
-    """브로커 어댑터와 db(Config 기반이면 None) 획득. 받은 db는 호출자가 close.
-
-    ``before_connect`` 는 계좌를 읽은 뒤 증권사에 연결하기 전에 계좌 서비스를 받는다.
-    """
+    """브로커 어댑터와 db(Config 기반이면 None) 획득. 받은 db는 호출자가 close."""
     if account_id:
         account_service, db = await _create_account_service()
         try:

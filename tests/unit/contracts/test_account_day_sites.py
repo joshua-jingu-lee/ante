@@ -154,7 +154,7 @@ ORIGINS = Counter(
         (TRADES, "_day_conditions", "_day_edges <- to_day, zones.of(account_id)"): 1,
         (TRADES, "_day_conditions", "_day_edges <- to_day, zones.of(known)"): 1,
         (TRADES, "_day_conditions", "_day_edges <- to_day, day_zone(None)"): 1,
-        (TRADES, "get_trades", "zones.of(row['account_id'])"): 1,
+        (TRADES, "_warn_missing_accounts", "zones.of(row['account_id'])"): 1,
         # 자산의 조회의 오늘
         (f"{CLI}treasury.py", "_latest_today", "zones.of(t.account_id)"): 1,
         (f"{CLI}treasury.py", "_latest_today", "day_zone(None)"): 1,

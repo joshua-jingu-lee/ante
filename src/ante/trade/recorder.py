@@ -44,12 +44,14 @@ def _day_edges(
 
 
 def _day_conditions(
-    zones: StoredDayZones,
+    zones: StoredDayZones | None,
     account_id: str | None,
     from_day: date | None,
     to_day: date | None,
 ) -> tuple[list[str], list[str]]:
     """날짜의 조건과 인자. 경계가 한국 시각과 다른 계좌는 계좌마다 따로 거른다."""
+    if zones is None:
+        return [], []
     if account_id in zones.known:
         edges = _day_edges(from_day, to_day, zones.of(account_id))
         return [text for text, _ in edges], [value for _, value in edges]
@@ -72,6 +74,17 @@ def _day_conditions(
         parts.append(f"(account_id {negation}IN ({slots}) AND {texts})")
         params += [*names, *(value for _, value in edges)]
     return [f"({' OR '.join(parts)})"], params
+
+
+def _warn_missing_accounts(
+    zones: StoredDayZones | None, rows: list[dict[str, Any]]
+) -> None:
+    """날짜로 거른 조회가 돌려줄 행에 계좌의 행이 없는 것이 있으면 알린다."""
+    if zones is None:
+        return
+    for row in rows:
+        zones.of(row["account_id"])
+    zones.warn_missing()
 
 
 TRADE_SCHEMA = """
@@ -382,6 +395,10 @@ class TradeRecorder:
             ),
         )
 
+    async def _zones_of_days(self, *days: date | None) -> StoredDayZones | None:
+        """날짜를 하나라도 받았으면 계좌마다의 하루의 시간대를 읽는다."""
+        return await StoredDayZones.read(self._db) if any(days) else None
+
     async def get_trades(
         self,
         account_id: str | None = None,
@@ -442,14 +459,10 @@ class TradeRecorder:
         if to_date:
             conditions.append("timestamp <= ?")
             params.append(_stored_form(to_date))
-        zones: StoredDayZones | None = None
-        if from_day or to_day:
-            zones = await StoredDayZones.read(self._db)
-            texts, values = _day_conditions(
-                zones, validated_account_id, from_day, to_day
-            )
-            conditions += texts
-            params += values
+        zones = await self._zones_of_days(from_day, to_day)
+        texts, values = _day_conditions(zones, validated_account_id, from_day, to_day)
+        conditions += texts
+        params += values
 
         where = " AND ".join(conditions)
         query = f"""SELECT * FROM trades
@@ -459,10 +472,7 @@ class TradeRecorder:
         params.extend([limit, offset])
 
         rows = await self._db.fetch_all(query, tuple(params))
-        if zones is not None:
-            for row in rows:
-                zones.of(row["account_id"])
-            zones.warn_missing()
+        _warn_missing_accounts(zones, rows)
         return self._rows_to_records(rows, context="get_trades")
 
     @classmethod
