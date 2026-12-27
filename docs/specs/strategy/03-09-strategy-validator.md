@@ -35,7 +35,7 @@
 6. **금지된 최상위 코드** — import, 클래스/함수 정의, 리터럴 상수 할당, docstring 외의 최상위 실행 코드 차단 (에러). `"Forbidden top-level code at line {lineno}: {NodeType}"` 의 AST 노드 타입명·라인은 actionable 계약이다.
 7. **위험 패턴 경고** — 현재 경고로 분류되는 위험 패턴 없음. `open()` 파일 접근 호출은 보안 강화 결정에 따라 #5(금지된 내장 함수 호출)로 승격되어 **에러**로 차단한다. `_find_dangerous_patterns()`는 현재 빈 경고 목록을 반환하며, 향후 로드는 허용하되 알릴 위험 패턴이 생기면 이 항목에 추가한다.
 8. **exchange 유효성 검증** — `meta.exchange` 값이 유효한 거래소 코드인지 검증 (에러). 유효 값: `VALID_EXCHANGES = {"KRX", "NYSE", "NASDAQ", "AMEX", "TEST", "US", "*"}`. `"Invalid exchange value: '{value}'. Valid values: ..."` 의 exchange 식별자는 actionable 계약이다.
-9. **symbols와 exchange 일관성 경고** — `symbols`가 명시된 경우, 심볼 형식이 exchange와 맞는지 경고 표시. 예: KRX 전략에 `"AAPL"`은 KRX 종목코드 형식이 아님 (경고)
+9. **symbols와 exchange 일관성 경고** — `symbols`가 명시된 경우, 심볼 형식이 exchange와 맞는지 경고 표시. 예: KRX 전략에 `"AAPL"`은 KRX 종목코드 형식이 아니고, US 전략에 `"BRK/B"`는 US 종목코드 형식이 아님 (경고)
 10. **이름·버전 형식** — `StrategyValidator(check_meta_format=True)` 로 만든 검증기만 본다(기본 거짓 — 그 검증기의 `validate()`·`read_and_validate()` 모두에 적용된다). 켜는 곳은 `ante strategy validate`·`ante strategy submit` 둘이다 — 백테스트(`BacktestService.run`)와 기존 등록의 이행은 켜지 않고, 봇 복원·결재·배정은 검증기를 부르지 않는다. 이미 등록된 전략(이행·복원·배정)과 백테스트에는 이 형식 검사를 적용하지 않는다. `meta` 의 마지막 `StrategyMeta(...)` 할당에서 이름(위치 인자 0 또는 `name=`)·버전(위치 인자 1 또는 `version=`)을 리터럴 상수나 모듈 문자열 상수로 읽을 수 있을 때만 [03-01](03-01-strategy-interface.md#strategymeta-핵심-필드) 의 형식으로 본다(에러). 정적으로 읽지 못한 값(식·변수)은 이 검사가 건너뛴다 — `validate` 는 그 값을 보지 못하고, `submit` 은 로드 뒤 등록 직전의 값으로 한 번 더 본다([03-11](03-11-registration-flow.md)). 값은 문자열 타입 그 자체(`str` 의 하위 클래스가 아닌 것)만 받는다. 메시지는 어느 필드(이름·버전)인지만 알리는 고정 문구이고 값을 싣지 않는다.
 
 > canonical exchange 계약 SSOT: [core.md `## Canonical Exchange Vocabulary`](../core/core.md#canonical-exchange-vocabulary).
