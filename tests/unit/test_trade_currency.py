@@ -527,13 +527,38 @@ async def money_and_rows(path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
         return books, [tuple(dict(row).values()) for row in rows]
 
 
+UNREADABLE: dict[str, Any] = {
+    "raises": RuntimeError("market cannot be read"),
+    "none": None,
+    "another object": object(),
+    "plain tuple": ("US", "USD"),
+    "currency none": ("US", None),
+    "currency blank": ("US", ""),
+    "currency spaces": ("US", " "),
+    "currency number": ("US", 840),
+    "exchange none": (None, "USD"),
+    "exchange blank": ("", "USD"),
+    "exchange number": (1, "USD"),
+}
+"시장을 읽는 함수의 틀린 답. ``plain tuple`` 이 아닌 짝은 ``Market`` 으로 감싼다."
+
+
+@pytest.mark.parametrize("answer", list(UNREADABLE))
 async def test_everything_is_recorded_while_the_market_cannot_be_read(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    answer: str,
 ) -> None:
-    """시장을 읽는 호출이 예외를 낸다. 장부는 같고 행은 대체의 통화와 경고 한 줄이다."""
+    """예외도 꼴이 틀린 답도 같다. 장부는 같고 행은 대체의 통화와 경고 한 줄이다."""
 
     def broken(_: Any, account_id: str) -> Any:
-        raise RuntimeError("market cannot be read")
+        given = UNREADABLE[answer]
+        if isinstance(given, Exception):
+            raise given
+        if isinstance(given, tuple) and answer != "plain tuple":
+            return presets.Market(*given)
+        return given
 
     # 틀의 실전 주문은 거래소를 싣지 않아 이벤트의 기본값이다
     carried = [("filled", "KRX"), ("filled", "US"), ("rejected", "US")]

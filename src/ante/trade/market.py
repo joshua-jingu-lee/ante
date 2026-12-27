@@ -11,12 +11,18 @@ logger = logging.getLogger(__name__)
 
 
 def market_or_default(read: Callable[[str], Market], account_id: str) -> Market:
-    """``read`` 가 답한 시장. 예외면 경고하고 메모리에 없는 계좌의 것으로 답한다.
+    """``read`` 가 답한 시장. 읽지 못하면 경고하고 메모리에 없는 계좌의 것으로 답한다.
 
+    예외도, 두 칸이 빈 글이 아닌 문자열인 ``Market`` 이 아닌 답도 읽지 못한 것이다.
     통화를 읽지 못해도 난 체결의 반영은 나아가야 하므로 예외를 올리지 않는다.
     """
     try:
-        return read(account_id)
+        found = read(account_id)
+        if isinstance(found, Market) and all(
+            isinstance(value, str) and value.strip() for value in found
+        ):
+            return found
+        raise TypeError(f"계좌의 시장이 아니다: {found!r}")
     except Exception:
         market = account_market(None)
         logger.warning(
