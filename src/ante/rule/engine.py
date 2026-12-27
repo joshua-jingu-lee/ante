@@ -730,6 +730,14 @@ class RuleEngine:
 
         return result, failure
 
+    def _exposure_inputs(
+        self, side: str, treasury_data: dict[str, float]
+    ) -> tuple[float, float, str]:
+        """새 주문의 (총 노출, 총 자산, 판정할 수 없는 까닭). 매도는 요약의 값이다."""
+        if side == "sell":
+            return treasury_data["total_exposure"], treasury_data["total_asset"], ""
+        return self._treasury.get_exposure_inputs()  # type: ignore[union-attr]
+
     def _warn_if_daily_loss_skipped(self, snapshot: dict[str, Any] | None) -> None:
         """분모가 없거나 비양수·비유한이면, 켜진 일일 손실 규칙이 있을 때만 경고한다."""
         value = None if snapshot is None else snapshot.get("total_asset")
@@ -1424,6 +1432,9 @@ class RuleEngine:
             )
             return
 
+        total_exposure, total_asset, exposure_unavailable = self._exposure_inputs(
+            event.side, treasury_data
+        )
         context = RuleContext(
             bot_id=event.bot_id,
             account_id=self._account_id,
@@ -1441,8 +1452,9 @@ class RuleEngine:
             daily_pnl=daily_pnl,
             total_pnl=treasury_data["total_pnl"],
             prev_day_total_asset=treasury_data["prev_day_total_asset"],
-            total_asset=treasury_data["total_asset"],
-            total_exposure=treasury_data["total_exposure"],
+            total_asset=total_asset,
+            total_exposure=total_exposure,
+            exposure_unavailable=exposure_unavailable,
             bot_allocated_budget=treasury_data["bot_allocated_budget"],
             trading_hours_start=account.trading_hours_start,
             trading_hours_end=account.trading_hours_end,

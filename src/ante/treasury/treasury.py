@@ -12,7 +12,7 @@ from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, Final, Literal, TypeGuard
+from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, TypeGuard
 
 from ante.account.scoping import InvalidAccountIdError, require_account_id
 from ante.broker.exceptions import IncompleteListError
@@ -20,9 +20,10 @@ from ante.core import clock
 from ante.core.amounts import movable, slack
 from ante.core.database import DatabaseError
 from ante.core.money import money, plain_money
+from ante.core.notice_interval import NoticeInterval
 from ante.core.price import SYNCED_PRICE_MISSING, SYNCED_PRICE_STALE, is_valid_price
 from ante.core.uncancelled import run_to_end
-from ante.eventbus.events import OrderValidatedEvent
+from ante.eventbus.events import NotificationEvent, OrderValidatedEvent
 from ante.treasury.exceptions import (
     BotNotStoppedError,
     DuplicateReservationError,
@@ -192,6 +193,19 @@ def _sums(budget: BotBudget) -> tuple[float, float, float]:
     return budget.allocated, budget.spent, budget.returned
 
 
+class ExposureInputs(NamedTuple):
+    """매수의 총 노출의 입력. ``unavailable`` 이 비지 않으면 판정할 수 없는 까닭이다."""
+
+    total_exposure: float
+    total_asset: float
+    unavailable: str = ""
+
+
+_WholeSync = tuple[float, datetime, float, float, float, tuple[float, float] | None]
+"""외부 평가액과 같은 동기화의 짝: 진입의 단조 시각과 벽시계 시각, 총 자산, 보유
+평가액, 매입액, 끝까지 오지 않은 보유이면 Ante의 포지션만의 (평가액, 매입액)."""
+
+
 _OPEN_ORDER_STATUSES: frozenset[str] = frozenset({"open", "partially_filled"})
 _EXPIRED_ORDER_STATUS = "expired"
 BOT_DELETING_STATUS: Final = "deleting"
@@ -259,6 +273,9 @@ class Treasury:
         self._sync_interval_seconds: object = None
         self._synced_prices: dict[str, tuple[float, float]] = {}
         self._sync_coverage: tuple[float, datetime, frozenset[str]] | None = None
+        self._whole_sync: _WholeSync | None = None
+        self._overdue_told = NoticeInterval()
+        self._overdue_notified = False
 
         self._account_number: str = ""
         self._is_demo_trading: bool = False
@@ -1852,8 +1869,10 @@ class Treasury:
         price_resolver: Callable[[str], Awaitable[float]] | None = None,
     ) -> None:
         """주기적 잔고 동기화 루프."""
+        started = clock.monotonic()
         try:
             while True:
+                whole = self._whole_sync
                 try:
                     if trading_mode == "virtual":
                         await self._do_sync_virtual(position_history, price_resolver)
@@ -1872,10 +1891,96 @@ class Treasury:
                         self._account_id,
                         exc_info=True,
                     )
+                if trading_mode != "virtual":
+                    await self._tell_sync_health(
+                        started, renewed=self._whole_sync is not whole
+                    )
                 await self._release_expired_reservations()
                 await asyncio.sleep(interval_seconds)
         except asyncio.CancelledError:
             raise
+
+    async def _tell_sync_health(self, started: float, *, renewed: bool) -> None:
+        """이어진 실패와, 알린 뒤 새 짝이 온 회복을 알린다. 실패는 로그로만 남긴다."""
+        whole = self._whole_sync
+        since = started if whole is None else max(started, whole[0])
+        try:
+            if self._sync_overdue(since):
+                with self._overdue_told.claim((self._account_id,)) as due:
+                    if due:
+                        await self._eventbus.publish(self._overdue_notice(whole))
+                        self._overdue_notified = True
+            elif renewed and self._overdue_notified:
+                await self._eventbus.publish(
+                    NotificationEvent(
+                        level="info",
+                        title="잔고 동기화 회복",
+                        message=f"계좌 `{self._account_id}`",
+                        category="system",
+                    )
+                )
+                self._overdue_notified = False
+                self._overdue_told = NoticeInterval()
+        except Exception:
+            logger.exception("잔고 동기화의 알림 실패: account=%s", self._account_id)
+
+    def _overdue_notice(self, whole: _WholeSync | None) -> NotificationEvent:
+        """온전한 동기화가 기한 넘게 없다는 알림."""
+        last = (
+            "서버를 띄운 뒤 없음"
+            if whole is None
+            else whole[1].isoformat(timespec="seconds")
+        )
+        return NotificationEvent(
+            level="error",
+            title="잔고 동기화가 이어서 실패 — 직접 확인 필요",
+            message=(
+                f"계좌 `{self._account_id}`\n"
+                f"마지막 온전한 동기화: {last}\n"
+                "총 노출 한도나 미실현 손실 한도를 켠 봇의 매수가 거부됩니다. "
+                "매도는 나갑니다. 증권사 앱에서 계좌를 확인하세요."
+            ),
+            category="system",
+        )
+
+    def _sync_overdue(self, since: float) -> bool | None:
+        """그 단조 시각에서 동기화의 기한이 지났는지. 주기가 불량이면 ``None``."""
+        interval = self._sync_interval_seconds
+        if not _is_positive_finite(interval):
+            return None
+        return clock.monotonic() - since > 2 * float(interval)
+
+    def get_exposure_inputs(self) -> ExposureInputs:
+        """매수의 총 노출의 판정에 쓸 값을 동기 조회한다.
+
+        실전은 지금의 합계와 마지막 온전한 동기화의 합계 가운데 더 막는 쪽을
+        항목마다 고른다. 그 동기화가 없거나 진입에서 동기화의 기한이 지났거나 값이
+        유한하지 않으면 까닭을 채운다. 가상은 요약의 값 그대로다.
+        """
+        external = self._external_eval_amount
+        exposure = self._eval_amount - external
+        total = self._total_evaluation
+        if not self._is_live():
+            return ExposureInputs(exposure, total)
+        whole = self._whole_sync
+        if whole is None:
+            return ExposureInputs(
+                exposure, total, "no complete balance sync since startup"
+            )
+        entered, _, whole_total, whole_eval, _, _ = whole
+        if self._sync_overdue(entered) is not False:
+            return ExposureInputs(
+                exposure,
+                total,
+                "no complete balance sync within twice the sync interval",
+            )
+        paired = whole_eval - external
+        totals = (total, whole_total)
+        if not all(_is_finite_number(v) for v in (exposure, paired, *totals)):
+            return ExposureInputs(exposure, total, "balance amounts are not finite")
+        return ExposureInputs(
+            max(exposure, paired), min((t for t in totals if t > 0), default=total)
+        )
 
     def get_synced_price(self, symbol: str) -> tuple[float | None, str | None]:
         """잔고 동기화가 받은 그 종목의 현재가를 동기 조회한다.
@@ -1885,14 +1990,14 @@ class Treasury:
         ``2 × interval_seconds``를 넘으면 낡았다. ``start_sync`` 전이거나
         보관한 주기가 유한한 양수가 아니면 늘 ``SYNCED_PRICE_MISSING``이다.
         """
-        interval = self._sync_interval_seconds
-        if not _is_positive_finite(interval):
-            return None, SYNCED_PRICE_MISSING
         entry = self._synced_prices.get(symbol)
         if entry is None:
             return None, SYNCED_PRICE_MISSING
         price, received_at = entry
-        if clock.monotonic() - received_at > 2 * float(interval):
+        overdue = self._sync_overdue(received_at)
+        if overdue is None:
+            return None, SYNCED_PRICE_MISSING
+        if overdue:
             return None, SYNCED_PRICE_STALE
         return price, None
 
@@ -1903,12 +2008,11 @@ class Treasury:
         ``2 × interval_seconds``가 지났거나, 보관한 주기가 유한한 양수가
         아니면 ``None``이다.
         """
-        interval = self._sync_interval_seconds
         coverage = self._sync_coverage
-        if coverage is None or not _is_positive_finite(interval):
+        if coverage is None:
             return None
         entered_mono, entered_at, symbols = coverage
-        if clock.monotonic() - entered_mono > 2 * float(interval):
+        if self._sync_overdue(entered_mono) is not False:
             return None
         return entered_at, symbols
 
@@ -1934,6 +2038,7 @@ class Treasury:
         entered = (clock.monotonic(), clock.now(UTC))
         balance_data = await broker.get_account_balance()
         await self.sync_balance(balance_data)
+        totals = (self._total_evaluation, self._eval_amount, self._purchase_amount)
 
         buyable = await broker.get_buyable(broker.purchasable_probe_symbol)
         self._purchasable_amount = buyable.get(
@@ -1959,15 +2064,34 @@ class Treasury:
 
         external_purchase = 0.0
         external_eval = 0.0
+        own_purchase = 0.0
+        own_eval = 0.0
         for pos in broker_positions:
+            row_purchase = float(pos.get("avg_price", 0)) * float(
+                pos.get("quantity", 0)
+            )
+            row_eval = float(pos.get("eval_amount", 0))
             if pos["symbol"] not in internal_symbols:
-                external_purchase += float(pos.get("avg_price", 0)) * float(
-                    pos.get("quantity", 0)
-                )
-                external_eval += float(pos.get("eval_amount", 0))
+                external_purchase += row_purchase
+                external_eval += row_eval
+            else:
+                own_purchase += row_purchase
+                own_eval += row_eval
+        unreceived = [p for p in internal_positions if p.symbol not in handled_symbols]
+        for held in unreceived:
+            cost = held.avg_entry_price
+            known = held.symbol in self._synced_prices
+            price = self._synced_prices[held.symbol][0] if known else cost
+            own_purchase += cost * held.quantity
+            own_eval += price * held.quantity
 
         self._external_purchase_amount = external_purchase
         self._external_eval_amount = external_eval
+        self._whole_sync = (
+            *entered,
+            *totals,
+            None if incomplete is None else (own_eval, own_purchase),
+        )
         if incomplete is None:
             self._last_synced_at = clock.now(UTC)
         await self._save_state()
@@ -2308,16 +2432,59 @@ class Treasury:
             ),
         )
 
+    def _snapshot_assets(self, snapshot_date: str) -> dict[str, Any] | None:
+        """그날의 행에 적을 자산의 값. 실전에서 쓰지 않을 때는 ``None``."""
+        summary = self.get_summary()
+        unallocated = summary["unallocated"]
+        picked = (summary["ante_eval_amount"], summary["ante_purchase_amount"])
+        if self._is_live():
+            whole = self._whole_sync
+            candidates = [picked]
+            if whole is not None:
+                *_, whole_eval, whole_purchase, own = whole
+                candidates.append(
+                    (
+                        whole_eval - self._external_eval_amount,
+                        whole_purchase - self._external_purchase_amount,
+                    )
+                )
+                if own is not None:
+                    candidates.append(own)
+            usable = [c for c in candidates if _is_positive_finite(c[0] + unallocated)]
+            if usable:
+                picked = min(usable, key=lambda c: c[0])
+            elif whole is None:
+                logger.warning(
+                    "일별 스냅샷을 쓰지 않음 — 온전한 동기화가 없고 총 자산이 양수가 "
+                    "아님: account=%s date=%s total_asset=%s",
+                    self._account_id,
+                    snapshot_date,
+                    picked[0] + unallocated,
+                )
+                return None
+        return {
+            "total_asset": picked[0] + unallocated,
+            "ante_eval_amount": picked[0],
+            "ante_purchase_amount": picked[1],
+            "unallocated": unallocated,
+            "account_balance": summary["account_balance"],
+            "total_allocated": summary["total_allocated"],
+            "bot_count": summary["bot_count"],
+        }
+
     async def save_daily_snapshot(self, snapshot_date: str) -> None:
         """당일 자산 현황만 스냅샷에 저장 (하위 호환).
 
         DailyReportEvent 기반의 take_snapshot()이 주 진입점이며,
         이 메서드는 이벤트 발행 전 자산 현황만 먼저 기록할 때 사용한다.
+        실전에서 행을 쓰지 않는 때는 ``treasury/08`` 「실전의 평가액」이 정한다.
 
         Args:
             snapshot_date: YYYY-MM-DD 형식의 날짜 문자열.
         """
-        summary = self.get_summary()
+        assets = self._snapshot_assets(snapshot_date)
+        if assets is None:
+            return
         await self._db.execute(
             """INSERT INTO treasury_daily_snapshots
                (account_id, snapshot_date, total_asset,
@@ -2335,13 +2502,7 @@ class Treasury:
             (
                 self._account_id,
                 snapshot_date,
-                summary.get("ante_eval_amount", 0.0) + summary.get("unallocated", 0.0),
-                summary.get("ante_eval_amount", 0.0),
-                summary.get("ante_purchase_amount", 0.0),
-                summary.get("unallocated", 0.0),
-                summary.get("account_balance", 0.0),
-                summary.get("total_allocated", 0.0),
-                summary.get("bot_count", 0),
+                *assets.values(),
             ),
         )
 
@@ -2352,7 +2513,7 @@ class Treasury:
             event: DailyReportEvent 인스턴스.
 
         Returns:
-            저장된 스냅샷 dict. DailyReportEvent가 아닌 경우 None.
+            저장된 스냅샷 dict. DailyReportEvent가 아니거나 행을 쓰지 않으면 None.
         """
         from ante.eventbus.events import DailyReportEvent
 
@@ -2360,19 +2521,15 @@ class Treasury:
             return None
 
         snapshot_date = event.report_date
-        summary = self.get_summary()
+        assets = self._snapshot_assets(event.report_date)
+        if assets is None:
+            await self._cleanup_old_snapshots()
+            return None
 
         snapshot_data: dict[str, Any] = {
             "account_id": self._account_id,
             "snapshot_date": snapshot_date,
-            "total_asset": summary.get("ante_eval_amount", 0.0)
-            + summary.get("unallocated", 0.0),
-            "ante_eval_amount": summary.get("ante_eval_amount", 0.0),
-            "ante_purchase_amount": summary.get("ante_purchase_amount", 0.0),
-            "unallocated": summary.get("unallocated", 0.0),
-            "account_balance": summary.get("account_balance", 0.0),
-            "total_allocated": summary.get("total_allocated", 0.0),
-            "bot_count": summary.get("bot_count", 0),
+            **assets,
             "daily_pnl": event.daily_pnl,
             "daily_return": event.daily_return,
             "net_trade_amount": event.net_trade_amount,
