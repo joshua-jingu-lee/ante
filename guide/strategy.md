@@ -176,7 +176,7 @@ orders = self.ctx.get_open_orders()        # 미체결 주문 목록
 history = await self.ctx.get_trade_history(symbol="005930", limit=50)
 ```
 
-미체결 주문 하나는 `order_id`, `symbol`, `side`, `ordered_qty`, `recorded_filled_qty`, `remaining_qty`, `status`, `submitted_at`, `order_type`, `stop_price`, `submitted_date`의 사전입니다. `submitted_date`는 주문을 낸 한국 날짜(`YYYYMMDD`)이고, `stop_price`는 `stop_limit`이 아니면 `None`입니다. `signal connect`의 `open_orders`도 같은 칸을 냅니다.
+미체결 주문 하나는 `order_id`, `symbol`, `side`, `ordered_qty`, `recorded_filled_qty`, `remaining_qty`, `status`, `submitted_at`, `order_type`, `stop_price`, `submitted_date`의 사전입니다. `submitted_date`는 주문을 낸 날짜(`YYYYMMDD`)이고 계좌의 하루의 시간대로 셉니다. 국내 계좌는 한국 날짜이고, 하루의 시간대가 다른 계좌에서는 그 시간대의 오늘과 견줍니다. `stop_price`는 `stop_limit`이 아니면 `None`입니다. `signal connect`의 `open_orders`도 같은 칸을 냅니다.
 
 **주문 관리:**
 
