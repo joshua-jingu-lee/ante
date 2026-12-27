@@ -1,9 +1,9 @@
 """브로커 프리셋 정의."""
 
 from decimal import Decimal
-from typing import TypeGuard
+from typing import NamedTuple, TypeGuard
 
-from ante.account.models import BrokerPreset
+from ante.account.models import Account, BrokerPreset
 
 BROKER_PRESETS: dict[str, BrokerPreset] = {
     "test": BrokerPreset(
@@ -54,6 +54,28 @@ BROKER_PRESETS: dict[str, BrokerPreset] = {
 def is_real_market(preset: BrokerPreset | None) -> TypeGuard[BrokerPreset]:
     """실제 시장에 붙는 증권사 타입의 프리셋인가. 모르는 타입(``None``)은 아니다."""
     return preset is not None and preset.exchange != "TEST"
+
+
+class Market(NamedTuple):
+    """계좌의 시장. 거래소와 그 금액의 통화다."""
+
+    exchange: str
+    currency: str
+
+
+def account_market(account: Account | None) -> Market:
+    """계좌의 시장. 거래의 행에 적는 통화와 거래소는 여기서 온다.
+
+    실제 시장의 증권사 타입이면 프리셋의 값, 그 밖(가짜 증권사, 프리셋에 없는 옛
+    타입)이면 계좌에 저장된 값이다. 계좌를 읽지 못했으면(``None``) ``KRX`` 와
+    ``KRW`` 다.
+    """
+    if account is None:
+        return Market("KRX", "KRW")
+    preset = BROKER_PRESETS.get(account.broker_type)
+    if is_real_market(preset):
+        return Market(preset.exchange, preset.currency)
+    return Market(account.exchange, account.currency)
 
 
 VIRTUAL_ONLY_BROKER_TYPES: frozenset[str] = frozenset({"mock", "test"})

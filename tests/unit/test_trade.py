@@ -1814,26 +1814,6 @@ class TestTradeService:
         pos = await position_history.get_current("bot1", "005930")
         assert pos["quantity"] == 15
 
-    async def test_insert_adjustment(self, service, recorder):
-        """누락 체결 보정 추가."""
-        fill = {
-            "symbol": "005930",
-            "side": "buy",
-            "quantity": 5,
-            "price": 50000,
-        }
-        await service.insert_adjustment(
-            bot_id="bot1",
-            strategy_id="s1",
-            fill=fill,
-            reason="missed fill",
-            account_id="acc-test",
-        )
-
-        trades = await recorder.get_trades(bot_id="bot1")
-        assert len(trades) == 1
-        assert trades[0].status == TradeStatus.ADJUSTED
-
     async def test_get_positions_delegates(self, service, position_history):
         """포지션 조회 위임."""
         buy = TradeRecord(

@@ -26,7 +26,7 @@
 - `account_id`: 영문+숫자+하이픈, 3–30자
 - `name`: 표시 이름
 - `exchange`: 거래소. [어휘](../core/core.md#canonical-exchange-vocabulary)의 값
-- `currency`: 통화의 ISO 4217 코드
+- `currency`: 통화의 ISO 4217 코드. 거래 행의 통화는 [TradeRecord](../trade/03-01-trade-record.md#traderecord-필드)가 정한다
 - `timezone`: 시간대의 IANA 이름. [계좌의 하루](../core/core.md#계좌의-하루)를 정할 때 쓴다. 위의 둘과 함께 [증권사 타입과의 짝](04-account-service.md#증권사-타입과의-짝)의 규칙을 따른다
 - `trading_hours_start`: "09:00" (현지 시간, HH:MM)
 - `trading_hours_end`: "15:30" (현지 시간, HH:MM)
