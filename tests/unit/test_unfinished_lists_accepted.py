@@ -21,6 +21,7 @@ from ante.eventbus.events import NotificationEvent, OrderRejectedEvent
 from tests.unit._stop_limit_rig import BOT, SYMBOL, Desk, Hands, hands, signal
 from tests.unit._unfinished_rig import (
     ACCOUNT,
+    CUTS,
     HISTORY,
     HOLDINGS,
     LAST_PAGE,
@@ -28,7 +29,6 @@ from tests.unit._unfinished_rig import (
     NO_KEYS,
     NOTICE,
     RECOVERED,
-    SHAPES,
     CutExchange,
     bind,
     books,
@@ -69,7 +69,7 @@ async def left_behind(
     return desk, exchange, order.order_id
 
 
-@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("shape", CUTS)
 async def test_1_the_order_of_a_past_day_stays_open_with_its_reservation(
     hands: Hands, shape: str
 ) -> None:

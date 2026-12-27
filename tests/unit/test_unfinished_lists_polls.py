@@ -1,4 +1,4 @@
-"""끝까지 오지 않은 목록을 받은 폴이 하는 일과 쉬는 일 (#3933, 스펙 broker-adapter/18).
+"""끝까지 오지 않은 목록을 받은 폴이 하는 일과 쉬는 일 (#3933, #3939, 스펙 18).
 
 받은 체결은 반영하고 받은 행의 감시는 돈다. 만료, 메우기, 「내역에 없음」의 판정은
 쉰다. 그 폴은 실패로 끝나고 다음 폴은 기본 간격 뒤에 온다.
@@ -39,11 +39,11 @@ from tests.unit._stop_limit_bench import (
 )
 from tests.unit._stop_limit_rig import SYMBOL, Desk, Hands, hands, signal
 from tests.unit._unfinished_rig import (
+    CUTS,
     HISTORY,
     HOLDINGS,
     KEY_NOT_TEXT,
     LOT,
-    SHAPES,
     CutExchange,
     books,
     cut_hands,
@@ -83,7 +83,7 @@ async def _ordered(
     return desk, exchange, order.broker_order_id
 
 
-@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("shape", CUTS)
 @pytest.mark.parametrize("day", ["today", "yesterday"])
 @pytest.mark.parametrize("quantity", [0.0, 4.0, LOT])
 async def test_a_whole_poll_after_unfinished_ones_ends_where_a_whole_one_does(
@@ -143,7 +143,7 @@ async def test_a_whole_poll_after_unfinished_ones_ends_where_a_whole_one_does(
                 await made.shut()
 
 
-@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("shape", CUTS)
 @pytest.mark.parametrize("name", [HISTORY, HOLDINGS])
 async def test_the_fallback_waits_for_whole_lists(
     hands: Hands, shape: str, name: str

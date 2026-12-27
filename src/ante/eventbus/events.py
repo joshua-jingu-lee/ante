@@ -226,7 +226,7 @@ class OrderFilledEvent(Event):
 
 @dataclass(frozen=True)
 class OrderCancelledEvent(Event):
-    """취소 완료."""
+    """취소 완료. ``retry`` 는 요청의 값이다."""
 
     _requires_account_id: ClassVar[bool] = True
 
@@ -241,6 +241,7 @@ class OrderCancelledEvent(Event):
     price: float = 0.0
     reason: str = ""
     exchange: str = "KRX"
+    retry: bool = False
 
 
 @dataclass(frozen=True)

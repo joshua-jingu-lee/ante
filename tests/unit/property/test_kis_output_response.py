@@ -10,7 +10,8 @@
   「응답의 코드가 한도 초과의 코드」와 「한도 초과의 예외」와 「쿨다운의 기록」은 같다.
 - 토큰: 최상위의 문자열 ``msg1``·``error_description``·``msg_cd``·``error_code``
   밖에 심은 표식은 ``str(예외)``에 없다.
-- 연속 조회: 예외는 ``json.JSONDecodeError``뿐이고(#3563) 요청 수는 최대 쪽 수 이하다.
+- 연속 조회: 예외는 해석 오류(#3563)와 ``IncompleteListError``(#3933, #3939)뿐이고
+  요청 수는 최대 쪽 수 이하다.
 """
 
 from __future__ import annotations
@@ -182,20 +183,32 @@ _pages = st.lists(
 )
 
 
+def _unsaid(body: dict[str, Any], tr_cont: str) -> bool:
+    """행이 읽히는 쪽이 온전하다고 밝히지 않았는지(최대 건수는 넘지 않는다)."""
+    rows = body[matrix.ROW_KEY]
+    if tr_cont in ("F", "M"):
+        return not rows
+    back = body.get("ctx_area_nk100")
+    if not tr_cont and (back.strip() if isinstance(back, str) else back):
+        return True
+    return not isinstance(rows, list)
+
+
 @given(pages=_pages)
 def test_pagination_ends_in_the_closed_exception_set(
     pages: list[tuple[dict[str, Any], str]],
 ) -> None:
-    """마지막에 읽은 쪽의 행이 읽히는지와 다음 쪽의 표시가 끝을 정한다."""
+    """마지막에 읽은 쪽의 행이 읽히는지와, 받은 쪽 모두가 온전한지가 끝을 정한다."""
     run = _run(matrix.run_pages(pages))
     assert run.sends <= matrix.MAX_PAGES
+    unsaid = any(_unsaid(*page) for page in pages[: run.sends])
     if run.sends > len(pages):
-        assert run.exc is None, repr(run.exc)
+        assert type(run.exc) is (IncompleteListError if unsaid else type(None))
         return
     body, tr_cont = pages[run.sends - 1]
     if not isinstance(body[matrix.ROW_KEY] or [], list):
         assert type(run.exc) is json.JSONDecodeError, repr(run.exc)
-    elif tr_cont in ("F", "M"):
+    elif tr_cont in ("F", "M") or unsaid:
         assert type(run.exc) is IncompleteListError, repr(run.exc)
     else:
         assert run.exc is None, repr(run.exc)

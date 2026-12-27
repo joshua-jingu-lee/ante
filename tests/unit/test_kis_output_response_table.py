@@ -9,8 +9,8 @@ hypothesis가 있어야 돈다. 이 표는 hypothesis 없이 돈다. 세션은 �
   「응답의 코드가 한도 초과의 코드」와 「한도 초과의 예외」와 「쿨다운의 기록」은 같다.
 - 토큰: 최상위의 문자열 ``msg1``·``error_description``·``msg_cd``·``error_code``
   밖에 심은 표식은 ``str(예외)``에 없다.
-- 연속 조회: 예외는 ``json.JSONDecodeError``뿐이고(#3563), 요청 수는 최대 쪽 수를
-  넘지 않는다.
+- 연속 조회: 예외는 해석 오류(#3563)와 ``IncompleteListError``(#3933, #3939)뿐이고,
+  요청 수는 최대 쪽 수를 넘지 않는다.
 """
 
 from __future__ import annotations
@@ -161,10 +161,15 @@ async def test_pagination_ends_in_the_closed_exception_set() -> None:
         stuck = tr_cont in {"F", "M"} and not (
             "text" in (fk, nk) and not {"int", "deep"} & {fk, nk}
         )
+        unsaid = (
+            (tr_cont in {"F", "M"} and rows != "rows")
+            or (not tr_cont and nk in {"text", "int", "deep"})
+            or rows not in {"rows", "empty"}
+        )
         expected = (
             json.JSONDecodeError
             if bad_rows
-            else (IncompleteListError if stuck else type(None))
+            else (IncompleteListError if stuck or unsaid else type(None))
         )
         assert type(run.exc) is expected, spec
         if run.exc is not None:

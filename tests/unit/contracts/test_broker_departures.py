@@ -4,8 +4,10 @@
 넘기든 ``EXPECTED_BROKER_SITES`` 와 같다. 스탑을 등록하는 자리는 없다(#3867).
 
 **물음**: 게이트웨이가 봇의 관문에 묻는 자리는 ``EXPECTED_ASKS`` 와 같고, 물은 문장의
-바로 다음 문장이 그 일의 호출이며 그 사이와 호출의 인자에 기다림이 없다. 묻는 도우미와
-관리자의 답은 코루틴이 아니고, 제출의 도우미는 부르는 두 자리에서 곧바로 기다린다.
+바로 다음 문장이 그 일의 호출이며 그 사이와 호출의 인자에 기다림이 없다. 제출은 그
+사이에 「증권사에 넘겼다」의 표지를 세우는 문장(``HANDED``) 하나만 둔다(#3905). 묻는
+도우미와 관리자의 답은 코루틴이 아니고, 제출의 도우미는 부르는 두 자리에서 곧바로
+기다린다.
 
 **배선**: ``APIGateway`` 를 만드는 자리는 ``_init_gateway`` 하나이고 ``bot_gate`` 에 봇
 관리자를 넘긴다. 게이트웨이의 패키지는 ``ante.bot`` 을 import하지 않는다.
@@ -43,6 +45,9 @@ EXPECTED_ASKS = {
     "APIGateway._place": ("submit", "place_order"),
     "APIGateway._on_order_modify": ("modify", "modify_order"),
 }
+
+HANDED = "submit.handed = True"
+"제출의 물음과 호출의 사이에 두는 하나뿐인 문장."
 
 _Func = ast.FunctionDef | ast.AsyncFunctionDef
 
@@ -144,14 +149,19 @@ def asks(source: str) -> dict[str, tuple[str, str]]:
         if not isinstance(node, _Func):
             continue
         for block in _blocks(node):
-            for ask, after in zip(block, [*block[1:], None], strict=True):
+            for at, ask in enumerate(block):
                 if not isinstance(ask, ast.Expr) or _called(ask.value) != (
                     "_ask_bot_gate"
                 ):
                     continue
                 kind = ask.value.args[1]  # type: ignore[attr-defined]
                 assert isinstance(kind, ast.Constant)
-                next_call = _awaited_call(after)
+                rest = block[at + 1 :]
+                if kind.value == "submit":
+                    handed, rest = rest[:1], rest[1:]
+                    if [ast.unparse(stmt) for stmt in handed] != [HANDED]:
+                        rest = []
+                next_call = _awaited_call(rest[0] if rest else None)
                 found[f"{owner}.{node.name}"] = (str(kind.value), next_call)
     assert total == len(found), "문장이 아닌 물음이나 한 함수의 두 물음이 있다"
     return found
@@ -327,6 +337,18 @@ def test_control_a_wait_after_the_question_is_caught(kind: str) -> None:
     assert asks(slow[_GATEWAY]) != EXPECTED_ASKS
     without = _changed(_GATEWAY, line + "\n", "")
     assert asks(without[_GATEWAY]) != EXPECTED_ASKS
+
+
+@pytest.mark.parametrize("extra", ["await asyncio.sleep(0)", "logger.info('x')"])
+@pytest.mark.parametrize("after", [False, True])
+def test_control_more_than_the_mark_before_the_submit_is_caught(
+    extra: str, after: bool
+) -> None:
+    line = f"        {HANDED}\n"
+    more = f"        {extra}\n"
+    slow = _changed(_GATEWAY, line, line + more if after else more + line)
+    assert asks(slow[_GATEWAY]) != EXPECTED_ASKS
+    assert asks(_changed(_GATEWAY, line, "")[_GATEWAY]) != EXPECTED_ASKS
 
 
 def test_control_an_unwired_or_second_gateway_is_caught() -> None:

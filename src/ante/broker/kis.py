@@ -43,6 +43,7 @@ from ante.broker.exceptions import (
 )
 from ante.broker.fill_scheduler import business_date_kst
 from ante.broker.kis_response import (
+    CURSOR_ABSENT,
     CURSOR_NOT_TEXT,
     CURSOR_PRESENT,
     KISBalanceSummary,
@@ -93,6 +94,7 @@ DEFAULT_CB_FAILURE_THRESHOLD = 5
 DEFAULT_CB_RECOVERY_TIMEOUT = 60
 
 _TR_CONT_HAS_NEXT = frozenset({"F", "M"})
+_TR_CONT_LAST = frozenset({"D", "E"})
 DEFAULT_MAX_PAGINATION_PAGES = 100
 
 _ORDER_TR_IDS = frozenset(
@@ -126,6 +128,10 @@ _CCLD_TR_ID_BEFORE_PAPER = "VTSC9215R"
 _CCLD_TR_ID_BEFORE_LIVE = "CTSC9215R"
 
 _CCLD_BOUNDARY_MONTHS = 3
+
+_BALANCE_PAGE_LIMIT_PAPER, _BALANCE_PAGE_LIMIT_LIVE = 20, 50
+_CCLD_PAGE_LIMIT_PAPER, _CCLD_PAGE_LIMIT_LIVE = 15, 100
+_PENDING_PAGE_LIMIT_PAPER, _PENDING_PAGE_LIMIT_LIVE = 50, 50
 
 _PSBL_ORDER_TR_ID_PAPER = "VTTC8908R"
 _PSBL_ORDER_TR_ID_LIVE = "TTTC8908R"
@@ -231,6 +237,31 @@ def _why_stuck(page: int, cursors: tuple[str, str]) -> str | None:
     if page == DEFAULT_MAX_PAGINATION_PAGES:
         return "최대 쪽에 닿았다"
     return None
+
+
+def _why_not_whole(tr_cont: str, page: KISPage, page_limit: int) -> str | None:
+    """온전한 목록의 쪽이라고 볼 수 없는 까닭(볼 수 있으면 없다)."""
+    if tr_cont in _TR_CONT_HAS_NEXT:
+        return None if page.rows else "다음 쪽이 있다는데 행이 없다"
+    if tr_cont not in _TR_CONT_LAST:
+        if page.cursor_states[1] != CURSOR_ABSENT:
+            return "끝을 밝히지 않았는데 다음 키가 있다"
+        if len(page.rows) >= page_limit:
+            return "끝을 밝히지 않았는데 쪽이 꽉 찼다"
+    if page.unlisted:
+        return "행의 자리도 조회할 내용이 없다는 코드도 없다"
+    return None
+
+
+def _described(
+    page: int, reason: str, tr_cont: str, body: KISPage, more: str = ""
+) -> str:
+    """그 쪽의 번호와 까닭과, 표시와 두 키의 상태와 덧붙일 값."""
+    front, back = body.cursor_states
+    return (
+        f"{page}쪽: {reason} "
+        f"(tr_cont={tr_cont or '없음'}, 앞의 키 {front}, 뒤의 키 {back}{more})"
+    )
 
 
 def _order_outcome_unknown(error: Exception) -> bool:
@@ -830,12 +861,17 @@ class KISBaseAdapter(BrokerAdapter):
         base_params: dict[str, str],
         row_key: str,
         *,
+        page_limit: int,
         cb_exempt_timeout: bool = False,
         cursor_suffix: Literal["100", "200"] = "100",
         object_row: bool = False,
     ) -> list[dict[str, Any]]:
-        """``row_key`` 행 누적(끝까지 못 받으면 ``IncompleteListError``)."""
+        """``row_key`` 행 누적(온전한 목록이 아니면 ``IncompleteListError``)."""
+        if page_limit < 1:
+            raise ValueError(f"page_limit은 1 이상이어야 한다: {page_limit}")
         query = url.rsplit("/", 1)[-1]
+        flawed: KISPage | None = None
+        said = ""
         rows: list[dict[str, Any]] = []
         params = dict(base_params)
         cont_header = ""
@@ -854,27 +890,53 @@ class KISBaseAdapter(BrokerAdapter):
             )
             rows.extend(page_body.rows)
 
+            doubt = _why_not_whole(tr_cont, page_body, page_limit)
+            if doubt and flawed is None:
+                flawed = page_body
+                counts = f"행 {len(page_body.rows)}건, 최대 {page_limit}건"
+                more = f", {counts}, msg_cd={page_body.shown_code}"
+                said = _described(page, doubt, tr_cont, page_body, more)
+
             if tr_cont not in _TR_CONT_HAS_NEXT:
                 break
 
             cursors = page_body.cursor_states
             if reason := _why_stuck(page, cursors):
-                error = IncompleteListError(
-                    f"연속 조회를 끝까지 받지 못했다 [{tr_id}] {page}쪽: {reason} "
-                    f"(tr_cont={tr_cont}, 앞의 키 {cursors[0]}, 뒤의 키 {cursors[1]})",
-                    query=query,
-                    received=rows,
+                await self._end_unfinished(
+                    f"[{tr_id}] {_described(page, reason, tr_cont, page_body)}",
+                    query,
+                    rows,
                     cursor_broken=CURSOR_NOT_TEXT in cursors,
                 )
-                await self._unfinished_lists.unfinished(error)
-                raise error
 
             params[f"CTX_AREA_FK{cursor_suffix}"] = page_body.next_fk
             params[f"CTX_AREA_NK{cursor_suffix}"] = page_body.next_nk
             cont_header = "N"
 
+        if flawed is not None:
+            if page_body is not flawed and page_body.unlisted:
+                said += f", 끝 쪽의 msg_cd={page_body.shown_code}"
+            await self._end_unfinished(f"[{tr_id}] {said}", query, rows)
         await self._unfinished_lists.finished(query)
         return rows
+
+    async def _end_unfinished(
+        self,
+        said: str,
+        query: str,
+        rows: list[dict[str, Any]],
+        *,
+        cursor_broken: bool = False,
+    ) -> NoReturn:
+        """이어진 실패로 세고, 받은 행을 실은 오류로 끝낸다."""
+        error = IncompleteListError(
+            f"연속 조회를 끝까지 받지 못했다 {said}",
+            query=query,
+            received=rows,
+            cursor_broken=cursor_broken,
+        )
+        await self._unfinished_lists.unfinished(error)
+        raise error
 
     @abstractmethod
     async def get_account_balance(self) -> dict[str, float]:
@@ -1072,7 +1134,14 @@ class KISDomesticAdapter(KISBaseAdapter):
         url = f"{self.base_url}/uapi/domestic-stock/v1/trading/inquire-balance"
         try:
             rows = await self._request_paginated(
-                "GET", url, tr_id, self._balance_params(), row_key="output1"
+                "GET",
+                url,
+                tr_id,
+                self._balance_params(),
+                row_key="output1",
+                page_limit=_BALANCE_PAGE_LIMIT_PAPER
+                if self.is_paper
+                else _BALANCE_PAGE_LIMIT_LIVE,
             )
         except IncompleteListError as exc:
             received = self._read_holdings(exc.received)
@@ -1407,7 +1476,14 @@ class KISDomesticAdapter(KISBaseAdapter):
             "INQR_DVSN_2": "0",
         }
         rows = await self._request_paginated(
-            "GET", url, tr_id, params, row_key="output"
+            "GET",
+            url,
+            tr_id,
+            params,
+            row_key="output",
+            page_limit=_PENDING_PAGE_LIMIT_PAPER
+            if self.is_paper
+            else _PENDING_PAGE_LIMIT_LIVE,
         )
         orders = [KISOrderRow.from_row(row) for row in rows]
 
@@ -1440,7 +1516,14 @@ class KISDomesticAdapter(KISBaseAdapter):
             "INQR_DVSN_2": "0",
         }
         rows = await self._request_paginated(
-            "GET", url, tr_id, params, row_key="output"
+            "GET",
+            url,
+            tr_id,
+            params,
+            row_key="output",
+            page_limit=_PENDING_PAGE_LIMIT_PAPER
+            if self.is_paper
+            else _PENDING_PAGE_LIMIT_LIVE,
         )
 
         orders = []
@@ -1655,7 +1738,15 @@ class KISDomesticAdapter(KISBaseAdapter):
 
         try:
             rows = await self._request_paginated(
-                "GET", url, tr_id, params, row_key="output1", cb_exempt_timeout=True
+                "GET",
+                url,
+                tr_id,
+                params,
+                row_key="output1",
+                page_limit=_CCLD_PAGE_LIMIT_PAPER
+                if self.is_paper
+                else _CCLD_PAGE_LIMIT_LIVE,
+                cb_exempt_timeout=True,
             )
         except IncompleteListError as exc:
             exc.received = self._fold_order_history(exc.received)

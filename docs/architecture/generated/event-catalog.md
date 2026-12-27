@@ -199,7 +199,7 @@
 
 ## OrderCancelledEvent
 
-취소 완료.
+취소 완료. ``retry`` 는 요청의 값이다.
 
 - 만드는 곳: `ante.gateway.gateway`
 
@@ -216,6 +216,7 @@
 | `price` | `float` | `0.0` |  |
 | `reason` | `str` | `""` |  |
 | `exchange` | `str` | `"KRX"` |  |
+| `retry` | `bool` | `False` |  |
 
 ## OrderModifyExecutedEvent
 
