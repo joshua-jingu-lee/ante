@@ -117,3 +117,19 @@ class FakeWire:
 
     async def close(self) -> None:
         self.closed = True
+
+    async def __aenter__(self) -> FakeWire:
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        await self.close()
+
+
+class RefusingSession(FakeWire):
+    """``aiohttp.ClientSession`` 의 자리에 두어 모든 요청을 실패시키는 세션 (#3938)."""
+
+    def __init__(self, *_: object, **__: object) -> None:
+        super().__init__({})
+
+    def _sent(self, method: str, url: str, options: dict[str, Any]) -> _Context:
+        raise aiohttp.ClientConnectionError("테스트는 실제 주소로 나가지 않는다")
