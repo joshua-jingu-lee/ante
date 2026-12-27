@@ -19,6 +19,7 @@ import ante.account.service as service_module
 from ante.account.presets import BROKER_PRESETS
 from ante.account.timezone import day_zone
 from ante.broker.mock import FillMode, MockBrokerAdapter
+from ante.broker.registry import BROKER_REGISTRY
 from ante.core import clock
 from ante.core import time as day_module
 from ante.core.database import Database
@@ -463,7 +464,8 @@ class TestStoredMismatch:
                 required_credentials=[],
             ),
         )
-        monkeypatch.setitem(service_module._BROKER_REGISTRY, "temp-us", Scripted)
+        for registry in (service_module._BROKER_REGISTRY, BROKER_REGISTRY):
+            monkeypatch.setitem(registry, "temp-us", Scripted)
         nights = NIGHTS[season]
         manual = ManualClock(utc(nights.before))
         with clock.use_clock(manual):
@@ -487,7 +489,7 @@ class TestStoredMismatch:
 
 
 async def limit_day(made: Daemon, account_id: str) -> str:
-    """그 계좌의 규칙 엔진이 일일 손실 한도의 분모를 물은 날."""
+    """그 계좌의 규칙 엔진이 일일 손실 한도의 분모를 물은 날. 주문은 거부된다."""
     asked: list[str] = []
     treasury = made.treasury(account_id)
     real = treasury.get_prev_day_snapshot
@@ -499,7 +501,8 @@ async def limit_day(made: Daemon, account_id: str) -> str:
     treasury.get_prev_day_snapshot = noted
     refused = len(made.refused)
     try:
-        await made.bus.publish(order(account_id=account_id))
+        asking = dataclasses.replace(order(account_id=account_id), symbol="000002")
+        await made.bus.publish(asking)
     finally:
         treasury.get_prev_day_snapshot = real
     del made.refused[refused:]

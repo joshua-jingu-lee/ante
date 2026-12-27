@@ -575,7 +575,7 @@ def test_control_a_write_to_the_timezone_is_found() -> None:
             "day_zone=s.account_service.day_zone",
             "day_zone=lambda _: account_zone(s.timezone)",
         ),
-        ("main.py", "            day_zone=s.account_service.day_zone,\n", ""),
+        ("main.py", "        day_zone=s.account_service.day_zone,\n", ""),
         (
             ACCOUNTS,
             '"day_zone": day_zone(account)',
