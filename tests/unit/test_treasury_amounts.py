@@ -513,13 +513,13 @@ async def test_an_approved_budget_change_takes_the_unallocated_within_the_slack(
     params = {"bot_id": RUNNER, "account_id": ACCT, "amount": amount}
     asked = await _request(service, params)
     done = await asyncio.wait_for(service.approve(asked.id), 5)
-    [review] = asked.reviews
     if short < SLACK:
-        assert review["result"] == "pass"
+        assert asked.reviews == []
         assert done.status == ApprovalStatus.APPROVED
         assert desk.treasury._allocated_of(RUNNER) == had
         assert desk.treasury.unallocated == 0
         return
+    [review] = asked.reviews
     assert (review["result"], review["detail"]) == (
         "warn",
         f"미할당 잔액({had:,.0f}원) < 증액분(100,000원)",

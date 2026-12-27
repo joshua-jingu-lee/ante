@@ -42,8 +42,8 @@ from ante.treasury.exceptions import TreasuryError
 from tests.unit._treasury_amounts_rig import BOT, KRW, MODES, OTHER, USD, Rig, with_fee
 
 BOTS = (BOT, OTHER)
-SHARES = st.integers(1, 9)
-"가진 금액을 열로 나눈 몫."
+OVER = (0.0, 0.0, 1e-11, 5e-7, 1.1e-6)
+"가진 금액 전부를 부를 때 더 부르는 금액. 마지막은 허용 오차의 밖일 수 있다."
 CENTS = {"KRW": 1, "USD": 10_000}
 "금액의 가장 작은 단위의 역수."
 OPENING = {"KRW": 10_000_000, "USD": 10_000}
@@ -112,6 +112,8 @@ class ResidueMachine(RuleBasedStateMachine):
         self._run(self.rig.open(float(OPENING[self.code] * size)))
         self.live = mode is TradingMode.LIVE
         self._rebase()
+        for bot in BOTS:
+            self._change(bot, "allocate", float(OPENING[self.code] * size * 3 // 10))
 
     def _rebase(self) -> None:
         """실전의 미할당의 장부를 지금의 값에서 다시 시작한다."""
@@ -171,19 +173,25 @@ class ResidueMachine(RuleBasedStateMachine):
 
     # ── 예산 ──
 
-    @rule(bot=st.sampled_from(BOTS), tenths=SHARES)
-    def allocate(self, bot: str, tenths: int) -> None:
-        want = self._part(self.rig.treasury.unallocated, tenths)
+    @rule(
+        bot=st.sampled_from(BOTS),
+        tenths=st.integers(1, 10),
+        over=st.sampled_from(OVER),
+    )
+    def allocate(self, bot: str, tenths: int, over: float) -> None:
+        """미할당의 일부, 또는 전부와 끝자리."""
+        idle = self.rig.treasury.unallocated
+        want = idle + over if tenths == 10 else self._part(idle, tenths)
         if want > 0:
             self._change(bot, "allocate", want)
 
     @precondition(lambda self: self.ledgers)
-    @rule(data=st.data(), tenths=st.integers(1, 11), near=st.booleans())
-    def deallocate(self, data: st.DataObject, tenths: int, near: bool) -> None:
-        """가용의 일부나 전부. ``near`` 면 끝자리까지 가진 금액을 부른다."""
+    @rule(data=st.data(), tenths=st.integers(1, 11), over=st.sampled_from(OVER))
+    def deallocate(self, data: st.DataObject, tenths: int, over: float) -> None:
+        """가용의 일부, 또는 전부와 끝자리."""
         bot = self._bot(data)
         have = self._have(bot)
-        want = have * tenths / 10 if near else self._part(have, tenths)
+        want = have + over if tenths == 10 else self._part(have, tenths)
         if want > 0:
             self._change(bot, "deallocate", want)
 
@@ -217,16 +225,22 @@ class ResidueMachine(RuleBasedStateMachine):
         data=st.data(),
         tenths=st.integers(1, 10),
         quantity=st.integers(1, 4),
-        tracked=st.booleans(),
+        tracked=st.sampled_from((True, True, False)),
+        over=st.sampled_from(OVER),
     )
     def reserve(
-        self, data: st.DataObject, tenths: int, quantity: int, tracked: bool
+        self,
+        data: st.DataObject,
+        tenths: int,
+        quantity: int,
+        tracked: bool,
+        over: float,
     ) -> None:
-        """지정가의 꼴의 예약. 열 몫이면 가용 전부다."""
+        """지정가의 꼴의 예약. 열 몫이면 가용 전부와 끝자리다."""
         bot = self._bot(data)
         have = self._have(bot)
         price = self._part(have / quantity, tenths)
-        want = have if tenths == 10 else with_fee(quantity * price, self.rate)
+        want = have + over if tenths == 10 else with_fee(quantity * price, self.rate)
         if want <= 0 or price <= 0:
             return
         name = f"ord-{next(self._names)}"
@@ -250,11 +264,22 @@ class ResidueMachine(RuleBasedStateMachine):
     def fill(self, data: st.DataObject, tenths: int) -> None:
         """추적하는 주문의 부분이나 전량 체결."""
         name = data.draw(st.sampled_from(sorted(self.tracked)), "order")
-        bot, quantity, filled, price = self.tracked[name]
+        _, quantity, filled, _ = self.tracked[name]
         taken = data.draw(st.integers(1, quantity - filled), "quantity")
-        at = self._part(price, tenths)
-        if at <= 0:
-            return
+        self._fill(name, taken, tenths)
+
+    @precondition(lambda self: self.tracked)
+    @rule(tenths=st.integers(8, 11), pieces=st.booleans())
+    def fill_rest(self, tenths: int, pieces: bool) -> None:
+        """가장 오래된 추적 주문의 나머지를 한 주씩, 또는 한 번에 체결한다."""
+        name = next(iter(self.tracked))
+        while name in self.tracked:
+            _, quantity, filled, _ = self.tracked[name]
+            self._fill(name, 1 if pieces else quantity - filled, tenths)
+
+    def _fill(self, name: str, taken: int, tenths: int) -> None:
+        bot, quantity, filled, price = self.tracked[name]
+        at = self._part(price, tenths) or price
         commission, cost = self._cost(taken, at)
         filled += taken
         self._run(
