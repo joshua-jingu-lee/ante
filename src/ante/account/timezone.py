@@ -43,13 +43,6 @@ def day_zone_of(broker_type: str, stored: str) -> tzinfo:
     return account_zone(stored)
 
 
-_HOLDERS = """SELECT DISTINCT account_id FROM trades
-    WHERE (?1 IS NULL OR account_id = ?1) AND (?2 IS NULL OR bot_id = ?2)
-      AND (?3 IS NULL OR strategy_id = ?3) AND (?4 IS NULL OR symbol = ?4)
-      AND (?5 IS NULL OR status = ?5) AND (?6 IS NULL OR side = ?6)
-      AND (?7 IS NULL OR timestamp >= ?7) AND (?8 IS NULL OR timestamp <= ?8)"""
-
-
 class StoredDayZones:
     """저장된 계좌마다의 하루의 시간대. 삭제한 계좌도 담는다."""
 
@@ -115,7 +108,15 @@ class StoredDayZones:
         if not self._unreadable:
             return
         asked = (account_id, bot_id, strategy_id, symbol, status, side, start, end)
-        found = await db.fetch_all(_HOLDERS, tuple(value or None for value in asked))
+        found = await db.fetch_all(
+            """SELECT DISTINCT account_id FROM trades
+               WHERE (?1 IS NULL OR account_id = ?1) AND (?2 IS NULL OR bot_id = ?2)
+                 AND (?3 IS NULL OR strategy_id = ?3) AND (?4 IS NULL OR symbol = ?4)
+                 AND (?5 IS NULL OR status = ?5) AND (?6 IS NULL OR side = ?6)
+                 AND (?7 IS NULL OR timestamp >= ?7)
+                 AND (?8 IS NULL OR timestamp <= ?8)""",
+            tuple(value or None for value in asked),
+        )
         lost = self._unreadable & {row["account_id"] for row in found}
         if lost:
             raise self._error(*sorted(lost))
