@@ -24,14 +24,8 @@ from ante.eventbus.events import (
     OrderRequestEvent,
 )
 from ante.strategy.base import Signal, Strategy, StrategyMeta
-from tests.unit.test_bot_manager_supervised import (
-    ACCT,
-    BOT,
-    COOLDOWN,
-    RUN_TIMEOUT,
-    Rig,
-    until,
-)
+from tests.unit._async_test_utils import until
+from tests.unit.test_bot_manager_supervised import ACCT, BOT, COOLDOWN, RUN_TIMEOUT, Rig
 
 STALL = 0.05
 
@@ -130,7 +124,7 @@ class TestStepTimeout:
     async def test_timeout_skips_step(self, rig: Rig) -> None:
         """타임아웃 발생 시 해당 주기 스킵 + 카운터 증가, 다음 주기는 다시 돈다."""
         bot = await _run(rig, ["stall", "ok"], stall=True)
-        await until(lambda: Guarded.calls == 3, 5)
+        await until(lambda: Guarded.calls == 3, seconds=5)
 
         # 1회 타임아웃 → 다음 주기 → 2회차 on_step 이 정상으로 끝남
         assert _steps(rig) == [*_timeouts(1), ("success", "signals=0")]
@@ -142,7 +136,7 @@ class TestStepTimeout:
     async def test_consecutive_timeout_transitions_to_error(self, rig: Rig) -> None:
         """연속 3회 타임아웃 시 실행이 실패로 끝나 ERROR 표시 + BotErrorEvent 발행."""
         bot = await _run(rig, ["stall"] * 3, stall=True)
-        await until(lambda: rig.clock.live(COOLDOWN) == 1, 5)
+        await until(lambda: rig.clock.live(COOLDOWN) == 1, seconds=5)
 
         assert bot.status == BotStatus.ERROR
         assert bot._run.consecutive_failures == 3
@@ -157,7 +151,7 @@ class TestStepTimeout:
     async def test_normal_execution_resets_counter(self, rig: Rig) -> None:
         """정상 실행 시 카운터 리셋(앞의 연속 실패 2회는 실제 시간 초과로 만든다)."""
         bot = await _run(rig, ["stall", "stall", "ok"], stall=True)
-        await until(lambda: Guarded.calls == 4, 5)
+        await until(lambda: Guarded.calls == 4, seconds=5)
 
         # 이전에 2회 실패 상태에서 정상 실행 후 카운터 리셋
         assert Guarded.seen[:3] == [0, 1, 2]
@@ -175,7 +169,7 @@ class TestSignalLimit:
     async def test_excess_signals_discarded(self, rig: Rig) -> None:
         """Signal 수 초과 시 전체 폐기 + signal_overflow 스텝 결과(오류 이벤트 없음)."""
         bot = await _run(rig, ["mass"], max_signals=10)
-        await until(lambda: Guarded.calls == 2, 5)
+        await until(lambda: Guarded.calls == 2, seconds=5)
 
         # signal_overflow 스텝 결과 발행됨 (Signal count exceeded)
         assert _steps(rig) == [("signal_overflow", "Signal count exceeded: 100 > 10")]
@@ -195,7 +189,7 @@ class TestSignalLimit:
         """
         caplog.set_level(logging.WARNING, logger="ante.bot.bot")
         bot = await _run(rig, ["mass"] * 3, max_signals=10)
-        await until(lambda: rig.clock.live(COOLDOWN) == 1, 5)
+        await until(lambda: rig.clock.live(COOLDOWN) == 1, seconds=5)
 
         message = "Signal count exceeded: 100 > 10"
         assert Guarded.seen == [0, 1, 2]
@@ -221,7 +215,7 @@ class TestSignalLimit:
     async def test_within_limit_passes(self, rig: Rig) -> None:
         """Signal 수 상한 이내면 정상 처리."""
         bot = await _run(rig, ["one"], max_signals=50)
-        await until(lambda: Guarded.calls == 2, 5)
+        await until(lambda: Guarded.calls == 2, seconds=5)
 
         # OrderRequestEvent가 발행됨 (1개 Signal)
         assert len(rig.of(OrderRequestEvent)) == 1

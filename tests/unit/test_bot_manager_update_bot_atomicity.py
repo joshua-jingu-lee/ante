@@ -38,6 +38,7 @@ from ante.strategy import (
 )
 from ante.treasury.exceptions import BotNotStoppedError, TreasuryNotConfiguredError
 from ante.treasury.treasury import Treasury
+from tests.unit._async_test_utils import until
 from tests.unit._bot_supervisor_fakes import ParkedClock
 
 # ----------------------------------------------------------------------------
@@ -649,8 +650,8 @@ class TestUpdateBotBudgetRollback:
             updating = asyncio.ensure_future(
                 manager.update_bot(bot_id, interval_seconds=120, budget=100_000.0)
             )
-            await _until(entered.is_set)
-            await _until(lambda: clock.live(STEP_DEADLINE_SECONDS) == 1)
+            await until(entered.is_set)
+            await until(lambda: clock.live(STEP_DEADLINE_SECONDS) == 1)
             clock.fire(STEP_DEADLINE_SECONDS)
             with pytest.raises(BotStateConflict):
                 await asyncio.wait_for(updating, 5)
@@ -866,16 +867,6 @@ class TestUpdateBotBudgetRollback:
         assert sleep_treasury.update_budget_calls == [(bot_id, 100_000.0)]
 
 
-async def _until(condition, seconds: float = 5.0) -> None:
-    """조건이 참이 될 때까지 차례를 넘긴다. 시간의 상한(초)을 넘으면 실패한다."""
-
-    async def spin() -> None:
-        while not condition():
-            await asyncio.sleep(0)
-
-    await asyncio.wait_for(spin(), seconds)
-
-
 async def _manager_with_treasury(eventbus, db, ctx):
     treasury = Treasury(db=db, eventbus=eventbus, account_id="acc-test")
     await treasury.initialize()
@@ -963,8 +954,8 @@ class TestUpdateBotSaveFailure:
                 updating = asyncio.ensure_future(
                     manager.update_bot("bot1", interval_seconds=120, budget=1_000.0)
                 )
-                await _until(entered.is_set)
-                await _until(lambda: clock.live(STEP_DEADLINE_SECONDS) == 1)
+                await until(entered.is_set)
+                await until(lambda: clock.live(STEP_DEADLINE_SECONDS) == 1)
                 clock.fire(STEP_DEADLINE_SECONDS)
                 with pytest.raises(BotStateConflict):
                     await asyncio.wait_for(updating, 5)
@@ -1005,8 +996,8 @@ class TestUpdateBotSaveFailure:
                 updating = asyncio.ensure_future(
                     manager.update_bot("bot1", interval_seconds=120)
                 )
-                await _until(entered.is_set)
-                await _until(lambda: clock.live(STEP_DEADLINE_SECONDS) == 1)
+                await until(entered.is_set)
+                await until(lambda: clock.live(STEP_DEADLINE_SECONDS) == 1)
                 clock.fire(STEP_DEADLINE_SECONDS)
                 with pytest.raises(BotStateConflict):
                     await asyncio.wait_for(updating, 5)
@@ -1042,7 +1033,7 @@ class TestUpdateBotRacingDelete:
 
         monkeypatch.setattr(manager, "_save_bot_config", _save_then_delete)
         await asyncio.wait_for(manager.update_bot("bot1", budget=200_000.0), 5)
-        await _until(lambda: manager.get_bot("bot1") is None)
+        await until(lambda: manager.get_bot("bot1") is None)
         assert treasury.get_budget("bot1") is None
         assert treasury.unallocated == pytest.approx(1_000_000.0)
 

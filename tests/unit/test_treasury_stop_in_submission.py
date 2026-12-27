@@ -31,6 +31,7 @@ from ante.main import _shutdown
 from ante.rule.engine import RuleEngine
 from ante.strategy import Signal
 from ante.treasury import Treasury
+from tests.unit._async_test_utils import until
 from tests.unit._bot_supervisor_fakes import stop_all_waiting
 from tests.unit._budget_overlap_rig import (
     ACCOUNT,
@@ -62,7 +63,6 @@ from tests.unit.test_bot_manager_supervised import (
     Idle,
     _prepared,
     fill,
-    until,
 )
 from tests.unit.test_virtual_fill_overlap import suspend
 
@@ -170,7 +170,7 @@ class StopRig(SubmitRig):
         """체결의 후속이 낸 매수를 그 자리에 세운다. 주문의 ID를 준다."""
         hold = self.hold_at(place)
         self.spawn(self.bus.publish(fill()))
-        await until(lambda: hold.seen, WAIT)
+        await until(lambda: hold.seen, seconds=WAIT)
         (order_id,) = self.treasury.get_reservations(BOT)
         assert await self.left() == []
         await self.settled({order_id: RESERVED}, saved=place != "reserving")
@@ -211,7 +211,7 @@ class StopRig(SubmitRig):
         await asyncio.wait_for(self.manager.stop_bot(BOT), QUICK)
 
     async def idle(self) -> None:
-        await until(lambda: self.sup().state.stage is Stage.IDLE, WAIT)
+        await until(lambda: self.sup().state.stage is Stage.IDLE, seconds=WAIT)
 
 
 @pytest.fixture(autouse=True)
@@ -329,7 +329,7 @@ async def test_the_order_that_opens_while_the_tracker_is_read_is_kept(
     rig.tracker.get = slow  # type: ignore[method-assign]
     stopping = asyncio.ensure_future(rig.stop())
     try:
-        await until(lambda: reading.seen or stopping.done(), WAIT)
+        await until(lambda: reading.seen or stopping.done(), seconds=WAIT)
         rig.broker.placing.open()
         await rig.drain()
         assert await rig.left() == [order_id]
@@ -490,7 +490,7 @@ async def test_a_buy_of_the_run_ended_by_the_stop_is_freed(
     await rig.treasury.allocate(BOT, BUDGET)
     hold = rig.hold_at(place)
     await rig.start()
-    await until(lambda: hold.seen, WAIT)
+    await until(lambda: hold.seen, seconds=WAIT)
     assert len(rig.treasury.get_reservations(BOT)) == 1
     await rig.stop()
     assert len(rig.of(OrderFailedEvent)) == 1
@@ -534,7 +534,7 @@ async def test_a_submit_that_ends_after_the_shutdown_is_restored_by_the_boot(
         await first.manage()
         buying = asyncio.ensure_future(first.bus.publish(order))
         try:
-            await until(lambda: placing.seen, WAIT)
+            await until(lambda: placing.seen, seconds=WAIT)
             await within(_shutdown(first.services()))
             assert not buying.done()
             assert first.db._writer is None
@@ -654,7 +654,7 @@ async def test_a_stop_in_the_restart_wait_keeps_the_reservation(rig: StopRig) ->
     await rig.create(FailingBuy)
     await rig.treasury.allocate(BOT, BUDGET)
     await asyncio.wait_for(rig.manager.start_bot(BOT), QUICK)
-    await until(lambda: rig.sup().state.stage is Stage.RESTART_WAIT, WAIT)
+    await until(lambda: rig.sup().state.stage is Stage.RESTART_WAIT, seconds=WAIT)
     order_id = await rig.buying()
     await rig.stop()
     assert rig.reclaimed == [BOT]
@@ -779,7 +779,7 @@ async def test_a_virtual_buy_in_the_fill_is_kept(
     setattr(stack.applier, place, slow)
     buying = asyncio.ensure_future(stack.order("buy", VIRTUAL_PRICE))
     try:
-        await until(lambda: hold.seen, WAIT)
+        await until(lambda: hold.seen, seconds=WAIT)
         kept = stack.treasury.get_reservations(BOT)
         assert list(kept.values()) == pytest.approx([VIRTUAL_COST])
         if how == "stop":

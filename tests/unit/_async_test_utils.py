@@ -1,4 +1,9 @@
-"""``asyncio.run`` mock 용 공유 테스트 helper (#1980).
+"""비동기 코드의 테스트가 함께 쓰는 helper: 조건 대기와 ``asyncio.run`` mock.
+
+:func:`until` 은 테스트의 조건 대기의 유일한 정의다(#3974). 0초의 쉼으로 헛돌면
+이벤트 루프의 스레드가 같은 프로세스의 DB 스레드를 굶길 수 있어 실제로 쉰다.
+
+``asyncio.run`` mock (#1980):
 
 일부 CLI 테스트는 ``rows = asyncio.run(_coro())`` 형태의 인라인 coroutine
 생성부를 ``patch("asyncio.run")`` 으로 가로채 반환값만 단언한다. 이때
@@ -13,9 +18,50 @@ awaited`` + ``PytestUnraisableExceptionWarning`` 이 발생한다(#1897 zero-war
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 from collections.abc import Callable
 from typing import Any
+
+# 읽을 때 묶는다 — 테스트가 asyncio.sleep을 가짜로 바꿔도 실제로 쉰다.
+_real_sleep = asyncio.sleep
+
+
+class NotReachedError(AssertionError):
+    """기한 안에 조건이 서지 않았다."""
+
+
+async def until(
+    condition: Callable[[], object],
+    what: str = "",
+    *,
+    seconds: float = 30.0,
+    each: Callable[[], object] | None = None,
+    seen: Callable[[], object] | None = None,
+) -> None:
+    """조건이 설 때까지 1밀리초씩 실제로 쉰다.
+
+    실제 시간 ``seconds`` 를 넘기면 기다린 것(``what``, 없으면 조건의 소스)과
+    관측값(``seen``)을 적고 실패한다. ``each`` 는 조건이 서지 않은 바퀴마다 부른다.
+    """
+    loop = asyncio.get_running_loop()
+    end = loop.time() + seconds
+    while not condition():
+        if loop.time() >= end:
+            observed = "" if seen is None else f" — 관측: {seen()!r}"
+            raise NotReachedError(
+                f"{seconds}초 안에 서지 않았다: {what or _source(condition)}{observed}"
+            )
+        if each is not None:
+            each()
+        await _real_sleep(0.001)
+
+
+def _source(condition: Callable[[], object]) -> str:
+    try:
+        return " ".join(inspect.getsource(condition).split())
+    except (OSError, TypeError):
+        return repr(condition)
 
 
 def asyncio_run_returning(value: Any) -> Callable[..., Any]:

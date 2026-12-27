@@ -28,8 +28,9 @@ from ante.core.price import SYNCED_PRICE_MISSING
 from ante.eventbus import EventBus
 from ante.eventbus.events import BalanceSyncedEvent
 from ante.trade.reconciler import PositionReconciler
+from tests.unit._async_test_utils import until
 from tests.unit._readiness_gate_helpers import make_account
-from tests.unit._stop_limit_rig import SYMBOL, Desk, Hands, hands, until
+from tests.unit._stop_limit_rig import SYMBOL, Desk, Hands, hands
 from tests.unit._unfinished_rig import (
     ACCOUNT,
     CUTS,

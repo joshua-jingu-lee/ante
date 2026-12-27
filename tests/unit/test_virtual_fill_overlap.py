@@ -18,6 +18,7 @@ from ante.eventbus.events import (
     OrderFilledEvent,
 )
 from ante.main import _shutdown
+from tests.unit._async_test_utils import until
 from tests.unit._bot_supervisor_fakes import ParkedClock
 from tests.unit._budget_overlap_rig import (
     ACCOUNT,
@@ -36,7 +37,6 @@ from tests.unit._budget_overlap_rig import (
     copy_files,
     count,
     signal,
-    until,
     within,
 )
 

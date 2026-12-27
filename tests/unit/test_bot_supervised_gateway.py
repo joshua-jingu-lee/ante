@@ -43,6 +43,7 @@ from ante.main import _subscribe_order_tracker
 from ante.rule import RuleEngine
 from ante.strategy import Signal
 from ante.treasury import Treasury
+from tests.unit._async_test_utils import until
 from tests.unit.test_bot_manager_supervised import (
     ACCT,
     BOT,
@@ -54,7 +55,6 @@ from tests.unit.test_bot_manager_supervised import (
     Overflow,
     Swallow,
     seed_in,
-    until,
 )
 from tests.unit.test_bot_supervised_account import (
     ACCT2,
@@ -536,7 +536,10 @@ async def test_cancelled_sweep_leaves_no_registry_entry(grig: GatewayRig) -> Non
     finally:
         grig.broker.gate.set()
     await _publish(grig, _suspended())
-    await until(lambda: grig.manager._suspension_cleanups != {})
+    # 등록부에 정리가 있는 때는 잠깐이다 — 쉬면 지나치므로 차례만 넘긴다.
+    async with asyncio.timeout(5):
+        while grig.manager._suspension_cleanups == {}:
+            await asyncio.sleep(0)
     [second] = grig.manager._suspension_cleanups.values()
     assert second is not first
     await until(lambda: grig.sweeps() != [])

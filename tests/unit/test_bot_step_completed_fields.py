@@ -32,14 +32,8 @@ from ante.strategy import (
     StrategyContext,
     StrategyMeta,
 )
-from tests.unit.test_bot_manager_supervised import (
-    ACCT,
-    BOT,
-    COOLDOWN,
-    RUN_TIMEOUT,
-    Rig,
-    until,
-)
+from tests.unit._async_test_utils import until
+from tests.unit.test_bot_manager_supervised import ACCT, BOT, COOLDOWN, RUN_TIMEOUT, Rig
 
 # ── Fake 구현체 ──────────────────────────────────
 
@@ -207,7 +201,7 @@ def _captured(rig: Rig) -> list[BotStepCompletedEvent]:
 
 async def _run_ended(rig: Rig) -> None:
     """실행이 실패로 끝나 재시작의 잠에 들기를 기다린다."""
-    await until(lambda: rig.clock.live(COOLDOWN) == 1, 5)
+    await until(lambda: rig.clock.live(COOLDOWN) == 1, seconds=5)
 
 
 class _ScriptedClock:
@@ -253,7 +247,7 @@ class TestBotStepCompletedFields:
         step_clock.script([10.0, 10.5])
 
         await _start(rig, TwoSignalStrategy)
-        await until(lambda: Steps.calls == 2, 5)
+        await until(lambda: Steps.calls == 2, seconds=5)
 
         success = [e for e in _captured(rig) if e.result == "success"]
         assert len(success) == 1
@@ -267,7 +261,7 @@ class TestBotStepCompletedFields:
         step_clock.script([1.0, 1.25])
 
         await _start(rig, EmptyStrategy)
-        await until(lambda: Steps.calls == 2, 5)
+        await until(lambda: Steps.calls == 2, seconds=5)
 
         success = [e for e in _captured(rig) if e.result == "success"]
         assert len(success) == 1
@@ -362,7 +356,7 @@ class TestBotStepDurationWindow:
                 return [_signal()]
 
         await _start(rig, _TimedStrategy)
-        await until(lambda: Steps.calls == 2, 5)
+        await until(lambda: Steps.calls == 2, seconds=5)
 
         assert len(published) == 1
         success = [e for e in _captured(rig) if e.result == "success"]

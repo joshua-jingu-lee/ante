@@ -33,6 +33,7 @@ from ante.eventbus.events import (
 from ante.strategy import Strategy, StrategyContext, StrategyMeta
 from ante.strategy.registry import StrategyRegistry
 from ante.treasury import Treasury
+from tests.unit._async_test_utils import until
 from tests.unit.test_bot_manager_supervised import (
     ACCT,
     BOT,
@@ -50,7 +51,6 @@ from tests.unit.test_bot_manager_supervised import (
     Rig,
     Swallow,
     seed_in,
-    until,
 )
 
 ACCT2 = "acc-two"
@@ -702,20 +702,20 @@ async def test_a_sweep_overlapping_the_delete_reports_the_order_the_delete_cance
     sweep = rig.manager._sweep_account
 
     async def after_the_delete_asked(account_id: str) -> Any:
-        await until(lambda: rig.cancel_seen != [], 5)
+        await until(lambda: rig.cancel_seen != [], seconds=5)
         return await sweep(account_id)
 
     monkeypatch.setattr(rig.manager, "_sweep_account", after_the_delete_asked)
     await _publish(rig, _suspended())
     deleting = asyncio.ensure_future(rig.manager.delete_bot(BOT))
     try:
-        await until(lambda: rig.notes(SWEEP_TITLE) != [], 5)
+        await until(lambda: rig.notes(SWEEP_TITLE) != [], seconds=5)
         assert not deleting.done()
     finally:
         rig.cancel_gate.set()
         await asyncio.wait({deleting}, timeout=5)
     cleanup = deleting.result()
-    await until(lambda: rig.manager._suspension_cleanups == {}, 5)
+    await until(lambda: rig.manager._suspension_cleanups == {}, seconds=5)
 
     assert cleanup is not None and (cleanup.cancelled, cleanup.failed) == (1, 0)
     asked = [(e.order_id, e.reason) for e in rig.of(OrderCancelEvent)]
@@ -984,8 +984,8 @@ async def test_sweep_counts_nothing_for_an_order_closed_before_its_request(
 
     monkeypatch.setattr(rig.tracker, "get_open_orders", listed_then_closed)
     await _publish(rig, _suspended())
-    await until(lambda: listed == ["ord-1"], 5)
-    await until(lambda: rig.manager._suspension_cleanups == {}, 5)
+    await until(lambda: listed == ["ord-1"], seconds=5)
+    await until(lambda: rig.manager._suspension_cleanups == {}, seconds=5)
     assert rig.cancel_seen == []
     assert rig.notes(SWEEP_TITLE) == []
     assert rig.notes(FAILURE_TITLE) == []

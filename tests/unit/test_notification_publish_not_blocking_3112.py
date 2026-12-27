@@ -39,6 +39,7 @@ from ante.trade.fill_outbox import FillOutbox, FillOutboxPublisher
 from ante.trade.order_tracker import OrderTracker
 from ante.trade.position import PositionHistory
 from ante.trade.recorder import TradeRecorder
+from tests.unit._async_test_utils import until
 from tests.unit._readiness_gate_helpers import ready_registry
 from tests.unit._rule_engine_helpers import StubTreasury
 
@@ -70,14 +71,6 @@ class _BlockedAdapter(NotificationAdapter):
         return True
 
 
-async def _until(predicate, *, guard: float = 5.0) -> None:
-    async def _poll() -> None:
-        while not predicate():
-            await asyncio.sleep(0)
-
-    await asyncio.wait_for(_poll(), timeout=guard)
-
-
 def _notifier(bus: EventBus) -> tuple[NotificationService, _BlockedAdapter]:
     adapter = _BlockedAdapter()
     svc = NotificationService(adapter=adapter, eventbus=bus)
@@ -86,7 +79,7 @@ def _notifier(bus: EventBus) -> tuple[NotificationService, _BlockedAdapter]:
 
 
 async def _drained(svc: NotificationService) -> None:
-    await _until(
+    await until(
         lambda: (
             not svc._critical
             and not svc._queue

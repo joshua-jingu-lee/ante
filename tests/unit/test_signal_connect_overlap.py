@@ -24,9 +24,10 @@ from ante.audit.logger import AuditLogger
 from ante.bot.signal_channel_registry import SignalChannelRegistry
 from ante.core import Database
 from ante.strategy import StrategyMeta
+from tests.unit._async_test_utils import until
 from tests.unit.test_bot_edit_delete_overlap import Gate
 from tests.unit.test_bot_key_delete_overlap import KeyRig
-from tests.unit.test_bot_manager_supervised import BOT, Calls, Idle, Swallow, until
+from tests.unit.test_bot_manager_supervised import BOT, Calls, Idle, Swallow
 
 ORDER = "ord-1"
 OK = "ok"
@@ -130,7 +131,7 @@ class Link:
         return OK if reply["status"] == "ok" else str(reply["error"]["code"])
 
     async def answered(self) -> None:
-        await until(self.writer.frames, 5)
+        await until(self.writer.frames, seconds=5)
 
     async def end(self) -> End:
         """시그널을 하나 보내고 처리되거나 연결이 끝난 때의 상태를 낸 뒤 끊는다."""
@@ -142,7 +143,7 @@ class Link:
                 or any(f.get("type") == "ack" for f in self.writer.frames())
                 or self.answer() != OK
             ),
-            5,
+            seconds=5,
         )
         frames = self.writer.frames()[1:]
         found = End(
@@ -248,16 +249,16 @@ async def _overlap(
         else:
             rig.audit.gate = gate
         link = rig.connect(key)
-        await until(gate.entered.is_set, 5)
+        await until(gate.entered.is_set, seconds=5)
         doing = rig.spawn(work())
-        await until(lambda: reached(doing), 5)
+        await until(lambda: reached(doing), seconds=5)
         gate.release.set()
     elif spot is Spot.SNAPSHOT:
         reader = rig.db._get_reader()
         async with reader.execute("SELECT name FROM sqlite_master") as cursor:
             assert await cursor.fetchone() is not None
             doing = rig.spawn(work())
-            await until(lambda: reached(doing), 5)
+            await until(lambda: reached(doing), seconds=5)
             seen = await rig.db.fetch_one(
                 "SELECT bot_id FROM signal_keys WHERE key_id = ?", (key,)
             )
@@ -268,16 +269,16 @@ async def _overlap(
         await rig.take_line()
         if spot is Spot.BEHIND:
             doing = rig.spawn(work())
-            await until(lambda: rig.waiting() == 1, 5)
+            await until(lambda: rig.waiting() == 1, seconds=5)
             link = rig.connect(key)
-            await until(lambda: rig.waiting() == 2 or link.writer.frames(), 5)
+            await until(lambda: rig.waiting() == 2 or link.writer.frames(), seconds=5)
         else:
             link = rig.connect(key)
-            await until(lambda: rig.waiting() == 1, 5)
+            await until(lambda: rig.waiting() == 1, seconds=5)
             doing = rig.spawn(work())
-            await until(lambda: rig.waiting() == 2, 5)
+            await until(lambda: rig.waiting() == 2, seconds=5)
         rig.leave_line()
-        await until(lambda: reached(doing), 5)
+        await until(lambda: reached(doing), seconds=5)
     await link.answered()
     return link, doing
 
@@ -393,7 +394,7 @@ async def test_only_one_of_two_connections_is_accepted_and_audited(
     key = await rig.live()
     rig.audit.gate = gate = rig.gate()
     first = rig.connect(key)
-    await until(gate.entered.is_set, 5)
+    await until(gate.entered.is_set, seconds=5)
     second = rig.connect(key)
     await second.answered()
     gate.release.set()
@@ -444,7 +445,7 @@ async def test_a_cancelled_audit_frees_the_slot(rig: ConnectRig) -> None:
     key = await rig.live()
     rig.audit.gate = gate = rig.gate()
     link = rig.connect(key)
-    await until(gate.entered.is_set, 5)
+    await until(gate.entered.is_set, seconds=5)
     link.task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(link.task, 5)

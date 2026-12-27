@@ -41,6 +41,7 @@ from ante.core import Database
 from ante.eventbus.events import OrderCancelEvent, OrderRequestEvent
 from ante.strategy import StrategyMeta
 from ante.strategy.registry import StrategyRegistry
+from tests.unit._async_test_utils import until
 from tests.unit.test_bot_delete_refund_stall import StallRig
 from tests.unit.test_bot_manager_supervised import (
     ACCT,
@@ -49,7 +50,6 @@ from tests.unit.test_bot_manager_supervised import (
     GatedDb,
     Idle,
     Swallow,
-    until,
 )
 
 BALANCE = 10_000_000.0

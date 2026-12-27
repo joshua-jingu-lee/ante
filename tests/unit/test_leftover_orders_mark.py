@@ -20,6 +20,7 @@ from ante.eventbus.events import (
     BotStopEvent,
     OrderCancelFailedEvent,
 )
+from tests.unit._async_test_utils import until
 from tests.unit._leftover_rig import (
     leftovers,
     refused_stop,
@@ -37,7 +38,6 @@ from tests.unit._stop_limit_rig import (
     hands,
     signal,
     stop_limit,
-    until,
     within,
 )
 from tests.unit.test_leftover_orders_live import (

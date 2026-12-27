@@ -62,6 +62,7 @@ from ante.trade.order_tracker import OrderTracker
 from ante.trade.position import PositionHistory
 from ante.trade.recorder import TradeRecorder
 from ante.treasury import Treasury
+from tests.unit._async_test_utils import until
 from tests.unit._bot_supervisor_fakes import (
     ParkedClock,
     break_drop,
@@ -151,24 +152,6 @@ class FakeBroker:
         if isinstance(self.result, Exception):
             raise self.result
         return bool(self.result)
-
-
-async def _until(
-    condition: Any, what: str, seen: Any = None, seconds: float = 5.0
-) -> None:
-    """조건이 설 때까지 차례를 넘긴다. 기한에 걸리면 기다린 것과 관측값을 보인다."""
-
-    async def spin() -> None:
-        while not condition():
-            await asyncio.sleep(0)
-
-    try:
-        await asyncio.wait_for(spin(), seconds)
-    except TimeoutError:
-        observed = "" if seen is None else f" — 관측: {seen()!r}"
-        raise AssertionError(
-            f"{seconds}초 안에 서지 않았다: {what}{observed}"
-        ) from None
 
 
 class Rig:
@@ -342,10 +325,10 @@ async def rig(db: Database, tmp_path: Path, request: pytest.FixtureRequest):
 async def _drain_cleanups(rig: Rig) -> None:
     """계좌의 가라앉기 대기가 빈 뒤 계좌 정리 태스크가 모두 끝나기를 기다린다."""
     manager = rig.manager
-    await _until(
+    await until(
         lambda: not manager._settling,
         "계좌의 가라앉기 대기가 빔",
-        lambda: manager._settling,
+        seen=lambda: manager._settling,
     )
 
     async def drain() -> None:
@@ -377,13 +360,16 @@ async def _restart_wait(
     )
     await rig.manager.start_bot(bot_id)
     cooldown = bot.config.restart_cooldown_seconds
-    await _until(
+    await until(
         lambda: (
             _sup(rig, bot_id).state.stage is Stage.RESTART_WAIT
             and rig.clock.live(cooldown) == 1
         ),
         "재시작 대기의 쿨다운 하나",
-        lambda: (_sup(rig, bot_id).state.stage, [s for s, _ in rig.clock.sleepers]),
+        seen=lambda: (
+            _sup(rig, bot_id).state.stage,
+            [s for s, _ in rig.clock.sleepers],
+        ),
     )
     assert bot.status == BotStatus.ERROR
     return bot
@@ -720,7 +706,7 @@ async def test_error_transition_keeps_pending_actions(rig: Rig) -> None:
     assert rig.events("cancel") == []
 
     await asyncio.wait_for(rig.manager.resume_bot(BOT), 5)
-    await _until(lambda: rig.events("cancel") != [], "재개한 실행의 대기 액션")
+    await until(lambda: rig.events("cancel") != [], "재개한 실행의 대기 액션")
 
     assert [e.reason for e in rig.events("cancel")] == ["strategy-action"]
 
@@ -862,10 +848,10 @@ async def _bot_in(rig: Rig, bot_id: str, state: str, account_id: str = ACCT) -> 
 
 
 async def _wait_calls(rig: Rig, count: int = 1) -> None:
-    await _until(
+    await until(
         lambda: len(rig.broker.calls) >= count,
         f"증권사 취소 호출 {count}건",
-        lambda: rig.broker.calls,
+        seen=lambda: rig.broker.calls,
     )
 
 
@@ -1022,7 +1008,7 @@ async def _delete_waiting_on_the_sweep(rig: Rig) -> asyncio.Future[Any]:
     await _wait_calls(rig)
     waiting = _spy_wait(rig, "ord-1")
     deleting = asyncio.ensure_future(rig.manager.delete_bot(BOT))
-    await _until(
+    await until(
         lambda: deleting.done() or waiting != [], "삭제가 진행 중 취소를 기다림"
     )
     assert not deleting.done()
@@ -1043,7 +1029,7 @@ async def test_cancelled_waiting_delete_still_deletes(rig: Rig) -> None:
     finally:
         rig.broker.gate.set()
     await _drain_cleanups(rig)
-    await _until(lambda: BOT not in rig.manager._bots, "삭제의 끝")
+    await until(lambda: BOT not in rig.manager._bots, "삭제의 끝")
 
     assert rig.manager._cancelling_order_ids == {}
     assert [e.order_id for e in rig.events("cancel")] == ["ord-1"]
@@ -1173,10 +1159,10 @@ async def test_second_delete_gets_the_same_completion(rig: Rig, state: str) -> N
         first = asyncio.ensure_future(rig.manager.delete_bot(BOT))
         await _wait_calls(rig)
         second = asyncio.ensure_future(rig.manager.delete_bot(BOT))
-        await _until(
+        await until(
             lambda: len(_sup(rig).state.waiters) == 2,
             "두 삭제의 대기",
-            lambda: _sup(rig).state.waiters,
+            seen=lambda: _sup(rig).state.waiters,
         )
         with pytest.raises(BotNotFoundError):
             await asyncio.wait_for(rig.manager.start_bot(BOT), 5)
@@ -1466,10 +1452,10 @@ async def test_delete_proceeds_after_the_stop_run_deadline(rig: Rig) -> None:
         stop = asyncio.ensure_future(rig.manager.stop_bot(BOT))
         await asyncio.wait_for(SlowCancel.cancelling.wait(), timeout=5.0)
         delete = asyncio.ensure_future(rig.manager.delete_bot(BOT))
-        await _until(
+        await until(
             lambda: rig.clock.live(120) == 1 and len(_sup(rig).state.waiters) == 2,
             "실행 끝냄의 기한과 정지와 삭제의 대기",
-            lambda: ([s for s, _ in rig.clock.sleepers], _sup(rig).state.waiters),
+            seen=lambda: ([s for s, _ in rig.clock.sleepers], _sup(rig).state.waiters),
         )
         assert not stop.done()
         rig.clock.fire(120)
@@ -1489,7 +1475,7 @@ async def test_delete_proceeds_after_the_stop_run_deadline(rig: Rig) -> None:
     assert await rig.status("ord-1") == "cancelled"
     _assert_released_after_cancels(rig, treasury)
     assert BOT not in rig.manager._bots
-    await _until(lambda: run_task.done(), "놓은 실행의 끝")
+    await until(lambda: run_task.done(), "놓은 실행의 끝")
     assert rig.broker.calls == ["bk-ord-1"]
 
 
@@ -1502,10 +1488,10 @@ async def test_late_stop_cancel_overlapping_the_sweep_runs_to_the_end(rig: Rig) 
     try:
         stop = asyncio.ensure_future(rig.manager.stop_bot(BOT))
         await _wait_calls(rig)
-        await _until(
+        await until(
             lambda: rig.clock.live(STEP_DEADLINE_SECONDS) == 1,
             "취소 단계의 기한",
-            lambda: [s for s, _ in rig.clock.sleepers],
+            seen=lambda: [s for s, _ in rig.clock.sleepers],
         )
         rig.clock.fire(STEP_DEADLINE_SECONDS)
         cleanup = await asyncio.wait_for(stop, timeout=5.0)
@@ -1513,7 +1499,7 @@ async def test_late_stop_cancel_overlapping_the_sweep_runs_to_the_end(rig: Rig) 
         assert cleanup is not None
         assert (cleanup.cancelled, cleanup.incomplete) == (0, 1)
         await rig.bus.publish(_suspend())
-        await _until(lambda: rig.events("sweep") != [], "계좌 정리의 결과")
+        await until(lambda: rig.events("sweep") != [], "계좌 정리의 결과")
         [sweep] = rig.events("sweep")
         assert "취소하지 않고 남긴 열린 주문: 1건" in sweep.message
         assert sweep.level == "warning"
@@ -1521,7 +1507,7 @@ async def test_late_stop_cancel_overlapping_the_sweep_runs_to_the_end(rig: Rig) 
         assert await rig.status("ord-1") == "open"
     finally:
         _release_held(rig)
-    await _until(lambda: rig.manager._cancelling_order_ids == {}, "늦은 취소의 끝")
+    await until(lambda: rig.manager._cancelling_order_ids == {}, "늦은 취소의 끝")
 
     assert rig.broker.completed == ["bk-ord-1"]
     assert [(e.order_id, e.reason) for e in rig.events("cancel")] == [
@@ -1581,7 +1567,7 @@ async def test_cancelled_delete_caller_still_deletes(rig: Rig) -> None:
     finally:
         _release_held(rig)
     cleanup = await asyncio.wait_for(stop, timeout=5.0)
-    await _until(lambda: BOT not in rig.manager._bots, "삭제의 끝")
+    await until(lambda: BOT not in rig.manager._bots, "삭제의 끝")
 
     assert cleanup is not None
     assert cleanup.cancelled == 1
@@ -1624,10 +1610,10 @@ async def test_delete_during_suspension_stop_cancels_every_open_order(
         delete = asyncio.ensure_future(rig.manager.delete_bot(BOT))
         await asyncio.wait_for(channels.delete_entered.wait(), timeout=5.0)
         SlowCancel.release.set()
-        await _until(
+        await until(
             lambda: in_flight.met != [],
             "계좌 정리와 삭제가 진행 중인 취소에서 만남",
-            lambda: (rig.broker.calls, _sup(rig).state.step),
+            seen=lambda: (rig.broker.calls, _sup(rig).state.step),
         )
     finally:
         _release_held(rig)
@@ -1665,7 +1651,7 @@ async def test_account_suspension_reports_its_own_cancels(
         await rig.seed("ord-2")
         await rig.seed("ord-3")
         await rig.bus.publish(_suspend())
-        await _until(lambda: _sup(rig).state.account_suspended, "계좌 정지의 처리")
+        await until(lambda: _sup(rig).state.account_suspended, "계좌 정지의 처리")
         assert stop.done() is not overlap
     finally:
         _release_held(rig)
@@ -1729,10 +1715,10 @@ async def test_stop_finishing_before_the_delete_notifies(
         await asyncio.wait_for(SlowCancel.cancelling.wait(), timeout=WAIT)
         delete = asyncio.ensure_future(rig.manager.delete_bot(BOT))
         tasks.append(delete)
-        await _until(
+        await until(
             lambda: len(_sup(rig).state.waiters) == 2,
             "정지와 삭제의 대기",
-            lambda: _sup(rig).state.waiters,
+            seen=lambda: _sup(rig).state.waiters,
         )
         assert not stop.done()
         assert not delete.done()
@@ -1770,14 +1756,14 @@ async def test_other_bot_stopped_inside_suppressed_stop_still_notifies(
     rig.bus.subscribe(BotStoppedEvent, _stop_other, priority=50)
 
     await asyncio.wait_for(rig.manager.stop_bot(BOT, suppress_notification=True), WAIT)
-    await _until(lambda: _notes(rig) != [], "다른 봇의 「봇 중지」")
-    await _until(
+    await until(lambda: _notes(rig) != [], "다른 봇의 「봇 중지」")
+    await until(
         lambda: other.status in (BotStatus.STOPPED, BotStatus.DELETED),
         "다른 봇의 멈춤",
-        lambda: other.status,
+        seen=lambda: other.status,
     )
     if path == "delete_bot":
-        await _until(lambda: OTHER not in rig.manager._bots, "다른 봇의 삭제의 끝")
+        await until(lambda: OTHER not in rig.manager._bots, "다른 봇의 삭제의 끝")
     await asyncio.wait_for(_sup(rig).join(), WAIT)
 
     assert nested == [path]

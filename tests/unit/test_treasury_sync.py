@@ -1,7 +1,5 @@
 """Treasury 잔고 동기화 테스트."""
 
-import asyncio
-
 import pytest
 
 from ante.core import Database
@@ -9,6 +7,7 @@ from ante.eventbus import EventBus
 from ante.eventbus.events import BalanceSyncedEvent
 from ante.trade.models import PositionSnapshot
 from ante.treasury import Treasury
+from tests.unit._async_test_utils import until
 
 # ── Fixtures ─────────────────────────────────────
 
@@ -33,14 +32,6 @@ async def treasury(db, eventbus):
     )
     await t.initialize()
     return t
-
-
-async def _until(predicate, *, guard: float = 5.0) -> None:
-    async def _poll() -> None:
-        while not predicate():
-            await asyncio.sleep(0)
-
-    await asyncio.wait_for(_poll(), timeout=guard)
 
 
 class FakeBroker:
@@ -297,7 +288,7 @@ class TestSyncLoop:
         assert treasury._sync_task is not None
         assert not treasury._sync_task.done()
 
-        await _until(lambda: broker.call_count >= 1)
+        await until(lambda: broker.call_count >= 1)
         await treasury.stop_sync()
 
         assert treasury._sync_task is None
@@ -309,7 +300,7 @@ class TestSyncLoop:
         pos_history = FakePositionHistory()
 
         treasury.start_sync(broker, pos_history, interval_seconds=100)
-        await _until(lambda: treasury.get_last_sync_coverage() is not None)
+        await until(lambda: treasury.get_last_sync_coverage() is not None)
         await treasury.stop_sync()
 
         assert treasury._account_balance == 5_000_000.0
@@ -328,7 +319,7 @@ class TestSyncLoop:
         pos_history = FakePositionHistory()
 
         treasury.start_sync(broker, pos_history, interval_seconds=100)
-        await _until(lambda: broker.call_count >= 1)
+        await until(lambda: broker.call_count >= 1)
         await treasury.stop_sync()
 
         assert treasury._account_balance == 10_000_000.0  # 이전 값 유지
@@ -342,7 +333,7 @@ class TestSyncLoop:
         pos_history = FakePositionHistory()
 
         treasury.start_sync(broker, pos_history, interval_seconds=100)
-        await _until(lambda: treasury.get_last_sync_coverage() is not None)
+        await until(lambda: treasury.get_last_sync_coverage() is not None)
         await treasury.stop_sync()
 
         assert len(received) == 1
@@ -364,7 +355,7 @@ class TestSyncLoop:
         pos_history = FakePositionHistory()
 
         treasury.start_sync(broker, pos_history, interval_seconds=100)
-        await _until(lambda: broker.buyable_call_count >= 1)
+        await until(lambda: broker.buyable_call_count >= 1)
         await treasury.stop_sync()
 
         # get_buyable는 호출되었으나 실패 → 예외로 cycle 중단.
@@ -473,7 +464,7 @@ class TestSyncLogsCarryAccount:
         acc_a.start_sync(FakeBroker(), FakePositionHistory(), interval_seconds=100)
         acc_b.start_sync(FailingBroker(), FakePositionHistory(), interval_seconds=100)
         acc_b.start_sync(FailingBroker(), FakePositionHistory(), interval_seconds=100)
-        await _until(
+        await until(
             lambda: (
                 acc_a.get_last_sync_coverage() is not None
                 and bool(self._records(caplog, self._FAILED))
@@ -533,18 +524,18 @@ class TestSyncLogsCarryAccount:
             trading_mode="virtual",
             price_resolver=resolver,
         )
-        await _until(lambda: treasury.get_last_sync_coverage() is not None)
+        await until(lambda: treasury.get_last_sync_coverage() is not None)
         await treasury.stop_sync()
 
         treasury.start_sync(FakeBroker(), FakePositionHistory(), interval_seconds=100)
         treasury.start_sync(FakeBroker(), FakePositionHistory(), interval_seconds=100)
-        await _until(lambda: treasury.get_last_sync_coverage() is not None)
+        await until(lambda: treasury.get_last_sync_coverage() is not None)
         await treasury.stop_sync()
 
         treasury.start_sync(
             FailingBroker(), FakePositionHistory(), interval_seconds=100
         )
-        await _until(lambda: bool(self._records(caplog, self._FAILED)))
+        await until(lambda: bool(self._records(caplog, self._FAILED)))
         await treasury.stop_sync()
 
         records = self._records(caplog)
@@ -591,7 +582,7 @@ class TestExternalPositions:
         )
 
         treasury.start_sync(broker, pos_history, interval_seconds=100)
-        await _until(lambda: treasury.get_last_sync_coverage() is not None)
+        await until(lambda: treasury.get_last_sync_coverage() is not None)
         await treasury.stop_sync()
 
         assert treasury._external_purchase_amount == 3_000_000.0  # 50 * 60000
@@ -622,7 +613,7 @@ class TestExternalPositions:
         )
 
         treasury.start_sync(broker, pos_history, interval_seconds=100)
-        await _until(lambda: treasury.get_last_sync_coverage() is not None)
+        await until(lambda: treasury.get_last_sync_coverage() is not None)
         await treasury.stop_sync()
 
         assert treasury._external_purchase_amount == 0.0
@@ -643,7 +634,7 @@ class TestExternalPositions:
         pos_history = FakePositionHistory(positions=[])
 
         treasury.start_sync(broker, pos_history, interval_seconds=100)
-        await _until(lambda: treasury.get_last_sync_coverage() is not None)
+        await until(lambda: treasury.get_last_sync_coverage() is not None)
         await treasury.stop_sync()
 
         assert treasury._external_purchase_amount == 3_000_000.0
@@ -666,7 +657,7 @@ class TestExternalPositions:
         treasury.start_sync(
             broker, pos_history, interval_seconds=100, trading_mode="live"
         )
-        await _until(lambda: treasury.get_last_sync_coverage() is not None)
+        await until(lambda: treasury.get_last_sync_coverage() is not None)
         await treasury.stop_sync()
 
         assert treasury._external_purchase_amount == 3_000_000.0
@@ -687,7 +678,7 @@ class TestExternalPositions:
         pos_history = FakePositionHistory(positions=[])
 
         treasury.start_sync(broker, pos_history, interval_seconds=100)
-        await _until(lambda: treasury.get_last_sync_coverage() is not None)
+        await until(lambda: treasury.get_last_sync_coverage() is not None)
         await treasury.stop_sync()
 
         assert treasury._external_purchase_amount == 3_000_000.0
@@ -711,7 +702,7 @@ class TestExternalPositions:
         pos_history = FakePositionHistory(positions=[])
 
         treasury.start_sync(broker, pos_history, interval_seconds=100)
-        await _until(lambda: treasury.get_last_sync_coverage() is not None)
+        await until(lambda: treasury.get_last_sync_coverage() is not None)
         await treasury.stop_sync()
 
         assert len(received) == 1
@@ -818,7 +809,7 @@ class TestVirtualSync:
             interval_seconds=100,
             trading_mode="virtual",
         )
-        await _until(lambda: treasury.get_last_sync_coverage() is not None)
+        await until(lambda: treasury.get_last_sync_coverage() is not None)
         await treasury.stop_sync()
 
         # price_resolver 없으면 avg_entry_price 사용 -> eval == purchase
@@ -860,7 +851,7 @@ class TestVirtualSync:
             trading_mode="virtual",
             price_resolver=mock_price_resolver,
         )
-        await _until(lambda: treasury.get_last_sync_coverage() is not None)
+        await until(lambda: treasury.get_last_sync_coverage() is not None)
         await treasury.stop_sync()
 
         assert treasury._purchase_amount == 10_000_000.0  # 100*70000 + 50*60000
@@ -891,7 +882,7 @@ class TestVirtualSync:
             trading_mode="virtual",
             price_resolver=failing_resolver,
         )
-        await _until(lambda: treasury.get_last_sync_coverage() is not None)
+        await until(lambda: treasury.get_last_sync_coverage() is not None)
         await treasury.stop_sync()
 
         # fallback: avg_entry_price 사용
@@ -908,7 +899,7 @@ class TestVirtualSync:
             interval_seconds=100,
             trading_mode="virtual",
         )
-        await _until(lambda: treasury.get_last_sync_coverage() is not None)
+        await until(lambda: treasury.get_last_sync_coverage() is not None)
         await treasury.stop_sync()
 
         assert treasury._purchase_amount == 0.0
@@ -940,7 +931,7 @@ class TestVirtualSync:
             trading_mode="virtual",
             price_resolver=mock_resolver,
         )
-        await _until(lambda: treasury.get_last_sync_coverage() is not None)
+        await until(lambda: treasury.get_last_sync_coverage() is not None)
         await treasury.stop_sync()
 
         summary = treasury.get_summary()
@@ -973,7 +964,7 @@ class TestVirtualSync:
             interval_seconds=100,
             trading_mode="virtual",
         )
-        await _until(lambda: treasury.get_last_sync_coverage() is not None)
+        await until(lambda: treasury.get_last_sync_coverage() is not None)
         await treasury.stop_sync()
 
         assert len(received) == 1
@@ -992,7 +983,7 @@ class TestVirtualSync:
             interval_seconds=100,
             trading_mode="virtual",
         )
-        await _until(lambda: treasury.get_last_sync_coverage() is not None)
+        await until(lambda: treasury.get_last_sync_coverage() is not None)
         await treasury.stop_sync()
 
         assert treasury.last_synced_at is not None
@@ -1051,7 +1042,7 @@ class TestCrossAccountFilter:
         )
 
         treasury.start_sync(broker, pos_history, interval_seconds=100)
-        await _until(lambda: treasury.get_last_sync_coverage() is not None)
+        await until(lambda: treasury.get_last_sync_coverage() is not None)
         await treasury.stop_sync()
 
         # Treasury 가 자기 account_id 로 명시 필터링했어야 한다.
@@ -1087,7 +1078,7 @@ class TestCrossAccountFilter:
             interval_seconds=100,
             trading_mode="virtual",
         )
-        await _until(lambda: treasury.get_last_sync_coverage() is not None)
+        await until(lambda: treasury.get_last_sync_coverage() is not None)
         await treasury.stop_sync()
 
         # 자기 account_id 로만 집계되었어야 한다.

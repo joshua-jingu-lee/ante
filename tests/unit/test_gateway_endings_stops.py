@@ -26,6 +26,7 @@ from ante.eventbus.events import (
 from ante.main import _shutdown
 from ante.notification.base import NotificationAdapter, NotificationLevel
 from ante.notification.service import NotificationService
+from tests.unit._async_test_utils import until
 from tests.unit._bot_supervisor_fakes import Sleep, stop_all_waiting, wait_closing
 from tests.unit._stop_limit_rig import (
     ACCOUNT,
@@ -40,7 +41,6 @@ from tests.unit._stop_limit_rig import (
     hands,
     signal,
     stop_limit,
-    until,
     within,
 )
 

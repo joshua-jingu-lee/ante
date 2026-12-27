@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import itertools
 import json
 from collections.abc import AsyncIterator, Iterator
@@ -24,6 +23,7 @@ from ante.eventbus.events import NotificationEvent
 from ante.notification.base import NotificationAdapter, NotificationLevel
 from ante.notification.service import NotificationService
 from tests.conftest import ManualClock
+from tests.unit._async_test_utils import until
 from tests.unit._stop_limit_rig import Hands, hands, signal
 from tests.unit._unfinished_rig import (
     ACCOUNT,
@@ -460,10 +460,12 @@ async def assembled(
 
 
 async def _until_sent(channel: _Channel, count: int) -> None:
-    end = asyncio.get_running_loop().time() + 10
-    while len(channel.sent) < count:
-        assert asyncio.get_running_loop().time() < end, channel.sent
-        await asyncio.sleep(0)
+    await until(
+        lambda: len(channel.sent) >= count,
+        f"알림 {count}건",
+        seconds=10,
+        seen=lambda: channel.sent,
+    )
 
 
 async def test_the_adapter_an_account_gets_reaches_the_notification_service(
