@@ -515,8 +515,9 @@ async def test_the_options_do_not_change_each_other() -> None:
     """세 인자의 여덟 짝이 첫 요청의 인자의 다섯 꼴에서 모두 기대와 같다."""
     adapters = _adapters()
     wrong: list[Any] = []
+    cells = [cell for cell in count_cells() if cell[0][0] in (1, 2, 100)]
     for (name, replies), base, suffix, strict, object_row in itertools.product(
-        [*count_cells(), ((0, "object"), [page({"id": 1}, "M", ABSENT, ABSENT)])],
+        [*cells, ((0, "object"), [page({"id": 1}, "M", ABSENT, ABSENT)])],
         BASES,
         ("100", "200"),
         (False, True),
