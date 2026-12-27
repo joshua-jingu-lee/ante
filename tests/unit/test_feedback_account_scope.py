@@ -192,7 +192,7 @@ async def test_get_trade_history_scoped_to_bot_account(feedback):
 
 async def test_get_equity_curve_scoped_to_bot_account(feedback):
     """acc-a만, get_trades account_id=acc-a, status=FILLED·limit=10000 보존."""
-    curve = await feedback.get_equity_curve(BOT_ID, initial_balance=0.0)
+    curve = await feedback.get_equity_curve(BOT_ID, initial_balance=0.0, zone=UTC)
 
     # acc-a의 AAA 거래(1/1)만 곡선에 반영 → 단일 날짜
     assert [pt["date"] for pt in curve] == ["2026-01-01"]
@@ -218,4 +218,4 @@ async def test_get_trade_history_missing_bot_raises(feedback):
 async def test_get_equity_curve_missing_bot_raises(feedback):
     """미존재 bot_id → BotNotFoundError (get_bot_performance와 동일 계약)."""
     with pytest.raises(BotNotFoundError):
-        await feedback.get_equity_curve("missing-bot")
+        await feedback.get_equity_curve("missing-bot", zone=UTC)
