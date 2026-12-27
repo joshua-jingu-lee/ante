@@ -54,6 +54,7 @@ from tests.unit.test_account_broker_pairing import KEPT, ROWS
 DAY, TICK = timedelta(days=1), timedelta(microseconds=1)
 SECOND, HOUR = timedelta(seconds=1), timedelta(hours=1)
 FIRST, LAST = date(2024, 1, 1), date(2037, 12, 31)
+TRACKER_LOG = "ante.trade.order_tracker"
 ZONED = ("+00:00", "+09:00", "-05:00")
 
 
@@ -872,6 +873,56 @@ class TestAssembly:
             "seoul": ["20260114"] + ["20260115"] * 5,
             "york": ["20260114"] * 4 + ["20260115"] * 2,
         }
+
+    @pytest.mark.parametrize("way", ["subscriber", "gateway"])
+    @pytest.mark.parametrize(
+        "stamp", [None, datetime(2020, 1, 1)], ids=["none", "no-zone"]
+    )
+    @pytest.mark.parametrize("name", ["seoul", "york"])
+    async def test_an_unreadable_time_is_still_tracked_with_the_day_of_now(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        name: str,
+        stamp: datetime | None,
+        way: str,
+    ) -> None:
+        """제출의 두 길. 경고 한 줄을 남기고, 뒤의 폴에서 체결되고 제 날에 만료된다."""
+        given = [live("seoul"), live("york", "mock", NEW_YORK)]
+        now = utc("2026-01-14T15:01")
+        day, midnight = {
+            "seoul": (old_business_date(now), "2026-01-15T15:00"),
+            "york": ("20260114", "2026-01-15T05:00"),
+        }[name]
+        manual = ManualClock(now)
+        with clock.use_clock(manual):
+            async with daemon(tmp_path / "a.db", monkeypatch, *given) as made:
+                broker = made.broker(name)
+                broker.rows = []
+                event = submitted(name, "t-1", "77", timestamp=stamp)
+                caplog.clear()
+                if way == "subscriber":
+                    await made.bus.publish(event)
+                else:
+                    await made.gateway._track_cancelled_submit(event)
+                warned = [r for r in caplog.records if r.name == TRACKER_LOG]
+                assert [r.levelname for r in warned] == ["WARNING"]
+                [record] = await made.tracker.get_open_orders(name)
+                assert (record.order_id, record.submitted_date) == ("t-1", day)
+                assert record.submitted_at == now.isoformat()
+
+                broker.rows = [row(record, 4.0, record.submitted_at)]
+                at(manual, utc(midnight) - SECOND)
+                assert await made.poll(name) == [(day, day)]
+                found = await made.read("t-1")
+                assert (found.status, found.recorded_filled_qty) == (
+                    "partially_filled",
+                    4.0,
+                )
+                at(manual, utc(midnight))
+                await made.poll(name)
+                assert (await made.read("t-1")).status == "expired"
 
     async def test_an_account_not_in_memory_is_still_tracked(
         self,

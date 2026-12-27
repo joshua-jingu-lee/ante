@@ -6,7 +6,7 @@ import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, tzinfo
+from datetime import UTC, datetime, tzinfo
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
@@ -26,6 +26,19 @@ logger = logging.getLogger(__name__)
 def _utc_now_text() -> str:
     """시계의 현재 UTC 시각을 ``YYYY-MM-DD HH:MM:SS`` 로."""
     return clock.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _submitted_moment(event: OrderSubmittedEvent) -> datetime:
+    """제출의 시각. 이벤트의 시각이 없거나 시간대가 없으면 경고하고 지금이다."""
+    stamp = event.timestamp
+    if isinstance(stamp, datetime) and stamp.utcoffset() is not None:
+        return stamp
+    logger.warning(
+        "제출 이벤트의 시각을 읽지 못해 지금으로 적는다: order_id=%s timestamp=%r",
+        event.order_id,
+        stamp,
+    )
+    return clock.now(UTC)
 
 
 class OrderStatus(StrEnum):
@@ -346,6 +359,7 @@ class OrderTracker:
                 event.broker_order_id,
             )
             return
+        moment = _submitted_moment(event)
         await self.open(
             order_id=event.order_id,
             account_id=event.account_id,
@@ -356,10 +370,8 @@ class OrderTracker:
             side=event.side,
             order_type=event.order_type,
             ordered_qty=event.quantity,
-            submitted_date=business_date(
-                event.timestamp, self.day_zone(event.account_id)
-            ),
-            submitted_at=event.timestamp.isoformat() if event.timestamp else None,
+            submitted_date=business_date(moment, self.day_zone(event.account_id)),
+            submitted_at=moment.isoformat(),
             order_price=event.price,
             exchange=event.exchange,
             stop_price=event.stop_price,
