@@ -207,7 +207,7 @@ def test_fixture_is_what_build_py_wrote(tmp_path: Path) -> None:
 async def test_migration_keeps_old_orders(boot: Boot, tmp_path: Path) -> None:
     async def body(s: main.Services) -> None:
         rows = await s.db.fetch_all("SELECT seq FROM schema_version ORDER BY seq")
-        assert [row["seq"] for row in rows] == [1, 2, 3, 4, 5, 6, 7, 8]
+        assert [row["seq"] for row in rows] == [1, 2, 3, 4, 5, 6, 7, 8, 9]
         columns = await s.db.fetch_all("PRAGMA table_info(order_tracker)")
         assert "exchange" in [column["name"] for column in columns]
         order = await s.order_tracker.get("o-live-1")
@@ -216,6 +216,65 @@ async def test_migration_keeps_old_orders(boot: Boot, tmp_path: Path) -> None:
 
     await boot(body)
     assert (tmp_path / "config/db/ante.db.bak.v0.12.0").is_file()
+
+
+def stored(path: Path) -> dict[str, list[tuple[Any, ...]]]:
+    """율을 뺀 계좌의 칸과, 예산과 거래의 행."""
+    with closing(sqlite3.connect(path)) as conn:
+        columns = [row[1] for row in conn.execute("PRAGMA table_info(accounts)")]
+        others = ", ".join(c for c in columns if not c.endswith("_commission_rate"))
+        return {
+            "accounts": conn.execute(
+                f"SELECT {others} FROM accounts ORDER BY account_id"
+            ).fetchall(),
+            "budgets": conn.execute(
+                "SELECT account_id, bot_id, allocated, available, reserved, spent,"
+                " returned FROM bot_budgets ORDER BY bot_id"
+            ).fetchall(),
+            "trades": conn.execute(
+                "SELECT trade_id, account_id, side, quantity, price, commission, status"
+                " FROM trades ORDER BY trade_id"
+            ).fetchall(),
+        }
+
+
+def rates(path: Path) -> dict[str, tuple[str, float, float]]:
+    with closing(sqlite3.connect(path)) as conn:
+        found = conn.execute(
+            "SELECT account_id, broker_type, buy_commission_rate, sell_commission_rate"
+            " FROM accounts"
+        ).fetchall()
+    return {account_id: (kind, buy, sell) for account_id, kind, buy, sell in found}
+
+
+async def test_only_the_fake_broker_accounts_get_the_new_rates(
+    boot: Boot, tmp_path: Path
+) -> None:
+    """가짜 증권사의 계좌만 새 율이고, 0인 실전 계좌와 예산과 거래는 그대로다."""
+    path = tmp_path / "config/db/ante.db"
+    old, before = rates(path), stored(path)
+    assert {(buy, sell) for _, buy, sell in old.values()} == {(0.0, 0.0)}
+    assert {name for name, row in old.items() if row[0] == "kis-domestic"} == set(LIVE)
+    expected = {
+        name: (kind, 0.0, 0.0) if name in LIVE else ("test", 0.00015, 0.00195)
+        for name, (kind, _, _) in old.items()
+    }
+
+    async def body(s: main.Services) -> dict[str, tuple[str, float, float]]:
+        treasuries = {t.account_id: t for t in s.treasury_manager.list_all()}
+        return {
+            name: (
+                (await s.account_service.get(name)).broker_type,
+                treasuries[name].buy_commission_rate,
+                treasuries[name].sell_commission_rate,
+            )
+            for name in old
+        }
+
+    for _ in range(2):
+        assert await boot(body) == expected
+        assert rates(path) == expected
+        assert stored(path) == before
 
 
 async def test_bots_come_back_created_and_not_running(boot: Boot) -> None:

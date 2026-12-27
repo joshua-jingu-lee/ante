@@ -30,16 +30,21 @@ from tests.unit._readiness_gate_helpers import (
 # ── Fake/Stub 구현체 ─────────────────────────────
 
 
-def _gate_account_service(account_id: str = "acct1"):
+def _gate_account_service(account_id: str = "acct1", buy_rate: str = "0.00015"):
     """#2398 G9 backstop 용 account_service stub((test, virtual))."""
+    from dataclasses import replace
+    from decimal import Decimal
     from unittest.mock import AsyncMock, MagicMock
 
     from ante.account.models import TradingMode
 
     svc = MagicMock()
     svc.get = AsyncMock(
-        return_value=make_account(
-            account_id, broker_type="test", trading_mode=TradingMode.VIRTUAL
+        return_value=replace(
+            make_account(
+                account_id, broker_type="test", trading_mode=TradingMode.VIRTUAL
+            ),
+            buy_commission_rate=Decimal(buy_rate),
         )
     )
     return svc
@@ -492,7 +497,7 @@ class TestVirtualExecutor:
 
     async def test_virtual_fill_sell(self, eventbus):
         """Virtual 계좌 봇의 매도 주문 → 가상 체결."""
-        executor = _virtual_executor(eventbus=eventbus, commission_rate=0.00015)
+        executor = _virtual_executor(eventbus=eventbus)
         executor.register_bot("virtual1")
         executor.subscribe()
 
@@ -562,7 +567,7 @@ class TestVirtualExecutor:
         """수수료 계산 검증."""
         executor = _virtual_executor(
             eventbus=eventbus,
-            commission_rate=0.001,  # 0.1%
+            account_service=_gate_account_service(buy_rate="0.001"),  # 0.1%
         )
         executor.register_bot("virtual1")
         executor.subscribe()

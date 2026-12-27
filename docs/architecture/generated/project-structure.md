@@ -203,7 +203,8 @@ src/ante/
 │   │   ├── v005_trades_timestamp_isoformat.py
 │   │   ├── v006_order_tracker_order_price.py
 │   │   ├── v007_order_tracker_exchange.py
-│   │   └── v008_order_tracker_stop_price.py
+│   │   ├── v008_order_tracker_stop_price.py
+│   │   └── v009_zero_commission_rates.py
 │   ├── __init__.py
 │   ├── backup.py
 │   └── migrations.py

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -103,6 +104,17 @@ class BrokerPreset:
     default_name: str
     required_credentials: list[str]
     default_rule_types: tuple[str, ...]
+
+
+def is_usable_rate(value: object) -> bool:
+    """불리언이 아닌 유한한 0 이상의 수인가."""
+    if isinstance(value, bool) or not isinstance(value, int | float | Decimal):
+        return False
+    try:
+        number = float(value)
+    except (OverflowError, ValueError):
+        return False
+    return math.isfinite(number) and number >= 0
 
 
 def is_blank_credential(value: Any) -> bool:

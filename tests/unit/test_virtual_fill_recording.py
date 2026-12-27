@@ -8,7 +8,8 @@ VirtualExecutor 는 OrderFilledEvent 를 발행하기 전에 FillApplier.apply_d
 from __future__ import annotations
 
 import asyncio
-from dataclasses import asdict
+from dataclasses import asdict, replace
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -46,8 +47,10 @@ def _account_service() -> Any:
 
     svc = MagicMock()
     svc.get = AsyncMock(
-        return_value=make_account(
-            ACCT, broker_type="test", trading_mode=TradingMode.VIRTUAL
+        return_value=replace(
+            make_account(ACCT, broker_type="test", trading_mode=TradingMode.VIRTUAL),
+            buy_commission_rate=Decimal(str(BUY_RATE)),
+            sell_commission_rate=Decimal(str(SELL_RATE)),
         )
     )
     return svc
