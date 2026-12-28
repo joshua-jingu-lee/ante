@@ -700,6 +700,112 @@ async def test_a_publisher_that_sends_a_row_and_ends_comes_back_every_interval(
     assert seen == [f"k{turn}" for turn in range(7)]
 
 
+async def test_the_gap_starts_over_only_after_the_row_is_marked(
+    outbox: FillOutbox,
+    publisher: FillOutboxPublisher,
+    loop_time: LoopTime,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """나갔어도 발행됨으로 적지 못하고 끝나기를 되풀이하면 간격은 는다."""
+
+    async def unmarked(_: int) -> None:
+        raise Odd
+
+    monkeypatch.setattr(outbox, "mark_published", unmarked)
+    seen = delivered(publisher._eventbus)
+    await put(outbox, "one")
+    await publisher.start()
+    publisher.notify()
+    gaps: list[int] = []
+    for turn in range(1, 6):
+        left = await _ended(publisher)
+        gaps.append(round(left / LONG))
+        loop_time.advance(left + 1)
+        await until(lambda n=turn: len(seen) > n, "다음 시도", seconds=5)
+    assert gaps == [1, 2, 4, 8, 8]
+
+
+async def test_the_notice_is_one_whatever_the_ends(
+    outbox: FillOutbox,
+    publisher: FillOutboxPublisher,
+    loop_time: LoopTime,
+    notices: list[NotificationEvent],
+    manual_clock: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """끝의 종류가 달라도 알림은 간격에 한 번이다."""
+    ends = [Odd, GeneratorExit, asyncio.CancelledError, BaseException, Odd]
+    tried: list[str] = []
+
+    async def fetching(limit: int = 100) -> list[dict[str, Any]]:
+        end = ends[len(tried) % len(ends)]
+        tried.append(end.__name__)
+        raise end
+
+    monkeypatch.setattr(outbox, "fetch_unpublished", fetching)
+    await publisher.start()
+    publisher.notify()
+    for turn in range(1, len(ends) + 1):
+        loop_time.advance(await _ended(publisher) + 1)
+        await until(lambda n=turn: len(tried) > n, "다음 시도", seconds=5)
+    assert len(set(tried)) == 4
+    assert [n.title for n in notices] == [TITLE]
+
+
+async def test_the_fills_behind_ending_ones_wait_an_interval_for_each(
+    outbox: FillOutbox, publisher: FillOutboxPublisher, loop_time: LoopTime
+) -> None:
+    """알려진 한계: 발행기를 끝내는 행 하나마다 뒤의 행이 간격만큼 늦는다."""
+    many = 10
+    seen = delivered(publisher._eventbus)
+    known: set[str] = set()
+
+    async def bare(event: Any) -> None:
+        if event.order_id != "behind" and event.order_id not in known:
+            known.add(event.order_id)
+            await _shape_b3()
+
+    publisher._eventbus.subscribe(OrderFilledEvent, bare)
+    await put(outbox, *(f"k{n}" for n in range(many)), "behind")
+    await publisher.start()
+    publisher.notify()
+    late = 0
+    for turn in range(1, many + 1):
+        left = await _ended(publisher)
+        late += round(left / LONG)
+        assert "behind" not in seen
+        loop_time.advance(left + 1)
+        await until(
+            lambda n=turn: len(known) > n or "behind" in seen, "다음 끝", seconds=5
+        )
+    assert late == many
+    await until(lambda: "behind" in seen, "뒤의 행", seconds=5)
+
+
+@pytest.mark.parametrize("lives", [False, True], ids=["shorter", "longer"])
+async def test_an_end_without_a_stop_is_told_when_the_loop_lives_on(
+    publisher: FillOutboxPublisher,
+    loop_time: LoopTime,
+    notices: list[NotificationEvent],
+    caplog: pytest.LogCaptureFixture,
+    lives: bool,
+) -> None:
+    """알려진 한계: 멈춤 없이 태스크만 끊기면 로그가 남고, 간격을 넘기면 다시 뜬다."""
+    await publisher.start()
+    [task] = _live()
+    task.cancel()
+    left = await _ended(publisher)
+    logs = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert ["다시 띄움" in r.getMessage() for r in logs] == [True]
+    loop_time.advance(left + (1 if lives else -5))
+    if lives:
+        await until(lambda: notices, "알림", seconds=5)
+    await _tick()
+    assert (len(_live()), len(notices)) == ((1, 1) if lives else (0, 0))
+    await within(publisher.stop())
+    _nothing_left(publisher)
+
+
 async def test_the_notice_comes_again_after_the_interval(
     publisher: FillOutboxPublisher,
     loop_time: LoopTime,
