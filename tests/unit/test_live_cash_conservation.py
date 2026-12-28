@@ -518,6 +518,116 @@ async def test_a_fill_whose_settlement_failed_stays_off_until_the_bot_is_deleted
     assert near(rig.treasury.unallocated, alone)
 
 
+@pytest.mark.parametrize("when", ["after a sync", "before a sync", "before the cash"])
+@pytest.mark.parametrize("cause", ["settlement failed", "cost zero", "amount"])
+@pytest.mark.parametrize("side", [BUY, SOLD])
+@pytest.mark.parametrize("currency", CURRENCIES)
+async def test_deleting_the_bot_ends_it_then_or_at_the_next_sync(
+    db: Database, currency: str, side: str, cause: str, when: str
+) -> None:
+    """한계 2와 3. 계좌 잔고가 담았으면 지운 때, 아니면 다음 동기화에서 끝난다."""
+    synced, held_back = when == "after a sync", when == "before the cash"
+    rig = await funded(db, currency)
+    fill = a_fill(currency, side)
+    if cause == "cost zero":
+        fill = replace(fill, recorded=0.0)
+    if cause == "amount":
+        fill = replace(fill, actual=0.0, recorded=0.0, booked=fill.price + 2)
+    await ordered(rig, fill)
+    if not held_back:
+        rig.bank_sees(fill)
+    booked = Fraction(0)
+    if cause == "settlement failed":
+        treasury: Any = rig.treasury
+
+        async def failing(*_: Any) -> None:
+            raise OSError("fake")
+
+        treasury._persist_fill_settlement = failing
+        await rig.bot_sees(fill)
+        del treasury._persist_fill_settlement
+    else:
+        await rig.bot_sees(fill)
+        booked = fill.settled
+    if synced:
+        await rig.sync()
+    await rig.treasury.release_budget(BOT)
+    alone = Fraction((HOME if currency == KRW else ABROAD).cash) - rig.held
+    if synced:
+        assert near(rig.treasury.unallocated, alone + fill.paid)
+    else:
+        assert near(rig.treasury.unallocated, alone + booked)
+        assert booked != fill.paid
+    if held_back:
+        await rig.sync()
+        assert near(rig.treasury.unallocated, alone)
+        rig.bank_sees(fill)
+    for _ in range(2):
+        await rig.sync()
+        assert near(rig.treasury.unallocated, alone + fill.paid)
+
+
+@pytest.mark.parametrize("currency", CURRENCIES)
+async def test_a_fill_both_saw_while_the_cash_was_asked_is_off_for_that_sync(
+    db: Database, currency: str
+) -> None:
+    """한계 2. 읽은 현금에는 없고 봇의 예산에는 있다. 다음 동기화에서 끝난다."""
+    rig = await funded(db, currency, real=False)
+    start, fill = Fraction(rig.treasury.unallocated), a_fill(currency, BUY)
+    await ordered(rig, fill)
+
+    async def both() -> None:
+        rig.bank_sees(fill)
+        await rig.bot_sees(fill)
+
+    rig.bank.meanwhile = both
+    await rig.sync()
+    assert near(rig.treasury.unallocated, start - fill.settled)
+    await rig.sync()
+    assert near(rig.treasury.unallocated, start + fill.paid - fill.settled)
+
+
+@pytest.mark.parametrize("currency", CURRENCIES)
+async def test_a_sale_that_costs_more_than_it_brings_is_off_the_other_way(
+    db: Database, currency: str
+) -> None:
+    """한계 2. 1에 팔고 실제로 5, 적힌 것으로 4가 든다."""
+    rig = await funded(db, currency)
+    start = rig.treasury.unallocated
+    first = Fill("s1", SOLD, 1, 1.0, 5.0, 1.0, 4.0)
+    rig.bank_sees(first)
+    await rig.sync()
+    assert near(rig.treasury.unallocated, start - 4)
+    await rig.bot_sees(first)
+    await rig.sync()
+    assert near(rig.treasury.unallocated, start - 1)
+    await rig.bot_sees(replace(first, order="s2"))
+    await rig.sync()
+    assert near(rig.treasury.unallocated, start - 1 + 3)
+
+
+@pytest.mark.parametrize("currency", CURRENCIES)
+async def test_a_cancelled_buy_narrows_until_the_bank_gives_it_back(
+    db: Database, currency: str
+) -> None:
+    """한계 1. 주문이 끝나도 증권사가 풀기 전의 동기화에서는 끝나지 않는다."""
+    rig = await funded(db, currency)
+    start, fill = Fraction(rig.treasury.unallocated), a_fill(currency, BUY)
+    rig.bank.early = True
+    await ordered(rig, fill)
+    taken = fill.quantity * Fraction(fill.price)
+    await rig.sync()
+    assert near(rig.treasury.unallocated, start - taken)
+    await rig.tracker.mark_terminal("o", "cancelled")
+    await rig.cancel("o")
+    assert rig.reserved == 0
+    await rig.sync()
+    assert near(rig.treasury.unallocated, start - taken)
+    rig.bank.open.clear()
+    await rig.sync()
+    assert near(rig.treasury.unallocated, start)
+
+
 @pytest.mark.parametrize("side", [BUY, SOLD])
 @pytest.mark.parametrize("currency", CURRENCIES)
 async def test_a_fill_of_a_bot_without_a_budget_is_the_unallocated_itself(
@@ -835,6 +945,53 @@ async def test_a_bot_deleted_at_zero_cash_takes_its_waiting_buy_off_the_sum(
     assert near(rig.treasury.unallocated, 7 - rig.held)
 
 
+@pytest.mark.parametrize("currency", CURRENCIES)
+@pytest.mark.parametrize("ending", ["cash", "manual"])
+@pytest.mark.parametrize("given", [0.0, 300.0])
+async def test_a_settlement_after_a_manual_balance_is_off_again(
+    db: Database, currency: str, ending: str, given: float
+) -> None:
+    """한계 6. 수동으로 넣은 현금도 기준이다. 증권사만 반영한 매수가 뒤에 정산된다."""
+    rig = await funded(db, currency)
+    fill = a_fill(currency, BUY)
+    await ordered(rig, fill)
+    rig.bank.cash = 10 - fill.paid
+    rig.bank_sees(fill)
+    await rig.sync()
+    rig.bank.cash = Fraction(0)
+    await rig.sync()
+    await rig.treasury.set_account_balance(given)
+    assert near(rig.treasury.unallocated + rig.held, given)
+    await rig.bot_sees(fill)
+    off = Fraction(given) + fill.settled
+    assert off < 0
+    for _ in range(3):
+        await rig.sync()
+        assert near(rig.treasury.unallocated + rig.held, off)
+    await rig.restart()
+    await rig.sync()
+    assert near(rig.treasury.unallocated + rig.held, off)
+    if ending == "manual":
+        await rig.treasury.set_account_balance(0.0)
+        await rig.sync()
+        assert near(rig.treasury.unallocated + rig.held, 0)
+        return
+    rig.bank.cash = Fraction(7)
+    await rig.sync()
+    assert near(rig.treasury.unallocated + rig.held, 7)
+
+
+@pytest.mark.parametrize("currency", CURRENCIES)
+async def test_the_smallest_cash_is_still_a_value(db: Database, currency: str) -> None:
+    """0만 판단할 수 없다. 1보다 작은 현금도 그대로 받는다."""
+    rig = await funded(db, currency)
+    for cash in (0.01, 0.5, 0.99, -0.01):
+        rig.bank.answer = cash
+        await rig.sync()
+        assert rig.treasury.account_balance == cash
+        assert near(rig.treasury.unallocated + rig.held, cash)
+
+
 # ── N5. 다음 거래일의 일일 손실 한도의 분모 ─────────────────────────────────
 
 
@@ -863,9 +1020,9 @@ async def settle(desk: Desk, side: str, price: float) -> None:
     )
 
 
-async def snapshot(desk: Desk) -> dict[str, Any] | None:
+async def snapshot(desk: Desk, day: str = DAY) -> dict[str, Any] | None:
     return await desk.treasury.take_snapshot(
-        DailyReportEvent(account_id=ACCOUNT, report_date=DAY, **PROFITS)
+        DailyReportEvent(account_id=ACCOUNT, report_date=day, **PROFITS)
     )
 
 
@@ -911,6 +1068,31 @@ async def test_a_wrong_unallocated_reaches_the_daily_loss_limit(hands: Hands) ->
     desk.treasury._whole_sync = None
     assert await snapshot(desk) is None
     assert (await buys(limit - 100), await buys(limit + 100)) == (True, False)
+
+
+async def test_a_wrong_row_is_the_denominator_until_the_day_of_the_next_row_ends(
+    hands: Hands,
+) -> None:
+    """29일의 행이 어긋났다. 30일의 바른 행을 적어도 30일의 분모는 29일의 행이다."""
+    desk = await desk_abroad(hands, Wallet(rows()))
+    await sync(desk)
+    true = 160.0 + desk.treasury.unallocated
+    await settle(desk, BUY, 100_000.0)
+    await sync(desk)
+    wrong = await snapshot(desk)
+    assert wrong is not None and wrong["total_asset"] == true + 100_000.0
+    loss = 0.05 * true + 100
+
+    async def buys(day: int) -> bool:
+        async with next_day(desk, loss, day):
+            return (await judge(desk, LIMIT_BUY)).passed
+
+    assert await buys(30) is True
+    await settle(desk, SOLD, 100_000.0)
+    await sync(desk)
+    right = await snapshot(desk, "2026-12-30")
+    assert right is not None and right["total_asset"] == true
+    assert (await buys(30), await buys(31)) == (True, False)
 
 
 # ── V4. 온전한 짝 ───────────────────────────────────────────────────────────
