@@ -6,20 +6,25 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import contextlib
 import json
 import logging
+from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+import ante.main as main_module
 from ante.bot.lifecycle import STEP_DEADLINE_SECONDS
 from ante.bot.manager import StopCleanup
 from ante.core.notice_interval import NOTICE_INTERVAL
 from ante.core.uncancelled import run_to_end
+from ante.db import migrations
 from ante.eventbus import EventBus
 from ante.eventbus.events import (
     NotificationEvent,
@@ -32,6 +37,7 @@ from ante.trade.fill_outbox import (
     FillOutbox,
     FillOutboxPublisher,
 )
+from ante.update import checker
 from tests.unit._async_test_utils import until
 from tests.unit._budget_overlap_rig import LIVE, count
 from tests.unit._first_cancels import HALTS
@@ -47,7 +53,11 @@ from tests.unit._stop_limit_rig import (
     within,
 )
 from tests.unit.contracts.test_leftover_order_sites import calls
-from tests.unit.contracts.test_order_type_definitions import _changed, _sources
+from tests.unit.contracts.test_order_type_definitions import (
+    _changed,
+    _nodes,
+    _sources,
+)
 from tests.unit.test_hook_cancel_kills_nothing import (
     DRAIN,
     Hooks,
@@ -782,30 +792,6 @@ async def test_the_fills_behind_ending_ones_wait_an_interval_for_each(
     await until(lambda: "behind" in seen, "뒤의 행", seconds=5)
 
 
-@pytest.mark.parametrize("lives", [False, True], ids=["shorter", "longer"])
-async def test_an_end_without_a_stop_is_told_when_the_loop_lives_on(
-    publisher: FillOutboxPublisher,
-    loop_time: LoopTime,
-    notices: list[NotificationEvent],
-    caplog: pytest.LogCaptureFixture,
-    lives: bool,
-) -> None:
-    """알려진 한계: 멈춤 없이 태스크만 끊기면 로그가 남고, 간격을 넘기면 다시 뜬다."""
-    await publisher.start()
-    [task] = _live()
-    task.cancel()
-    left = await _ended(publisher)
-    logs = [r for r in caplog.records if r.levelno == logging.ERROR]
-    assert ["다시 띄움" in r.getMessage() for r in logs] == [True]
-    loop_time.advance(left + (1 if lives else -5))
-    if lives:
-        await until(lambda: notices, "알림", seconds=5)
-    await _tick()
-    assert (len(_live()), len(notices)) == ((1, 1) if lives else (0, 0))
-    await within(publisher.stop())
-    _nothing_left(publisher)
-
-
 async def test_the_notice_comes_again_after_the_interval(
     publisher: FillOutboxPublisher,
     loop_time: LoopTime,
@@ -1170,7 +1156,152 @@ async def test_a_stop_cancelled_from_outside_waits_for_the_end(
     assert _live() == []
 
 
+# ── 프로세스의 출구 ──
+
+
+async def _nothing(*_: Any) -> None:
+    return None
+
+
+@pytest.fixture
+def exiting(
+    outbox: FillOutbox,
+    publisher: FillOutboxPublisher,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> SimpleNamespace:
+    """실제 ``main`` 이 발행기를 띄운다. ``at_close`` 는 DB를 닫을 때의 수다."""
+    monkeypatch.setenv("ANTE_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setattr(main_module, "_LEGACY_PID_FALLBACK", tmp_path / "old.pid")
+    seen = SimpleNamespace(at_close=[], started=asyncio.Event(), last=_nothing)
+
+    async def close() -> None:
+        seen.at_close.append(len(_live()))
+
+    async def core(s: Any) -> None:
+        s.db = SimpleNamespace(close=close)
+
+    async def gateway(s: Any) -> None:
+        s.fill_outbox_publisher = publisher
+        await main_module._init_fill_outbox_publisher(s)
+        seen.started.set()
+
+    async def ipc(s: Any) -> None:
+        await seen.last(s)
+
+    for name in (
+        "_init_notification_service",
+        "_init_services",
+        "_init_account",
+        "_init_trading",
+        "_restore_bots",
+        "_init_feed",
+        "_init_approval",
+        "_init_telegram_receiver",
+        "_run",
+    ):
+        monkeypatch.setattr(main_module, name, _nothing)
+    monkeypatch.setattr(main_module, "_init_core", core)
+    monkeypatch.setattr(main_module, "_init_gateway", gateway)
+    monkeypatch.setattr(main_module, "_init_ipc", ipc)
+    monkeypatch.setattr(checker, "check_update_on_startup", _nothing)
+
+    async def no_migrations(*_: Any, **__: Any) -> list[str]:
+        return []
+
+    monkeypatch.setattr(migrations, "run_migrations", no_migrations)
+    return seen
+
+
+@pytest.mark.parametrize("draining", [False, True], ids=["idle", "draining"])
+@pytest.mark.parametrize("how", ["returns", "boot-fails", "cancelled", "deadline"])
+async def test_every_exit_of_the_process_stops_the_publisher(
+    outbox: FillOutbox,
+    publisher: FillOutboxPublisher,
+    notices: list[NotificationEvent],
+    exiting: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    how: str,
+    draining: bool,
+) -> None:
+    """DB를 닫기 전에 멈추고, 다시 띄운다는 로그와 알림과 예약이 없다."""
+    inside = asyncio.Event()
+
+    async def held(_: Any) -> None:
+        inside.set()
+        await _wait()
+
+    async def ipc(_: Any) -> None:
+        if draining:
+            publisher._eventbus.subscribe(OrderFilledEvent, held)
+            await put(outbox, "one")
+            publisher.notify()
+            await within(inside.wait())
+        if how == "boot-fails":
+            raise OSError("가짜 기동 실패")
+        if how == "cancelled":
+            await _wait()
+
+    async def past_the_deadline(s: Any) -> None:
+        s.telegram_receiver = SimpleNamespace(stop=_wait)
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(_shutdown(s), DEADLINE)
+
+    exiting.last = ipc
+    if how == "deadline":
+        monkeypatch.setattr(main_module, "_run", past_the_deadline)
+    work = asyncio.create_task(main_module.main())
+    if how == "cancelled":
+        await within((inside if draining else exiting.started).wait())
+        await _tick()
+        work.cancel()
+    await asyncio.wait({work}, timeout=10)
+
+    assert work.done()
+    if how == "boot-fails":
+        assert isinstance(work.exception(), OSError)
+    else:
+        assert work.cancelled() == (how == "cancelled")
+    assert exiting.at_close == [0]
+    _nothing_left(publisher)
+    await _tick()
+    assert [r for r in caplog.records if "발행기가 끝남" in r.getMessage()] == []
+    assert notices == []
+
+
 # ── 자리의 표 ──
+
+
+def _dotted(name: str) -> Counter[tuple[str, str]]:
+    """제품의 소스에서 부르는 식이 ``name`` 으로 끝나는 자리."""
+    return Counter(
+        site
+        for site, node in _nodes(_sources())
+        if isinstance(node, ast.Call) and ast.unparse(node.func).endswith(name)
+    )
+
+
+def test_the_exit_that_closes_the_db_stops_the_publisher_first() -> None:
+    """띄우는 자리는 하나이고, ``main`` 의 출구가 DB를 닫기 전에 멈춘다."""
+    main = "main.py"
+    assert _dotted("fill_outbox_publisher.stop") == {
+        (main, "_shutdown"): 1,
+        (main, "_close_db_on_exit"): 1,
+    }
+    assert _dotted("_init_fill_outbox_publisher") == {(main, "_init_gateway"): 1}
+    [entry] = [
+        node
+        for site, node in _nodes({main: _sources()[main]})
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "main"
+    ]
+    finals = [
+        ast.unparse(line)
+        for node in ast.walk(entry)
+        if isinstance(node, ast.Try)
+        for line in node.finalbody
+    ]
+    assert finals.count("await _close_db_on_exit(s)") == 1
 
 
 def test_the_publisher_is_launched_in_one_place_that_watches_its_end() -> None:

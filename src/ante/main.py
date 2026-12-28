@@ -2256,6 +2256,8 @@ async def _close_db_on_exit(s: Services) -> None:
     """기동 함수의 출구에서 정리를 거둔 뒤 DB를 닫고 닫기의 예외는 로그로 남긴다."""
     if s.db is None:
         return
+    if s.fill_outbox_publisher:
+        await s.fill_outbox_publisher.stop()
     await _stop_retention_cleanups(s)
     try:
         await s.db.close()
