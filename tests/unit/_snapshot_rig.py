@@ -197,19 +197,19 @@ async def write(desk: Desk, day: str, **row: float) -> None:
 
 
 @asynccontextmanager
-async def next_day(desk: Desk, loss: float = LOSS) -> Any:
-    """그날의 다음 날. 실현 손실이 ``loss`` 이고 일일 손실 한도만 켜져 있다."""
+async def next_day(desk: Desk, loss: float = LOSS, day: int = 30) -> Any:
+    """그달 ``day`` 일. 실현 손실이 ``loss`` 이고 일일 손실 한도만 켜져 있다."""
     trades: Any = desk.trades
     engine: Any = desk.engine
 
     class _Tomorrow:
-        """벽시계만 하루 뒤인 시계."""
+        """벽시계만 그날인 시계."""
 
         def __init__(self, hand: Any) -> None:
             self._hand = hand
 
         def now(self, tz: Any) -> Any:
-            return datetime(2026, 12, 30, 11, 0, tzinfo=KST).astimezone(tz)
+            return datetime(2026, 12, day, 11, 0, tzinfo=KST).astimezone(tz)
 
         def monotonic(self) -> float:
             return float(self._hand.monotonic())

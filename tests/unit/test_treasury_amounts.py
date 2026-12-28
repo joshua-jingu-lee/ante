@@ -893,11 +893,12 @@ async def test_the_fit_to_zero_grows_with_the_deletions_within_its_bound(
     assert _money(rig) - book > trips * Fraction(INSIDE[0])
 
 
+@pytest.mark.parametrize("currency", [KRW[0], USD[0]])
 async def test_the_true_unallocated_may_be_refused_beside_large_sums(
-    db: Database,
+    db: Database, currency: str
 ) -> None:
     """실전의 견줌은 봇의 누적을 모른다. 자금이 돌려준 값 그대로는 통과한다."""
-    rig = await Rig(db, TradingMode.LIVE).open(10_000_000.0, 5_000_000.0)
+    rig = await Rig(db, TradingMode.LIVE, currency).open(10_000_000.0, 5_000_000.0)
     await db.execute("UPDATE bot_budgets SET spent = 1e11, returned = 1e11")
     await rig.boot()
     await rig.fill("buy", 1.0, 66_884.5601)

@@ -37,8 +37,10 @@ class Rig:
         db: Database,
         mode: TradingMode = TradingMode.VIRTUAL,
         currency: str = "KRW",
+        account: str = ACCOUNT,
     ) -> None:
         self.db = db
+        self.account = account
         self.mode = mode
         self.currency = currency
         self.status = ""
@@ -51,7 +53,7 @@ class Rig:
         self.treasury = Treasury(
             db=self.db,
             eventbus=self.bus,
-            account_id=ACCOUNT,
+            account_id=self.account,
             currency=self.currency,
             order_tracker=self.tracker,
             trading_mode=self.mode,
@@ -125,15 +127,17 @@ class Rig:
         ]
         return rows, memory, self.treasury.unallocated, await self.logged()
 
-    async def track(self, order: str, quantity: float, bot: str = BOT) -> None:
+    async def track(
+        self, order: str, quantity: float, bot: str = BOT, side: str = "buy"
+    ) -> None:
         await self.tracker.open(
             order_id=order,
-            account_id=ACCOUNT,
+            account_id=self.account,
             bot_id=bot,
             strategy_id="s1",
             broker_order_id=f"bk-{order}",
             symbol="005930",
-            side="buy",
+            side=side,
             order_type="limit",
             ordered_qty=quantity,
             submitted_date="2026-12-27",
@@ -155,7 +159,7 @@ class Rig:
             await self.tracker.record_fill(order, total, price)
         await self.bus.publish(
             OrderFilledEvent(
-                account_id=ACCOUNT,
+                account_id=self.account,
                 order_id=order,
                 broker_order_id=f"bk-{order}",
                 bot_id=bot,
@@ -172,5 +176,5 @@ class Rig:
 
     async def cancel(self, order: str, bot: str = BOT) -> None:
         await self.bus.publish(
-            OrderCancelledEvent(account_id=ACCOUNT, order_id=order, bot_id=bot)
+            OrderCancelledEvent(account_id=self.account, order_id=order, bot_id=bot)
         )
