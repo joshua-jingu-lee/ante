@@ -36,6 +36,7 @@ from ante.broker.exceptions import (
     BrokerError,
     CircuitOpenError,
     IncompleteListError,
+    ModifyNotAppliedError,
     ModifyOrgnoUnavailableError,
     OrderNotFoundError,
     RateLimitError,
@@ -50,6 +51,7 @@ from ante.broker.kis_response import (
     KISBuyable,
     KISFillRow,
     KISHolding,
+    KISLivingRow,
     KISOrderOutput,
     KISOrderRow,
     KISPage,
@@ -57,7 +59,7 @@ from ante.broker.kis_response import (
     KISResponse,
     KISTokenResponse,
 )
-from ante.broker.models import CommissionInfo, StopLimitTerms
+from ante.broker.models import CommissionInfo, LivingOrder, StopLimitTerms
 from ante.broker.unfinished_lists import UnfinishedLists
 from ante.core import clock
 from ante.core.time import default_order_history_range
@@ -313,11 +315,17 @@ def _cancel_refused(error: Exception) -> bool:
 
 @dataclass
 class _StopLimitCall:
-    """스톱지정가의 요청 하나. ``refused``인 실패는 재시도와 차단기 기록 없이 끝난다."""
+    """요청 하나의 표지. ``refused``인 실패는 재시도와 차단기 기록 없이 끝난다.
 
-    refused: Callable[[Exception], bool]
+    ``no_resend``면 접수 여부를 모르는 실패를 다시 보내지 않는다. ``in_doubt``는 보낸
+    것이 들어갔는지 모르는지다.
+    """
+
+    refused: Callable[[Exception], bool] = lambda _: False
     retries_used: int = 0
     past_breaker: bool = False
+    no_resend: bool = False
+    in_doubt: bool = False
 
 
 class KISErrorClassifier:
@@ -780,7 +788,7 @@ class KISBaseAdapter(BrokerAdapter):
         stop_limit: _StopLimitCall | None = None,
     ) -> tuple[dict[str, Any], str]:
         """API 요청 공통 래퍼. ``past_breaker``면 차단기를 보지도 실패를 적지도 않음."""
-        call = stop_limit or _StopLimitCall(lambda _: False)
+        call = stop_limit or _StopLimitCall()
         self._check_breaker(call)
         await self._ensure_authenticated()
 
@@ -795,16 +803,20 @@ class KISBaseAdapter(BrokerAdapter):
             if cont_header:
                 headers["tr_cont"] = cont_header
             try:
+                call.in_doubt = True
                 result = await self._send_http(
                     method, url, headers, params, json_data, timeout
                 )
                 self._circuit_breaker.record_success()
                 return result
             except Exception as e:
+                refused = isinstance(e, APIError) and not _order_outcome_unknown(e)
+                call.in_doubt = not refused
                 if call.refused(e):
                     raise
                 retryable, record_failure = KISErrorClassifier.classify(e)
-                unknown = tr_id in _NEW_ORDER_TR_IDS and _order_outcome_unknown(e)
+                once = call.no_resend or tr_id in _NEW_ORDER_TR_IDS
+                unknown = once and _order_outcome_unknown(e)
                 if not retryable and not unknown:
                     raise
                 last_error = KISErrorClassifier.to_api_error(e, timeout)
@@ -865,6 +877,7 @@ class KISBaseAdapter(BrokerAdapter):
         cb_exempt_timeout: bool = False,
         cursor_suffix: Literal["100", "200"] = "100",
         object_row: bool = False,
+        call: _StopLimitCall | None = None,
         counted_as: str = "",
     ) -> list[dict[str, Any]]:
         """``row_key`` 행 누적(온전한 목록이 아니면 ``IncompleteListError``)."""
@@ -877,6 +890,8 @@ class KISBaseAdapter(BrokerAdapter):
         params = dict(base_params)
         cont_header = ""
 
+        marked: dict[str, Any] = {} if call is None else {"stop_limit": call}
+
         for page in range(1, DEFAULT_MAX_PAGINATION_PAGES + 1):
             body, tr_cont = await self._request_with_cont(
                 method,
@@ -885,6 +900,7 @@ class KISBaseAdapter(BrokerAdapter):
                 params=params,
                 cont_header=cont_header,
                 cb_exempt_timeout=cb_exempt_timeout,
+                **marked,
             )
             page_body = KISPage.from_body(
                 body, row_key, cursor_suffix=cursor_suffix, object_row=object_row
@@ -996,7 +1012,7 @@ class KISBaseAdapter(BrokerAdapter):
         quantity: float | None = None,
         price: float | None = None,
         order_type: str = "limit",
-    ) -> bool:
+    ) -> str | None:
         """주문 정정 (v1=price-only)."""
         ...
 
@@ -1423,18 +1439,25 @@ class KISDomesticAdapter(KISBaseAdapter):
         quantity: float | None = None,
         price: float | None = None,
         order_type: str = "limit",
-    ) -> bool:
-        """주문 정정 (v1=price-only). cancel_order 미러링.
+    ) -> str | None:
+        """주문 정정 (v1=price-only). 응답의 새 주문번호를 준다.
 
         ``KRX_FWDG_ORD_ORGNO``(한국거래소전송주문조직번호)는 cancel 과 동일하게
         place_order(order-cash) 응답 캡처 캐시(``_krx_fwdg_orgno_cache``)에서 가져온다.
         취소는 miss 시 필드를 생략(전송)하지만, 정정은 oracle 검증 전이라 보수적으로
         **miss/stale → :class:`ModifyOrgnoUnavailableError` raise(전송 금지)** 한다.
-        Gateway 가 이를 ``modify_orgno_unavailable`` 거부로 매핑한다.
+        답을 모르는 실패는 다시 보내지 않고 ``APIError`` 로, 나가지 않았거나 거부된 것은
+        ``ModifyNotAppliedError`` 로 올린다.
         """
+        import aiohttp
+
         tr_id = "VTTC0013U" if self.is_paper else "TTTC0013U"
         url = f"{self.base_url}/uapi/domestic-stock/v1/trading/order-rvsecncl"
 
+        try:
+            ord_dvsn = self._map_order_type(order_type)
+        except BrokerError as e:
+            raise ModifyNotAppliedError(str(e)) from e
         cached = self._krx_fwdg_orgno_cache.get(order_id)
         if cached is None or cached[1] != business_date_kst():
             logger.warning(
@@ -1451,21 +1474,53 @@ class KISDomesticAdapter(KISBaseAdapter):
             "ACNT_PRDT_CD": self.account_no[8:10],
             "KRX_FWDG_ORD_ORGNO": cached[0],
             "ORGN_ODNO": order_id,
-            "ORD_DVSN": self._map_order_type(order_type),
+            "ORD_DVSN": ord_dvsn,
             "RVSE_CNCL_DVSN_CD": "01",
             "ORD_QTY": str(int(quantity or 0)),
             "ORD_UNPR": str(int(price or 0)),
             "QTY_ALL_ORD_YN": "Y",
             "EXCG_ID_DVSN_CD": DEFAULT_EXCG_ID_DVSN_CD,
         }
-        await self._request("POST", url, tr_id, json_data=modify_data)
+        call = _StopLimitCall(no_resend=True)
+        try:
+            body = await self._request(
+                "POST", url, tr_id, json_data=modify_data, stop_limit=call
+            )
+        except (BrokerError, OSError, ValueError, aiohttp.ClientError) as e:
+            if call.in_doubt:
+                raise
+            raise ModifyNotAppliedError(str(e) or type(e).__name__) from e
+        output = KISOrderOutput.from_body(body)
+        number = output.order_id
+        if number is None:
+            raise APIError(
+                f"{_ORDER_OUTCOME_UNKNOWN_PREFIX}정정의 응답의 주문 번호를 읽지 못했다",
+                error_code=ORDER_OUTCOME_UNKNOWN,
+            )
+        self._cache_krx_fwdg_orgno(number, output.exchange_orgno)
         logger.info(
-            "주문 정정 성공: %s → 신규가격 %s", order_id, modify_data["ORD_UNPR"]
+            "주문 정정 성공: %s → %s, 신규가격 %s",
+            order_id,
+            number,
+            modify_data["ORD_UNPR"],
         )
-        return True
+        return number
 
-    async def get_order_status(self, order_id: str) -> dict[str, Any]:
-        """주문 상태 조회 (CTX_AREA 연속조회로 전 페이지 확보 후 검색)."""
+    async def living_orders(self) -> list[LivingOrder] | None:
+        """정정하거나 취소할 수 있는 주문. 한 번만 묻고 실패를 차단기에 적지 않는다."""
+        if self.is_paper:
+            return None
+        rows = await self._pending_rows(_StopLimitCall(lambda _: True))
+        orders = [KISLivingRow.from_row(row) for row in rows]
+        found = [order for order in orders if order is not None]
+        if len(found) < len(orders):
+            return None
+        return [order for order in found if order.left > 0]
+
+    async def _pending_rows(
+        self, call: _StopLimitCall | None = None
+    ) -> list[dict[str, Any]]:
+        """정정취소가능주문(``inquire-psbl-rvsecncl``)의 모든 쪽의 행."""
         tr_id = "VTTC8036R" if self.is_paper else "TTTC8036R"
         url = f"{self.base_url}/uapi/domestic-stock/v1/trading/inquire-psbl-rvsecncl"
         params = {
@@ -1476,7 +1531,7 @@ class KISDomesticAdapter(KISBaseAdapter):
             "INQR_DVSN_1": "1",
             "INQR_DVSN_2": "0",
         }
-        rows = await self._request_paginated(
+        return await self._request_paginated(
             "GET",
             url,
             tr_id,
@@ -1485,7 +1540,12 @@ class KISDomesticAdapter(KISBaseAdapter):
             page_limit=_PENDING_PAGE_LIMIT_PAPER
             if self.is_paper
             else _PENDING_PAGE_LIMIT_LIVE,
+            call=call,
         )
+
+    async def get_order_status(self, order_id: str) -> dict[str, Any]:
+        """주문 상태 조회 (CTX_AREA 연속조회로 전 페이지 확보 후 검색)."""
+        rows = await self._pending_rows()
         orders = [KISOrderRow.from_row(row) for row in rows]
 
         for order in orders:
@@ -1506,26 +1566,7 @@ class KISDomesticAdapter(KISBaseAdapter):
 
     async def get_pending_orders(self) -> list[dict[str, Any]]:
         """미체결 주문 목록 조회 (CTX_AREA 연속조회로 전 페이지 누적)."""
-        tr_id = "VTTC8036R" if self.is_paper else "TTTC8036R"
-        url = f"{self.base_url}/uapi/domestic-stock/v1/trading/inquire-psbl-rvsecncl"
-        params = {
-            "CANO": self.account_no[:8],
-            "ACNT_PRDT_CD": self.account_no[8:10],
-            "CTX_AREA_FK100": "",
-            "CTX_AREA_NK100": "",
-            "INQR_DVSN_1": "1",
-            "INQR_DVSN_2": "0",
-        }
-        rows = await self._request_paginated(
-            "GET",
-            url,
-            tr_id,
-            params,
-            row_key="output",
-            page_limit=_PENDING_PAGE_LIMIT_PAPER
-            if self.is_paper
-            else _PENDING_PAGE_LIMIT_LIVE,
-        )
+        rows = await self._pending_rows()
 
         orders = []
         for order in [KISOrderRow.from_row(row, prices=False) for row in rows]:

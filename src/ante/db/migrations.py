@@ -20,6 +20,7 @@ from ante.db.versions import (
     v007_order_tracker_exchange,
     v008_order_tracker_stop_price,
     v009_zero_commission_rates,
+    v010_order_broker_numbers,
 )
 
 logger = logging.getLogger(__name__)
@@ -36,6 +37,7 @@ MIGRATIONS: list[tuple[int, str, MigrateFn]] = [
     (7, "0.12.0", v007_order_tracker_exchange.migrate),
     (8, "0.14.0", v008_order_tracker_stop_price.migrate),
     (9, "0.15.0", v009_zero_commission_rates.migrate),
+    (10, "0.15.0", v010_order_broker_numbers.migrate),
 ]
 
 

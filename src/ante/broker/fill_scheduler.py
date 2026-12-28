@@ -12,6 +12,7 @@ from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any
 
 from ante.broker.exceptions import APIError, CircuitOpenError, IncompleteListError
+from ante.broker.models import FillRow, traced_numbers
 from ante.broker.stop_limit_watch import (
     HistoryRow,
     StopLimitWatch,
@@ -22,6 +23,7 @@ from ante.core import clock
 from ante.core.account_id import require_account_id
 from ante.core.time import business_date, day_bounds
 from ante.core.time import business_date_kst as business_date_kst
+from ante.eventbus.events import NotificationEvent
 
 if TYPE_CHECKING:
     from ante.broker.base import BrokerAdapter
@@ -61,6 +63,17 @@ def _normalize_history_date(raw: str, zone: tzinfo) -> str:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=UTC)
     return business_date(dt, zone)
+
+
+def _originals_by_day(
+    history: list[dict[str, Any]], days: list[str]
+) -> dict[str, dict[str, str]]:
+    """날짜마다 주문번호에서 원주문번호로. 번호는 날을 넘으면 다시 쓰일 수 있다."""
+    found: dict[str, dict[str, str]] = {day: {} for day in days}
+    for at, item in enumerate(history):
+        original = str(item.get("original_order_id") or "")
+        found[days[at]][str(item.get("order_id", ""))] = original
+    return found
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,6 +149,8 @@ class FillReconcileScheduler:
         self._fallback_verify: dict[str, _FallbackVerifyEntry] = {}
         self._last_success_poll_date: str | None = None
         self._stop_limit_watch = StopLimitWatch()
+        self._unknown_polls: dict[str, int] = {}
+        self._told_unknown: set[str] = set()
 
     @property
     def account_id(self) -> str:
@@ -286,6 +301,7 @@ class FillReconcileScheduler:
         from_date = min(candidate_dates)
         to_date = today
 
+        await self._ask_numbers(open_orders)
         incomplete: IncompleteListError | None = None
         try:
             history = await self._broker.get_order_history(
@@ -298,15 +314,18 @@ class FillReconcileScheduler:
 
         applied = 0
         filled: list[tuple[str, str]] = []
-        for item in history:
+        days = [
+            _normalize_history_date(str(item.get("timestamp", "")), zone) or to_date
+            for item in history
+        ]
+        originals = _originals_by_day(history, days)
+        for at, item in enumerate(history):
+            item_date = days[at]
             broker_order_id = str(item.get("order_id", ""))
             cumulative = float(item.get("filled_quantity") or 0.0)
             if not broker_order_id or cumulative <= 0:
                 continue
             avg_price = float(item.get("price") or 0.0)
-            item_date = (
-                _normalize_history_date(str(item.get("timestamp", "")), zone) or to_date
-            )
             await self._verify_fallback_against_ccld(
                 broker_order_id=broker_order_id,
                 observed_cumulative=cumulative,
@@ -318,6 +337,12 @@ class FillReconcileScheduler:
                 observed_cumulative=cumulative,
                 avg_price=avg_price,
                 submitted_date=item_date,
+                row=FillRow(
+                    quantity=float(item.get("quantity") or 0.0),
+                    symbol=str(item.get("symbol", "")),
+                    side=str(item.get("side", "")),
+                    chain=traced_numbers(broker_order_id, originals[item_date]),
+                ),
             )
             if delta > 0:
                 applied += 1
@@ -347,13 +372,59 @@ class FillReconcileScheduler:
             raise incomplete
         return applied
 
+    async def _ask_numbers(self, open_orders: list[OrderTrackerRecord]) -> None:
+        """번호를 모르는 오늘의 주문이 있으면 증권사에 한 번 묻는다. 실패는 로그만."""
+        asked = [
+            o.order_id
+            for o in open_orders
+            if o.number_unknown and not self._tracker.is_past_day(o)
+        ]
+        self._unknown_polls = {o: self._unknown_polls.get(o, 0) + 1 for o in asked}
+        self._told_unknown &= {o.order_id for o in open_orders}
+        if not asked:
+            return
+        with self._logging_watch_failure("정정한 주문의 번호를 찾지 못함"):
+            since = max(self._tracker.unknown_since(o) for o in asked)
+            answer = await self._broker.ask_living_orders(since, fresh=True)
+            await self._tracker.settle_numbers(self._account_id, answer, polled=True)
+        with self._logging_watch_failure("번호를 모르는 주문의 알림 실패"):
+            due = {o for o, polls in self._unknown_polls.items() if polls >= 2}
+            for order_id in sorted(due - self._told_unknown):
+                record = await self._tracker.get(order_id)
+                if record is not None and record.number_unknown:
+                    await self._tell_unknown(record)
+                    self._told_unknown.add(order_id)
+
+    async def _tell_unknown(self, record: OrderTrackerRecord) -> None:
+        """살아 있는 번호를 이어진 두 폴에서도 모르는 주문의 알림."""
+        event = NotificationEvent(
+            level="error",
+            title="정정한 주문의 번호를 모름 — 직접 확인 필요",
+            message=(
+                f"계좌 `{record.account_id}` · 봇 `{record.bot_id}` · "
+                f"주문 `{record.order_id}` · 마지막 주문번호 "
+                f"`{record.broker_order_id}`\n"
+                f"{'매수' if record.side == 'buy' else '매도'} "
+                f"{self._symbol_label(record.symbol, record.exchange)} "
+                f"{record.ordered_qty:g}주\n"
+                "정정한 뒤의 주문번호를 찾지 못했습니다. 취소가 듣지 않을 수 있으니 "
+                "증권사의 미체결에서 확인하세요."
+            ),
+            category="trade",
+        )
+        logger.error("%s\n%s", event.title, event.message)
+        if self._eventbus is not None:
+            await self._eventbus.publish(event)
+
     @contextmanager
-    def _logging_watch_failure(self) -> Iterator[None]:
+    def _logging_watch_failure(
+        self, what: str = "스톱지정가의 감시 실패"
+    ) -> Iterator[None]:
         """감시의 실패를 로그로만 남긴다(취소의 예외는 그대로 나간다)."""
         try:
             yield
         except Exception:
-            logger.exception("스톱지정가의 감시 실패: account=%s", self._account_id)
+            logger.exception("%s: account=%s", what, self._account_id)
 
     async def _watch_stop_limits(
         self,
@@ -509,7 +580,7 @@ class FillReconcileScheduler:
             observed_cumulative,
             diff,
         )
-        from ante.eventbus.events import NotificationEvent, PositionMismatchEvent
+        from ante.eventbus.events import PositionMismatchEvent
 
         await self._eventbus.publish(
             PositionMismatchEvent(
@@ -630,6 +701,7 @@ class FillReconcileScheduler:
                 observed_cumulative=order.ordered_qty,
                 avg_price=avg_price,
                 submitted_date=order.submitted_date,
+                row=FillRow(quantity=order.ordered_qty),
             )
             if delta > 0:
                 applied += 1

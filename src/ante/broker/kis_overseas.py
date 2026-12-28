@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from ante.broker.exceptions import (
     BrokerError,
     IncompleteListError,
+    ModifyNotAppliedError,
     OrderNotFoundError,
 )
 from ante.broker.kis import KISBaseAdapter
@@ -271,9 +272,9 @@ class KISOverseasAdapter(KISBaseAdapter):
         quantity: float | None = None,
         price: float | None = None,
         order_type: str = "limit",
-    ) -> bool:
+    ) -> str | None:
         """정정을 거부한다."""
-        raise _refused("정정")
+        raise ModifyNotAppliedError(str(_refused("정정")))
 
     async def get_account_balance(self) -> dict[str, Any]:
         """달러의 잔고. 보유와 현금 가운데 하나라도 읽지 못하면 오류다.
