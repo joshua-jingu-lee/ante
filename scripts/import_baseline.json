@@ -124,6 +124,6 @@
     "treasury->eventbus"
   ],
   "cycles": [],
-  "lazy_imports": 375,
+  "lazy_imports": 374,
   "sqlite_files": []
 }

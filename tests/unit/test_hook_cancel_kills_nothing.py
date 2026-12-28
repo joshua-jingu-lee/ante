@@ -376,7 +376,7 @@ async def test_a_row_left_by_a_cut_hook_is_logged(
     logs = [r for r in caplog.records if r.name == "ante.trade.fill_outbox"]
     assert {r.levelno for r in logs} == {logging.WARNING}
     assert {r.getMessage() for r in logs} == {
-        f"체결의 구독자가 취소로 끝남 (id={row['id']}, key=bad) — 재전달 대기"
+        f"체결의 구독자가 끝남[CancelledError] (id={row['id']}, key=bad) — 재전달 대기"
     }
     assert all(r.exc_info for r in logs)
 
@@ -751,6 +751,7 @@ def test_one_function_judges_where_a_cancel_came_from() -> None:
     }
     assert calls(sources, "cancel_requested") == {
         DRAIN: 1,
+        (DRAIN[0], "FillOutboxPublisher._run"): 1,
         EXIT: 1,
         ("broker/kis_overseas_listing.py", "download"): 1,
     }

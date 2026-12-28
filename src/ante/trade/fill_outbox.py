@@ -7,13 +7,15 @@ import json
 import logging
 import sys
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from typing import TYPE_CHECKING, Any
 
 from ante.core import clock
 from ante.core.account_id import InvalidAccountIdError
 from ante.core.database import DatabaseError
+from ante.core.notice_interval import NoticeInterval
 from ante.core.uncancelled import cancel_requested
+from ante.eventbus.events import NotificationEvent
 
 if TYPE_CHECKING:
     from ante.core.database import Database
@@ -232,6 +234,19 @@ def _is_db_corruption(exc: BaseException) -> bool:
     return any(sig in message for sig in _DB_CORRUPTION_SIGNATURES)
 
 
+_REVIVED = "미발행으로 남은 체결부터 잇습니다. 되풀이되면 서버 로그를 확인하세요."
+
+
+def _revived_notice(ended: str) -> NotificationEvent:
+    """발행기가 끝나 다시 띄웠다는 알림."""
+    return NotificationEvent(
+        level="error",
+        title="체결의 발행기가 끝나 다시 띄움",
+        message=f"끝난 까닭: {ended}\n{_REVIVED}",
+        category="system",
+    )
+
+
 class FillOutboxPublisher:
     """미발행 outbox row 를 ``OrderFilledEvent`` 로 발행하는 워커 (lifecycle).
 
@@ -254,6 +269,9 @@ class FillOutboxPublisher:
         self._eventbus = eventbus
         self._drain_interval = drain_interval
         self._task: asyncio.Task[None] | None = None
+        self._revival: asyncio.TimerHandle | None = None
+        self._revive_factor = 1
+        self._notices = NoticeInterval()
         self._running = False
         self._wakeup = asyncio.Event()
         self._drain_lock = asyncio.Lock()
@@ -268,8 +286,8 @@ class FillOutboxPublisher:
         """미발행 outbox row 를 한 번 드레인. 발행한 건수를 반환 (기동 재전달용).
 
         main 기동에서 await 하면 commit-후-crash 로 미발행된 체결 이벤트가 소비자
-        구독 이후 재전달된다. 발행 순서는 id 오름차순이다. 다만 구독자가
-        취소로 끝나 미발행으로 남은 행은 뒤의 행보다 늦게 다시 나간다.
+        구독 이후 재전달된다. 발행 순서는 id 오름차순이다. 다만 구독자가 취소로 끝나
+        미발행으로 남은 행은 다음 조회에서 다시 나가므로 뒤의 행보다 늦을 수 있다.
         """
         return await self._drain()
 
@@ -285,16 +303,6 @@ class FillOutboxPublisher:
                         continue
                     try:
                         await self._publish_row(row)
-                    except asyncio.CancelledError:
-                        if cancel_requested():
-                            raise
-                        logger.warning(
-                            "체결의 구독자가 취소로 끝남 (id=%s, key=%s) — 재전달 대기",
-                            row.get("id"),
-                            row.get("fill_dedup_key"),
-                            exc_info=True,
-                        )
-                        continue
                     except Exception:
                         logger.warning(
                             "outbox 발행 실패 (id=%s, key=%s) — 재전달 대기",
@@ -303,7 +311,21 @@ class FillOutboxPublisher:
                             exc_info=True,
                         )
                         return published
+                    except (KeyboardInterrupt, SystemExit, GeneratorExit):
+                        raise
+                    except BaseException as end:
+                        if cancel_requested():
+                            raise
+                        logger.warning(
+                            "체결의 구독자가 끝남[%s] (id=%s, key=%s) — 재전달 대기",
+                            type(end).__name__,
+                            row.get("id"),
+                            row.get("fill_dedup_key"),
+                            exc_info=True,
+                        )
+                        continue
                     await self._outbox.mark_published(int(row["id"]))
+                    self._revive_factor = 1
                     published += 1
                 if published == before:
                     return published
@@ -317,22 +339,68 @@ class FillOutboxPublisher:
         if self._task and not self._task.done():
             return
         self._running = True
-        self._task = asyncio.create_task(self._loop(), name="fill-outbox-publisher")
+        self._launch()
         logger.info(
             "FillOutboxPublisher 시작 (drain_interval=%.1fs)", self._drain_interval
         )
 
     async def stop(self) -> None:
-        """루프 중지 (graceful)."""
+        """루프 중지 (graceful). 루프가 무엇으로 끝나든 예외로 내지 않는다.
+
+        이 호출이 취소되면 루프를 다시 끊고, 끝나기를 기다린 뒤 보통으로 돌아온다.
+        """
         self._running = False
         self._wakeup.set()
-        if self._task and not self._task.done():
+        if self._revival is not None:
+            self._revival.cancel()
+        while self._task and not self._task.done():
             self._task.cancel()
-            try:
-                await self._task
-            except asyncio.CancelledError:
-                pass
-            self._task = None
+            with suppress(asyncio.CancelledError):
+                await asyncio.wait({self._task})
+        self._task = None
+
+    def _launch(self, ended: str = "") -> None:
+        """새 태스크를 띄우고 그 끝을 본다. 다시 띄운 것은 곧바로 드레인한다."""
+        if self._revival is not None:
+            self._revival.cancel()
+            self._revival = None
+        if ended:
+            self._wakeup.set()
+        self._task = asyncio.create_task(self._run(ended), name="fill-outbox-publisher")
+        self._task.add_done_callback(self._ended)
+
+    def _ended(self, task: asyncio.Task[None]) -> None:
+        """태스크의 끝. ``stop`` 이 부른 끝이 아니면 다시 띄우기를 예약한다."""
+        error = None if task.cancelled() else task.exception()
+        if task is not self._task or not self._running:
+            if error is not None:
+                logger.warning("멈춘 체결의 발행기가 예외로 끝났음", exc_info=error)
+            return
+        ended = type(error or asyncio.CancelledError()).__name__
+        delay = self._drain_interval * self._revive_factor
+        self._revive_factor = min(self._revive_factor * 2, LOOP_BACKOFF_MULTIPLIER_CAP)
+        logger.error(
+            "체결의 발행기가 끝남(%s), %s초 뒤 다시 띄움",
+            ended,
+            delay,
+            exc_info=error,
+        )
+        self._revival = task.get_loop().call_later(delay, self._launch, ended)
+
+    async def _run(self, ended: str) -> None:
+        """루프를 돈다. 다시 뜬 것이면 먼저 알린다. 알림의 실패는 발행을 막지 않는다."""
+        try:
+            if ended:
+                with self._notices.claim(("ended",)) as due:
+                    if due:
+                        await self._eventbus.publish(_revived_notice(ended))
+        except (KeyboardInterrupt, SystemExit, GeneratorExit):
+            raise
+        except BaseException:
+            if cancel_requested():
+                raise
+            logger.warning("체결의 발행기의 알림 실패", exc_info=True)
+        await self._loop()
 
     def _backoff_delay(self) -> float:
         """현재 연속 DB 손상 실패 횟수에 대한 backoff 지연(초)을 산출한다 (O1)."""
@@ -417,8 +485,6 @@ class FillOutboxPublisher:
         if self._escalated:
             return
         self._escalated = True
-        from ante.eventbus.events import NotificationEvent
-
         try:
             await self._eventbus.publish(
                 NotificationEvent(
