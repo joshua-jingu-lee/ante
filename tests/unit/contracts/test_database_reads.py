@@ -84,6 +84,7 @@ NAMED_SQL = [
     ("src/ante/eventbus/history.py", "EventHistoryStore.query", "sql"),
     ("src/ante/instrument/service.py", "InstrumentService.search", "query"),
     ("src/ante/report/store.py", "ReportStore.list_reports", "query"),
+    ("src/ante/trade/order_tracker.py", "OrderTracker._records", "sql"),
     ("src/ante/trade/performance.py", "PerformanceTracker._get_filled_trades", "query"),
     (
         "src/ante/trade/performance.py",

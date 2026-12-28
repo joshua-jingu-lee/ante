@@ -36,6 +36,7 @@ from ante.gateway import APIGateway, RateLimitConfig
 from ante.rule import RuleEngine, RuleEngineManager
 from ante.rule.base import Rule, RuleAction, RuleContext, RuleEvaluation, RuleResult
 from ante.trade.order_tracker import OrderTrackerRecord
+from tests.unit._number_fakes import tells_numbers
 
 
 class _RejectingRule(Rule):
@@ -205,8 +206,10 @@ async def test_rule_pass_then_gateway_enriched_executed(
     tracker = _make_tracker(record)
     engine = _make_engine(mock_account_service, eventbus, tracker)
 
+    tells_numbers(tracker, record)
+
     broker = AsyncMock()
-    broker.modify_order = AsyncMock(return_value=True)
+    broker.modify_order = AsyncMock(return_value="brk-2")
     mock_account_service.get_broker = AsyncMock(return_value=broker)
 
     gateway = APIGateway(

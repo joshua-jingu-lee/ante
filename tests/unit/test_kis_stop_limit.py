@@ -18,6 +18,7 @@ from ante.broker.exceptions import (
     APIError,
     BrokerError,
     CircuitOpenError,
+    ModifyNotAppliedError,
 )
 from ante.broker.kis import DEFAULT_BACKOFF_BASE, KISDomesticAdapter
 from ante.broker.models import StopLimitTerms
@@ -69,6 +70,9 @@ async def outcome(call: Any) -> Any:
         return await call
     except APIError as e:
         return e.error_code
+    except ModifyNotAppliedError as e:
+        assert isinstance(e.__cause__, APIError)
+        return e.__cause__.error_code
 
 
 # ── 본문 ──
@@ -427,8 +431,13 @@ async def test_an_open_breaker_lets_nothing_out(call: Any) -> None:
     made._krx_fwdg_orgno_cache["777"] = ("00950", business_date_kst())
     for _ in range(5):
         made.circuit_breaker.record_failure()
-    with pytest.raises(CircuitOpenError):
+    with pytest.raises((CircuitOpenError, ModifyNotAppliedError)) as caught:
         await call(made)
+    error: BaseException | None = caught.value
+    if call is CALLS.get("modify"):
+        assert type(error) is ModifyNotAppliedError
+        error = error.__cause__
+    assert type(error) is CircuitOpenError
     assert wire.sent == []
 
 
@@ -550,17 +559,23 @@ UNCHANGED = {
 }
 
 
+LOST_MODIFIES = ("500-unregistered", "500-no-code", "timeout", "200-no-rt-cd")
+"정정이 들어갔는지 모르는 답. 신규 주문처럼 한 번만 보낸다(#3946)."
+
+
 @pytest.mark.parametrize("answer", UNCHANGED)
 @pytest.mark.parametrize("what", CALLS)
 async def test_the_other_calls_still_use_the_breaker(what: str, answer: str) -> None:
-    """스톱지정가의 취소가 아닌 부름의 요청과 기록의 수는 #3867 앞의 값 그대로다."""
+    """스톱지정가의 취소가 아닌 부름의 요청과 기록의 수의 표."""
+    # 답을 모르는 정정을 뺀 칸은 #3867 앞의 값 그대로다
     script, order, stop_limit, change = UNCHANGED[answer]
     wire = Wire(script)
     made = adapter(wire)
     made._krx_fwdg_orgno_cache["777"] = ("00950", business_date_kst())
     counted = failures(made)
     await outcome(CALLS[what](made))
-    expected = {"stop_limit": stop_limit, "cancel": change, "modify": change}
+    modify = order if answer in LOST_MODIFIES else change
+    expected = {"stop_limit": stop_limit, "cancel": change, "modify": modify}
     assert (len(wire.sent), *counted) == expected.get(what, order)
 
 

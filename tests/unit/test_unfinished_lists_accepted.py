@@ -376,5 +376,6 @@ def test_the_readers_of_open_orders_are_the_ones_listed_here() -> None:
         "broker/fill_scheduler.py": 2,
         "rule/engine.py": 1,
         "strategy/context.py": 1,
+        "trade/order_tracker.py": 1,
         "trade/reconciler.py": 2,
     }

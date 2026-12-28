@@ -142,8 +142,8 @@ class _FakeBroker:
     async def cancel_order(self, order_id: str) -> bool:
         return True
 
-    async def modify_order(self, order_id: str, **kwargs: Any) -> bool:
-        return True
+    async def modify_order(self, order_id: str, **kwargs: Any) -> str:
+        return f"{order_id}+"
 
 
 @dataclass

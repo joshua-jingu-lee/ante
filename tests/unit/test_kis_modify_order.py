@@ -59,10 +59,13 @@ async def test_place_then_modify_body_contract() -> None:
     )
 
     order_id = await adapter.place_order("005930", "buy", 10, "limit", price=50000)
+    request.return_value = {
+        "output": {"ODNO": "0001234568", "KRX_FWDG_ORD_ORGNO": "00951"}
+    }
     result = await adapter.modify_order(
         order_id, quantity=10, price=45000, order_type="limit"
     )
-    assert result is True
+    assert (order_id, result) == ("0001234567", "0001234568")
 
     body = _captured_modify_body(request)
     assert body["RVSE_CNCL_DVSN_CD"] == "01"  # 정정 (취소 "02" 아님).

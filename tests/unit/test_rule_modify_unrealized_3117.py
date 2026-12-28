@@ -67,7 +67,7 @@ class _M(_H):
             order_tracker=self.tracker,
         )
         self.broker = AsyncMock()
-        self.broker.modify_order = AsyncMock(return_value=True)
+        self.broker.modify_order = AsyncMock(side_effect=lambda n, **_: f"{n}+")
         service = AsyncMock()
         service.get_broker = AsyncMock(return_value=self.broker)
         service.get = AsyncMock(return_value=account)

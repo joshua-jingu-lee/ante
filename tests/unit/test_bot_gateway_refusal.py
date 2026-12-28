@@ -93,9 +93,9 @@ class FakeBroker:
         self.placed.append(kw)
         return f"bk-{len(self.placed)}"
 
-    async def modify_order(self, broker_order_id: str, **kw: Any) -> bool:
+    async def modify_order(self, broker_order_id: str, **kw: Any) -> str:
         self.modified.append(broker_order_id)
-        return True
+        return f"{broker_order_id}+"
 
     async def cancel_order(self, broker_order_id: str, **_: Any) -> bool:
         self.cancelled.append(broker_order_id)

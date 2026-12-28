@@ -123,7 +123,7 @@ class AdapterBefore(KISDomesticAdapter):
     """연속 조회만 고치기 전의 사본으로 덮은 국내 어댑터."""
 
     async def _request_paginated(  # type: ignore[override]
-        self, *args: Any, page_limit: int = 0, **kwargs: Any
+        self, *args: Any, page_limit: int = 0, call: Any = None, **kwargs: Any
     ) -> list[dict[str, Any]]:
         """사본은 한 쪽의 최대 건수(#3939)를 모른다."""
         return await request_paginated_before(self, *args, **kwargs)

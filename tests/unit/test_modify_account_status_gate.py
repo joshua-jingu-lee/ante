@@ -101,7 +101,7 @@ class _Rig:
         self.bus = EventBus()
         self.cap = _Captured(self.bus)
         self.broker = AsyncMock()
-        self.broker.modify_order = AsyncMock(return_value=True)
+        self.broker.modify_order = AsyncMock(return_value="brk-2")
         self.broker.cancel_order = AsyncMock(return_value=True)
         self.svc = AccountService(db, self.bus)
         self.tracker = OrderTracker(db)

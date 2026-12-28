@@ -44,6 +44,7 @@ from ante.strategy import (
 )
 from tests.unit._async_test_utils import until
 from tests.unit._bot_supervisor_fakes import ParkedClock, stop_all_waiting
+from tests.unit._number_fakes import tells_numbers
 from tests.unit.test_bot_restore import _ContextFactory, _register
 
 # ── Fake 구현체 ──────────────────────────────────
@@ -3613,7 +3614,7 @@ class TestBotOrderGateAfterStop:
         monkeypatch.setattr("ante.bot.bot.asyncio.sleep", gate.sleep)
         broker = AsyncMock()
         broker.cancel_order = AsyncMock(return_value=True)
-        broker.modify_order = AsyncMock(return_value=True)
+        broker.modify_order = AsyncMock(return_value="brk-2")
         accounts = AsyncMock()
         accounts.get_broker = AsyncMock(return_value=broker)
         record = MagicMock()
@@ -3631,6 +3632,7 @@ class TestBotOrderGateAfterStop:
         tracker = AsyncMock()
         tracker.is_past_day = MagicMock(return_value=False)
         tracker.get = AsyncMock(return_value=record)
+        tells_numbers(tracker, record)
         APIGateway(
             account_service=accounts, eventbus=eventbus, order_tracker=tracker
         ).start()

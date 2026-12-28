@@ -90,7 +90,6 @@ EXPECTED_INSERTS = [(_TRACKER, "OrderTracker.open")]
 
 EXPECTED_RECORD_STATUS_KEYWORDS = [
     (_TRACKER, "from_row", "row['status']"),
-    (_TRACKER, "mirror_fill_to_cache", "new_status or record.status"),
     (_TRACKER, "open", "OrderStatus.OPEN.value"),
 ]
 
@@ -463,7 +462,7 @@ def test_control_extra_record_status_keyword_is_caught():
         '        fill_dedup_key = ""\n',
     )
     found = record_status_keywords(sources)
-    assert len(found) == 4
+    assert len(found) == 3
     assert (_APPLIER, "_apply_locked", "result.new_status") in found
 
 

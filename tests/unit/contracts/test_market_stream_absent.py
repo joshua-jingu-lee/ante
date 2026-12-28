@@ -55,7 +55,8 @@ _SOCKET_URL = re.compile(r"\bwss?://")
 
 _CHAIN = {
     "record_fill": ["trade/fill_applier.py:FillApplier._apply_locked"],
-    "_apply_locked": ["trade/fill_applier.py:FillApplier.apply_cumulative"],
+    "_apply_locked": ["trade/fill_applier.py:FillApplier._apply_whole"],
+    "_apply_whole": ["trade/fill_applier.py:FillApplier.apply_cumulative"],
     "apply_cumulative": [
         "broker/fill_scheduler.py:FillReconcileScheduler._apply_position_fallback",
         "broker/fill_scheduler.py:FillReconcileScheduler._poll_and_apply",

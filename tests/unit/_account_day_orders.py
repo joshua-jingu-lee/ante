@@ -370,6 +370,7 @@ class NoRows(OrderTracker):
                 broker_order_id="7",
                 submitted_date=self.open_date,
                 order_type="stop_limit",
+                number_unknown=False,
             )
         ]
 

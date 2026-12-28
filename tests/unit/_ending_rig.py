@@ -271,7 +271,7 @@ class Ends:
         for order_id in desk.reserved():
             await desk.treasury.release_reservation(BOT, order_id)
         self._tracker._evict_open_cache(ORDER)
-        for table in ("order_tracker", "trades"):
+        for table in ("order_tracker", "trades", "order_broker_numbers"):
             await desk.db.execute(f"DELETE FROM {table}")
 
     def approved(self, kind: str, side: str) -> OrderApprovedEvent:
@@ -416,7 +416,7 @@ async def _untracked(made: Ends) -> None:
 
 async def _denied(made: Ends) -> None:
     made.answers("cancel_order", False)
-    made.answers("modify_order", False)
+    made.answers("modify_order", None)
 
 
 async def _other_bot(made: Ends) -> None:

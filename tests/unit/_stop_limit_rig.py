@@ -181,6 +181,8 @@ class Exchange:
         order = self.orders.get(body["ORGN_ODNO"])
         if order is None or not order.open:
             return GONE
+        if body["RVSE_CNCL_DVSN_CD"] == "01":
+            return ok(ODNO=body["ORGN_ODNO"], KRX_FWDG_ORD_ORGNO="00950")
         order.open = False
         order.row["cncl_yn"] = "Y"
         return ok(ODNO="9999999999")
