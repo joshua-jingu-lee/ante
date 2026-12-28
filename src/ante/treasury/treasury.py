@@ -1884,7 +1884,9 @@ class Treasury:
                     raise
                 except Exception as exc:
                     valued = (
-                        isinstance(exc, IncompleteListError) and not exc.cursor_broken
+                        isinstance(exc, IncompleteListError)
+                        and not exc.cursor_broken
+                        and self._whole_sync is not whole
                     )
                     logger.warning(
                         "잔고 동기화 실패 -- %s (account=%s)",

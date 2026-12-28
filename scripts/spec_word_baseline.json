@@ -6,7 +6,7 @@
   "audit": 979,
   "backtest": 1517,
   "bot": 9045,
-  "broker-adapter": 22547,
+  "broker-adapter": 22675,
   "cli": 9251,
   "config": 2671,
   "contracts": 8496,
@@ -23,5 +23,5 @@
   "rule-engine": 6920,
   "strategy": 7255,
   "trade": 6502,
-  "treasury": 6439
+  "treasury": 7028
 }
