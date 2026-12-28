@@ -36,6 +36,10 @@ BrokerAdapter는 증권사 API 어댑터의 추상 기본 클래스다. 생성 �
 
 **`cancel_order()`의 `once` 인자 (#3957)**: 참이면 한 번만 보내고 실패를 차단기에 적지 않는다([10](10-commission-info.md#에러-처리-및-재시도)). 기본은 거짓이고, 게이트웨이는 멈춘 봇의 남은 주문을 다시 취소할 때만 넘긴다. 국내 어댑터만 그 값을 쓰고, `mock`과 `test`는 받고 쓰지 않는다.
 
+**`modify_order()`의 답 (#3946)**: 살아 있는 주문번호의 글이다. 앞의 번호와 같을 수 있다. 고치지 않았으면 `None`이다. 보내지 않았거나 증권사가 분명히 거부했으면 `ModifyNotAppliedError`(`ModifyOrgnoUnavailableError`는 그 하위)다. 성공의 답에서 번호를 읽지 못했거나 답을 받지 못했으면 다른 예외이고, 게이트웨이는 정정이 들어갔는지 모르는 것으로 다룬다. `mock`과 `test`는 없는 주문을, `mock`은 스톱지정가도 `ModifyNotAppliedError`로 거부한다.
+
+**`living_orders()` (#3946)**: 증권사에 살아 있는 주문의 행(번호, 원주문번호, 남은 가능 수량)이다. 가능 수량이 0보다 큰 행만 담는다. 답할 수 없으면 `None`(모름)이고 기반 클래스의 기본도 `None`이다. 부르는 쪽은 답을 나눠 쓰는 `ask_living_orders()`를 쓴다([10](10-commission-info.md#에러-처리-및-재시도)).
+
 **`place_order()`의 `side` 거부 (#3056)**: `side`가 `"buy"`·`"sell"`이 아니면 어댑터는 체결 시뮬레이션·증권사 요청 전에 `BrokerError`로 거부한다. 대소문자를 바꿔 받지 않는다. 게이트웨이는 다른 `place_order` 실패와 같이 `OrderFailedEvent`로 끝낸다. 정상 경로에서는 규칙 엔진 preflight가 먼저 거부한다(방어 보강).
 
 **시장가 주문과 reserve estimate 의 분리 (#1333)**: `place_order(order_type="market", price=None)` 은 가격을 지정하지 않는 시장가 주문을 의미하며, BrokerAdapter 는 broker 의 시장가 주문 계약을 그대로 사용한다. Treasury 가 시장가 매수 reserve estimate 를 위해 별도로 `get_current_price` 를 호출해 잠금 금액을 산정하지만, 그 quote 는 reserve 산정 입력이지 주문 가격이 아니다. BrokerAdapter 에 새 quote-estimate API 는 추가하지 않는다 — 기본 resolver 경로는 APIGateway / `BrokerAdapter.get_current_price` 다.
@@ -59,6 +63,7 @@ BrokerAdapter는 증권사 API 어댑터의 추상 기본 클래스다. 생성 �
 |---|---|
 | 원문(개발자 포털의 명세) | 표의 칸이 응답에 있다. 칸의 뜻의 설명은 없다 |
 | 원문끼리 다르다 | 취소확인수량의 이름이 포털의 명세와 응답 예시에서는 `cncl_cfrm_qty`이고 공식 샘플에서는 `cnc_cfrm_qty`다. 그래서 둘 다 읽는다 |
+| 원문(2026-12-28) | 국내의 이력의 응답에는 정정과 취소를 가르는 칸이 없다. `ord_dvsn_name`은 설명이 없고 예시의 값은 `Limit`이다. 해외의 이력에는 `rvse_cncl_dvsn`(`01` 정정, `02` 취소)이 있다 |
 | 확인하지 못했다 | 두 이름 가운데 실제로 오는 것, `cncl_yn`이 취소가 아닐 때의 값, 발동한 주문과 자동으로 취소된 주문이 이력에 보이는 꼴, 실전의 당일 이력이 얼마나 늦게 보이는지 |
 
 **`get_order_history()` 날짜 인자 어휘 (#2412)**: `from_date`/`to_date`는 **압축 `YYYYMMDD`**(예: `"20260701"`) 문자열이며, 이것이 어댑터 계약의 단일 어휘다 — 어댑터는 ISO `YYYY-MM-DD`를 해석하지 않는다(새 어댑터도 자체 ISO 파싱을 추가하지 않는다). 이 두 날짜와, 이력의 행이 여덟 자리로 준 날짜는 [계좌의 하루](../core/core.md#계좌의-하루)의 날짜다. 시각으로 준 행은 체결 스케줄러가 그 날짜로 옮긴다. 공개 표면(CLI `ante broker order-history --from/--to`, IPC `broker.order_history` args)의 어휘는 ISO `YYYY-MM-DD`이고, 압축형으로의 변환은 **어댑터 호출 직전 모든 경로**(IPC 핸들러 / CLI 직접 연결 폴백)가 공유 헬퍼 하나 `ante.core.time.iso_to_kis_date`(`src/ante/core/time.py`)를 통과해 수행한다. `None`은 "미지정"이며 어댑터가 기본 구간을 산출한다. KIS 어댑터의 기본 구간(오늘−7일 ~ 오늘)은 오늘의 날짜를 받는 순수 함수 `ante.core.time.default_order_history_range` 하나로 정하고, IPC 핸들러와 CLI는 같은 함수로 빈 쪽을 채운 실효 구간의 역전을 브로커 호출 전에 `INVALID_DATE_RANGE`로 거부한다(#3057). 국내 어댑터는 한국 시각의 오늘을, 해외 어댑터와 검사는 계좌의 하루의 오늘을 넘긴다. 이때도 어댑터에는 받은 값(`None` 포함)을 그대로 넘긴다. 어댑터가 ISO를 받을 수 있다고 가정하면 KIS 구현의 3개월 경계 판정 같은 **문자열 사전순 비교**가 예외도 경고도 없이 조용히 어긋난다(`08-kis-domestic-adapter.md` · `14-cli.md` · `docs/specs/cli/03-commands.md` `broker order-history` 절 참조).

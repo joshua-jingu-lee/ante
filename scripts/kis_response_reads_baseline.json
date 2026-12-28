@@ -17,6 +17,7 @@
   "kis_response.py:KISBuyable.from_body": 6,
   "kis_response.py:KISFillRow.from_row": 15,
   "kis_response.py:KISHolding.from_row": 8,
+  "kis_response.py:KISLivingRow.from_row": 3,
   "kis_response.py:KISOrderOutput.from_body": 3,
   "kis_response.py:KISOrderRow.from_row": 9,
   "kis_response.py:KISOverseasBar.from_row": 2,
