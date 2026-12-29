@@ -46,6 +46,7 @@ from ante.rule.base import (
     RuleEvaluation,
     RuleResult,
 )
+from tests.unit._async_test_utils import hooks_done
 from tests.unit._stop_limit_rig import (
     ACCOUNT,
     BOT,
@@ -379,6 +380,7 @@ class Bench:
         try:
             await self.desk.bus.publish(event)
         finally:
+            await hooks_done(self.desk.bot)
             self.last = self.so_far(event)
             if isinstance(event, OrderRequestEvent):
                 await self._forget(self.last.order_id)

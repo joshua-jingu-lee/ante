@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
@@ -40,7 +41,7 @@ from ante.eventbus.events import (
     OrderRequestEvent,
 )
 from ante.strategy import Signal, Strategy, StrategyMeta
-from tests.unit._async_test_utils import until
+from tests.unit._async_test_utils import hooks_done, until
 from tests.unit._bot_supervisor_fakes import hold_drop, wait_closing
 from tests.unit.test_bot_manager_supervised import ACCT, BOT, COOLDOWN, Keys, Rig, fill
 
@@ -59,7 +60,7 @@ TABLE: dict[str, tuple[str, str, str, str, str]] = {
     "blocked_shutdown": _ALL_NONE,
     "end_run_command": (NONE, SENT, NONE, NONE, NONE),
     "end_run_suspension": (NONE, SENT, NONE, NONE, NONE),
-    "end_run_shutdown": (NONE, SENT, NONE, NONE, NONE),
+    "end_run_shutdown": _ALL_NONE,
     "end_run_deleting": _ALL_NONE,
     "drop_command": _CLOSED,
     "drop_suspension": _CLOSED,
@@ -75,7 +76,7 @@ TABLE: dict[str, tuple[str, str, str, str, str]] = {
     "reclaim_exhausted": _CLOSED,
     "reclaim_wait_stop": _CLOSED,
     "reclaim_deleting": _ALL_NONE,
-    "reclaim_shutdown": (NONE, SENT, NONE, NONE, NONE),
+    "reclaim_shutdown": _ALL_NONE,
     "stopped": _CLOSED,
     "restart_wait": _CLOSED,
     "start_failed": _CLOSED,
@@ -198,7 +199,9 @@ class Probe(Strategy):
 
     async def on_fill(self, fill: dict[str, Any]) -> list[Signal]:
         SCRIPT.fill_entered.set()
-        await SCRIPT.fill_gate.wait()
+        while not SCRIPT.fill_gate.is_set():
+            with contextlib.suppress(asyncio.CancelledError):
+                await SCRIPT.fill_gate.wait()
         SCRIPT.hook()
         self.ctx.cancel_order(CANCEL_ID, "콜백의 취소")
         self.ctx.modify_order(MODIFY_ID, price=1.0, reason="콜백의 정정")
@@ -319,6 +322,7 @@ class Drive:
         SCRIPT.fill_gate.set()
         SCRIPT.data_gate.set()
         await asyncio.wait_for(asyncio.gather(*armed), 5.0)
+        await hooks_done(self.rig.manager)
         self.at_release = (_cancels(self.rig), _modifies(self.rig))
 
     async def fresh_data(self) -> None:
@@ -917,6 +921,7 @@ async def test_actions_put_off_the_callback_task_raise_nothing_and_are_kept(
     await rig.create(Paths)
     await rig.start()
     await asyncio.wait_for(rig.bus.publish(fill()), 5.0)
+    await hooks_done(rig.manager)
     assert [e.reason for e in rig.of(OrderRequestEvent)] == ["follow"]
     await drive.step()
     assert _cancels(rig) == [f"c-{path}"]
@@ -947,6 +952,7 @@ async def test_on_order_update_after_the_close_keeps_the_cancel_and_drops_the_mo
     await rig.start()
     await drive.fail_run(wait=True)
     await asyncio.wait_for(rig.bus.publish(_rejected()), 5.0)
+    await hooks_done(rig.manager)
     await drive.next_run("restart")
     assert _cancels(rig) == ["c-rejected"]
     assert _modifies(rig) == []
@@ -969,6 +975,7 @@ async def test_a_callback_called_again_inside_a_follow_up_publish_is_judged_alon
     await rig.create(Both)
     await rig.start()
     await asyncio.wait_for(rig.bus.publish(fill()), 5.0)
+    await hooks_done(rig.manager)
     await drive.step()
     assert _cancels(rig) == ["c-rejected"]
     assert _modifies(rig) == ["m-rejected"]

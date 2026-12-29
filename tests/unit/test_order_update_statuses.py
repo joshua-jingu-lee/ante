@@ -26,6 +26,7 @@ from ante.eventbus.events import (
     OrderRejectedEvent,
     OrderSubmittedEvent,
 )
+from tests.unit._async_test_utils import hooks_done, put_lines_on
 
 BOT = "bot-1"
 COMMON: dict[str, Any] = {
@@ -67,6 +68,7 @@ class Wired:
             on_order_update=self._update
         )
         self.bot._run = None  # type: ignore[assignment]
+        put_lines_on(self.bot)
         self.bot._ctx = SimpleNamespace(  # type: ignore[assignment]
             _open_scope=lambda run, keeps: None, _close_scope=lambda token: []
         )
@@ -82,6 +84,7 @@ class Wired:
     async def tell(self, status: str, bot_id: str = BOT) -> None:
         kind, more, _ = STATUSES[status]
         await self.bus.publish(kind(**COMMON, **more, bot_id=bot_id))
+        await hooks_done(self.bot)
 
 
 @pytest.mark.parametrize("status", STATUSES)

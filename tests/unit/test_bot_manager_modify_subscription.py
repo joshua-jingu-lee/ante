@@ -25,6 +25,7 @@ from ante.strategy import (
     StrategyContext,
     StrategyMeta,
 )
+from tests.unit._async_test_utils import hooks_done
 
 
 class _FakeDataProvider(DataProvider):
@@ -138,6 +139,7 @@ async def test_modify_rejected_reaches_strategy(
         reason="modify_not_implemented",
     )
     await eventbus.publish(event)
+    await hooks_done(bot)
 
     assert len(strategy.updates) == 1
     update = strategy.updates[0]
@@ -173,6 +175,7 @@ async def test_modify_executed_reaches_strategy(
         reason="adjust",
     )
     await eventbus.publish(event)
+    await hooks_done(bot)
 
     assert len(strategy.updates) == 1
     update = strategy.updates[0]
@@ -208,5 +211,6 @@ async def test_modify_rejected_other_bot_ignored(
         reason="modify_not_implemented",
     )
     await eventbus.publish(event)
+    await hooks_done(bot)
 
     assert strategy.updates == []

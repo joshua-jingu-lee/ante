@@ -80,7 +80,7 @@ from ante.strategy.snapshot import StrategySnapshot
 from ante.trade.order_tracker import OrderTracker, OrderTrackerRecord
 from ante.treasury import Treasury
 from ante.treasury.manager import TreasuryManager
-from tests.unit._async_test_utils import until
+from tests.unit._async_test_utils import hooks_done, until
 from tests.unit._bot_supervisor_fakes import break_drop, restore_drop
 
 ACCT = "acc-test"
@@ -842,6 +842,7 @@ async def test_follow_up_orders_check_the_blocking_count(
             price=100.0,
         )
     )
+    await hooks_done(rig.bot)
     assert len(rig.of(OrderRequestEvent)) == (0 if blocked else 1)
 
 

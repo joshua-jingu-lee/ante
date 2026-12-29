@@ -608,11 +608,12 @@ async def test_a_strategy_stuck_on_the_submit_notice_can_be_deleted(
         await rig.running(StuckRelay)
         rig.spawn(rig.bus.publish(_external()))
     await until(lambda: told.seen, seconds=WAIT)
+    bot = rig.manager._bots[BOT]
     assert len(await rig.left()) == 1
     await rig.delete()
     await rig.assert_deleted()
     assert rig.broker.cancelled == ["bk-1"]
-    assert not rig.tasks[0].done()
+    assert not rig.tasks[0].done() if path == "external" else bot._fill_line._works
 
 
 async def test_a_strategy_stuck_on_the_failure_notice_can_be_deleted(
@@ -622,10 +623,11 @@ async def test_a_strategy_stuck_on_the_failure_notice_can_be_deleted(
     rig.broker.fails = RuntimeError("결함")
     rig.spawn(rig.bus.publish(fill()))
     await until(lambda: told.seen, seconds=WAIT)
+    bot = rig.manager._bots[BOT]
     await rig.delete()
     await rig.assert_deleted()
     assert rig.broker.cancelled == []
-    assert not rig.tasks[0].done()
+    assert bot._fill_line._works
 
 
 async def test_a_notice_from_another_publisher_leaves_the_entry(

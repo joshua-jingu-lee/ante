@@ -41,7 +41,7 @@ from ante.trade.order_tracker import OrderTrackerRecord
 from ante.trade.performance import PerformanceTracker
 from ante.trade.service import TradeService
 from tests.conftest import ManualClock
-from tests.unit._async_test_utils import until
+from tests.unit._async_test_utils import hooks_done, until
 from tests.unit._bot_supervisor_fakes import ParkedClock, stop_all_waiting
 from tests.unit._budget_overlap_rig import ACCOUNT, BOT, LIVE, SYMBOL, Stack, within
 from tests.unit._kis_wire import adapter, refused
@@ -410,8 +410,10 @@ class Desk(Stack):
             await self.step()
         elif entry == "fill":
             await within(self.bot.on_order_filled(self.a_fill()))
+            await hooks_done(self.bot)
         elif entry == "update":
             await within(self.bot.on_order_update(an_update()))
+            await hooks_done(self.bot)
         else:
             await within(self.bot.on_external_signal(an_external_signal()))
 
@@ -449,6 +451,7 @@ class Desk(Stack):
         """폴러의 한 사이클과 체결의 발행."""
         await within(self.poller._poll_and_apply())
         await within(self.publisher.catch_up_once())
+        await hooks_done(self.bot)
 
     async def hold(self, quantity: float = LOT) -> None:
         """지정가 매수의 체결로 보유를 만든다. 뒤에 남는 이벤트는 지운다."""

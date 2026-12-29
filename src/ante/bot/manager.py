@@ -840,6 +840,18 @@ class BotManager:
         """
         await self._stop_all_supervised()
 
+    def end_hooks(self, *, every: bool = False) -> set[asyncio.Task[None]]:
+        """모든 봇의 훅의 줄을 닫고 끊는다. ``every`` 가 아니면 제출 중인 것은 둔다."""
+        bots = [e._bot for e in (*self._executors.values(), *self._retired)]
+        kept = {b: () if every else self._read_pending_submits(b.bot_id) for b in bots}
+        return {task for bot in bots for task in bot.cut_hooks(kept[bot])}
+
+    async def close_hooks(self) -> None:
+        """남은 훅을 제출 중이어도 끊고 잠시만 기다린다. 두 번 불러도 같다."""
+        tasks = self.end_hooks(every=True)
+        if tasks and (left := (await asyncio.wait(tasks, timeout=1.0))[1]):
+            logger.warning("출구 — 끊어도 끝나지 않은 훅 %d개", len(left))
+
     def list_bots(self) -> list[dict[str, Any]]:
         """봇 목록 조회."""
         return [bot.get_info() for bot in self._bots.values()]
@@ -1397,7 +1409,7 @@ class BotManager:
             self._eventbus.subscribe(event_type, bot.on_order_update)
 
     def _unregister_bot_events(self, bot: Bot) -> None:
-        """봇의 이벤트 핸들러 해제."""
+        """봇의 이벤트 핸들러 해제. 훅의 줄을 닫고 도는 전략의 코드를 끊는다."""
         from ante.eventbus.events import (
             ExternalSignalEvent,
             OrderCancelFailedEvent,
@@ -1422,6 +1434,7 @@ class BotManager:
             OrderModifyRejectedEvent,
         ):
             self._eventbus.unsubscribe(event_type, bot.on_order_update)
+        bot.cut_hooks()
 
     async def _save_bot_config(self, config: BotConfig) -> None:
         """봇 설정 DB 저장. 삭제가 끝난 봇의 행은 고치지 않는다."""
@@ -1792,6 +1805,7 @@ class BotManager:
     async def _stop_all_supervised(self) -> None:
         """새 길의 종료: 가라앉기와 남은 것의 정리를 한 상한 안에서 기다린다."""
         self._shutting_down = True
+        self.end_hooks()
         settles = list(self._settling)
         cleanups = list(self._suspension_cleanups.values())
         for task in (*settles, *cleanups):
@@ -1812,9 +1826,10 @@ class BotManager:
                 *(self._close_bot(None, e) for e in self._retired),
                 *self._closes.values(),
             ]
-            ending = [*closing, *settles, *cleanups, *leftovers]
+            ending = [*closing, *settles, *cleanups, *leftovers, *self.end_hooks()]
             if not await _within(deadline, ending, keep=True):
                 logger.warning("봇 종료 — 상한 안에 끝나지 않은 정리를 두고 돌아간다")
+            await self.close_hooks()
             ended.set()
             await _within(deadline, [last_word])
         finally:

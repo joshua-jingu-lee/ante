@@ -17,6 +17,7 @@ from ante.eventbus.events import (
     CircuitBreakerEvent,
     OrderCancelFailedEvent,
 )
+from tests.unit._async_test_utils import hooks_done
 
 # ── US-5: 에러코드 분류 체계 ──────────────────────
 
@@ -450,6 +451,7 @@ class TestBotCancelFailedHandling:
                 error_message="cancel failed",
             )
         )
+        await hooks_done(bot)
 
         mock_strategy.on_order_update.assert_called_once()
         call_args = mock_strategy.on_order_update.call_args[0][0]

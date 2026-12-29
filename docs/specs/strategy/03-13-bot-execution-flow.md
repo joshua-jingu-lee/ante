@@ -20,7 +20,7 @@ strategy.on_start()
     Signal → OrderRequestEvent로 변환 → EventBus.publish()
       → RuleEngine 검증 → Treasury 자금 확보 → 주문 실행
   ↓
-[체결 시]
+[체결 시] (봇이 스스로 낸 체결은 그 자리에서, 남이 낸 체결은 봇의 줄에서)
   strategy.on_fill(fill_info) → follow_up_signals: list[Signal]
     → 후속 시그널이 있으면 OrderRequestEvent로 변환 (손절/익절 즉시 등록)
 [외부 데이터/시그널 수신 시]

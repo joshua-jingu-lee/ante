@@ -1,7 +1,9 @@
 """전략의 훅이 취소로 끝나도 공용의 길은 다음 체결과 다음 주문으로 간다 (#3983).
 
 공용의 길은 체결의 발행기와 취소 요청의 출구다. 발행기나 정리 자신의 취소는 지금처럼
-그 일을 끝낸다. 봇의 스텝에서 난 훅의 취소는 실행의 실패다.
+그 일을 끝낸다. 봇의 스텝에서 난 훅의 취소는 실행의 실패다. 남이 낸 이벤트의 훅은 봇의
+줄에서 돌아 그 취소가 공용의 길에 닿지 않는다. 그 길의 취소는 맨 구독자(전략의 훅이 아닌
+처리기)의 칸이 잠근다.
 """
 
 from __future__ import annotations
@@ -27,10 +29,11 @@ from ante.eventbus.events import (
     AccountSuspendedEvent,
     NotificationEvent,
     OrderCancelEvent,
+    OrderCancelledEvent,
     OrderFilledEvent,
 )
 from ante.trade.fill_outbox import FillOutbox, FillOutboxPublisher
-from tests.unit._async_test_utils import until
+from tests.unit._async_test_utils import hooks_done, until
 from tests.unit._budget_overlap_rig import RECORDING, Stack, count
 from tests.unit._first_cancels import HALTS
 from tests.unit._leftover_rig import launch, refused_stop
@@ -115,6 +118,22 @@ def once(end: Callable[[], Awaitable[None]]) -> Callable[[], Awaitable[None]]:
     return ended
 
 
+WHO = ["hook", "bare"]
+
+
+def cut_first_fill(bus: EventBus, who: str, bot_id: str = BOT) -> Hooks:
+    """그 봇의 첫 체결에서 훅이나, 훅의 뒤에서 도는 맨 구독자가 취소로 끝난다."""
+    end = once(cut_short)
+
+    async def bare(event: Any) -> None:
+        if event.bot_id == bot_id:
+            await end()
+
+    if who == "bare":
+        bus.subscribe(OrderFilledEvent, bare, -10)
+    return Hooks(fill=end if who == "hook" else None)
+
+
 def delivered(bus: EventBus) -> list[str]:
     """발행된 체결의 키를 발행된 차례로."""
     keys: list[str] = []
@@ -168,17 +187,20 @@ def _settled(desk: Desk, lots: int) -> None:
     assert count(desk.path, "treasury_fill_dedup") == lots
 
 
-async def test_the_fills_after_a_cut_hook_go_out(desk: Desk) -> None:
+@pytest.mark.parametrize("who", WHO)
+async def test_the_fills_after_a_cut_hook_go_out(desk: Desk, who: str) -> None:
     """실전의 체결. 다른 계좌와 같은 봇의 뒤의 체결이 나가고 훅과 정산은 한 번이다."""
-    hooks = Hooks(fill=once(cut_short))
+    hooks = cut_first_fill(desk.bus, who)
     hooks.put_on(desk.bot)
     seen = delivered(desk.bus)
     mine = await _buy(desk, 2)
 
     await published(desk)
+    await hooks_done(desk.bot)
 
     assert hooks.fills == mine
-    assert Counter(seen) == {mine[0]: 2, mine[1]: 1, "other-0": 1, "other-1": 1}
+    times = 2 if who == "bare" else 1
+    assert Counter(seen) == {mine[0]: times, mine[1]: 1, "other-0": 1, "other-1": 1}
     _settled(desk, 2)
 
 
@@ -193,13 +215,14 @@ async def test_every_fill_moves_on_when_every_hook_is_cut(desk: Desk) -> None:
     _settled(desk, 3)
 
 
+@pytest.mark.parametrize("who", WHO)
 async def test_a_redelivered_virtual_fill_does_not_end_the_publisher(
-    boot: Boot,
+    boot: Boot, who: str
 ) -> None:
     """끊긴 가상의 체결을 발행기가 다시 낼 때."""
     stack: Stack = await boot(fund=True)
     manager = await stack.manage()
-    hooks = Hooks(fill=once(cut_short))
+    hooks = cut_first_fill(stack.bus, who)
     hooks.put_on(manager.get_bot(BOT))
     held = stack.watch.hold(RECORDING)
     run = asyncio.create_task(stack.order("buy", 70_000.0))
@@ -213,9 +236,10 @@ async def test_a_redelivered_virtual_fill_does_not_end_the_publisher(
     seen = delivered(stack.bus)
 
     await published(stack)
+    await hooks_done(manager)
 
     [mine] = hooks.fills
-    assert Counter(seen) == {mine: 2, "other-0": 1}
+    assert Counter(seen) == {mine: 2 if who == "bare" else 1, "other-0": 1}
     assert stack.problems() == []
 
 
@@ -230,16 +254,17 @@ async def test_a_cut_update_of_a_follow_up_does_not_end_the_publisher(
     mine = await _buy(desk, 2)
 
     await published(desk)
+    await hooks_done(desk.bot)
 
     assert hooks.fills == mine
-    assert Counter(seen) == {mine[0]: 2, mine[1]: 1, "other-0": 1, "other-1": 1}
+    assert Counter(seen) == {mine[0]: 1, mine[1]: 1, "other-0": 1, "other-1": 1}
     [follow] = [o for o in await desk.open_orders() if o.side == "sell"]
     assert hooks.updates.count((follow.order_id, "submitted")) == 1
     assert len(desk.exchange.placed) == 2
     _settled(desk, 2)
 
 
-@pytest.mark.parametrize("cut", ["none", "hook", "before-settlement"])
+@pytest.mark.parametrize("cut", ["none", "hook", "bare", "before-settlement"])
 async def test_a_cut_fill_arrives_after_the_next_one_and_the_sums_agree(
     desk: Desk, cut: str
 ) -> None:
@@ -247,7 +272,7 @@ async def test_a_cut_fill_arrives_after_the_next_one_and_the_sums_agree(
 
     폴이 넘기는 가격은 누적의 평균이라 둘째 체결의 가격은 두 가격의 평균이다.
     """
-    hooks = Hooks(fill=once(cut_short) if cut == "hook" else None)
+    hooks = cut_first_fill(desk.bus, cut)
     hooks.put_on(desk.bot)
     first = once(cut_short)
 
@@ -261,7 +286,7 @@ async def test_a_cut_fill_arrives_after_the_next_one_and_the_sums_agree(
     desk.bus.subscribe(
         OrderFilledEvent, lambda e: settling.append(e.fill_dedup_key), 999
     )
-    desk.bus.subscribe(OrderFilledEvent, lambda e: last.append(e.fill_dedup_key), -10)
+    desk.bus.subscribe(OrderFilledEvent, lambda e: last.append(e.fill_dedup_key), -20)
     [asked] = await desk.give(signal("limit", quantity=2.0))
     for price in (LIMIT - 100, LIMIT):
         desk.exchange.fill(1.0, price)
@@ -270,7 +295,7 @@ async def test_a_cut_fill_arrives_after_the_next_one_and_the_sums_agree(
 
     await published(desk)
 
-    assert last == ([one, two] if cut == "none" else [two, one])
+    assert last == ([one, two] if cut in ("none", "hook") else [two, one])
     if cut == "before-settlement":
         assert settling == [two, one]
     average = LIMIT - 50
@@ -576,8 +601,10 @@ async def test_a_refused_cancel_with_a_cut_hook_is_counted_as_failed(
 async def test_a_cancel_request_with_a_cut_hook_is_logged(
     desk: Desk, caplog: pytest.LogCaptureFixture
 ) -> None:
-    hooks = Hooks(update=once(cut_short))
+    hooks = Hooks()
     hooks.put_on(desk.bot)
+    end = once(cut_short)
+    desk.bus.subscribe(OrderCancelledEvent, lambda _: end(), -10)
     await desk.give(signal("limit"), signal("limit", "sell"))
     with caplog.at_level(logging.WARNING, logger="ante.bot.manager"):
         await _halted(desk, "stop")
@@ -661,7 +688,8 @@ async def test_a_cut_hook_in_a_step_is_still_a_failed_run(desk: Desk) -> None:
     hooks.put_on(desk.bot)
     await desk.give(signal("limit"))
     await until(lambda: "봇 에러" in desk.titles(), "실행의 실패")
-    assert [status for _, status in hooks.updates] == ["submitted"]
+    await until(lambda: len(hooks.updates) == 2, "실패 뒤의 정리가 낸 갱신")
+    assert [status for _, status in hooks.updates] == ["submitted", "cancelled"]
 
 
 # ── 자리의 표 ──
@@ -675,6 +703,7 @@ EVENT_CALLS = {
     "_sweep_round",
     "recancel",
     "_again",
+    "_send",
 }
 
 LOOPS = {
@@ -684,7 +713,7 @@ LOOPS = {
     (("bot/leftover_orders.py", "LeftoverOrders._sweep"), "_again"): "출구",
     (("bot/leftover_orders.py", "LeftoverOrders._tell"), "publish"): "알림",
     (("bot/bot.py", "Bot._publish_actions"), "publish"): "그 봇의 태스크",
-    (("bot/bot.py", "Bot._publish_signals"), "publish"): "그 봇의 태스크",
+    (("bot/bot.py", "Bot._publish_signals"), "_send"): "그 봇의 태스크",
     (
         ("broker/fill_scheduler.py", "FillReconcileScheduler._tell_stop_limits"),
         "publish",
