@@ -92,13 +92,16 @@ _GUARDED = [
         id="set-credentials",
     ),
     pytest.param(
+        ["account", "set-commission", "acct-9", "--buy-rate", "0"], id="set-commission"
+    ),
+    pytest.param(
         ["account", "repair-timezone", "acct-9", "Asia/Seoul"], id="repair-timezone"
     ),
 ]
 
 
-def test_guarded_commands_are_the_four_cold_path_commands() -> None:
-    assert len(_GUARDED) == 4
+def test_guarded_commands_are_the_five_cold_path_commands() -> None:
+    assert len(_GUARDED) == 5
 
 
 @pytest.mark.parametrize("args", _GUARDED)

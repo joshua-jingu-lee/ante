@@ -2,7 +2,7 @@
 
 Ante가 제공하는 모든 CLI 명령어를 정리한 문서입니다. 각 명령어의 사용법, 옵션, 필수 권한(scope)을 확인할 수 있습니다.
 
-> 마지막 갱신: 2026-12-27
+> 마지막 갱신: 2026-12-29
 
 > 이 문서는 `scripts/generate_cli_reference.py`로 자동 생성됩니다. 명령어 상세를 직접 편집하지 말고 Click 데코레이터나 생성 스크립트를 수정한 뒤 재생성하세요.
 
@@ -21,6 +21,7 @@ Ante가 제공하는 모든 CLI 명령어를 정리한 문서입니다. 각 명�
   - [ante account delete](#ante-account-delete)
   - [ante account credentials](#ante-account-credentials)
   - [ante account set-credentials](#ante-account-set-credentials)
+  - [ante account set-commission](#ante-account-set-commission)
   - [ante account repair-timezone](#ante-account-repair-timezone)
 - [audit — 감사 로그 조회.](#audit-감사-로그-조회)
   - [ante audit list](#ante-audit-list)
@@ -168,6 +169,7 @@ ante [OPTIONS] <command>
 | `ante account delete` | 계좌 삭제 (소프트 딜리트, cold-path 전용). | `account:write` | H·A |
 | `ante account credentials` | 인증 정보 조회 (마스킹). | `account:read` | H·A |
 | `ante account set-credentials` | 인증 정보 재설정 (비대화형, cold-path 전용). | `account:write` | H·A |
+| `ante account set-commission` | 계좌의 매수·매도 수수료율을 고친다 (cold-path 전용). | `account:write` | H·A |
 | `ante account repair-timezone` | legacy invalid IANA timezone 계좌를 복구한다 (cold-path 전용). | `account:write` | H·A |
 | `ante audit list` | 감사 로그 목록 조회. | `audit:read` | H·A |
 | `ante approval request` | 결재 요청 생성. | `approval:write` | H·A |
@@ -477,6 +479,35 @@ ante account set-credentials <ACCOUNT_ID> [OPTIONS]
 | `--credential` | - | TEXT | — | credential 직접 값 (테스트/로컬 편의용, 비권장 — shell history 노출) |
 | `--credential-env` | - | TEXT | — | credential을 환경변수에서 읽는다 (권장 채널) |
 | `--credential-file` | - | TEXT | — | credential을 파일에서 읽는다 (권장 채널) |
+| `--format` | - | text / json | — | 출력 형식 (text 또는 json) |
+
+
+### ante account set-commission
+
+계좌의 매수·매도 수수료율을 고친다 (cold-path 전용).
+
+준 것만 바꾸고 바뀐 요율은 다음 서버 기동부터 쓰인다. 서버와 같은 사용자로
+실행한다. 예약이 남은 매수가 있으면 매수 요율은 바꿀 수 없다.
+
+- **필요 scope**: `account:write`
+- **토큰**: 🔑 Human(무제한) / Agent(scope 필요)
+
+```bash
+ante account set-commission <ACCOUNT_ID> [OPTIONS]
+```
+
+**Arguments:**
+
+| 인자 | 필수 | 설명 |
+|------|------|------|
+| `<ACCOUNT_ID>` | O |  |
+
+**Options:**
+
+| 옵션 | 필수 | 타입 | 기본값 | 설명 |
+|------|------|------|--------|------|
+| `--buy-rate` | - | FLOAT | — | 매수 수수료율. 비율이다 (0.014%는 0.00014) |
+| `--sell-rate` | - | FLOAT | — | 매도 수수료율. 비율이고, 세금과 제비용을 더해 넣는다 |
 | `--format` | - | text / json | — | 출력 형식 (text 또는 json) |
 
 

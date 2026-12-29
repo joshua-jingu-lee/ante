@@ -26,6 +26,7 @@ ACCOUNT_ERROR_SUBCLASSES = [
     "AccountBrokerMismatchError",
     "AccountDeletedError",
     "AccountHasActiveBotsError",
+    "AccountHasOpenReservationsError",
     "AccountImmutableFieldError",
     "AccountNotFoundError",
     "AccountReconcileNotApplicableError",
