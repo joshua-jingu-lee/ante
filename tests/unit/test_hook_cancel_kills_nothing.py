@@ -718,6 +718,7 @@ LOOPS = {
         ("broker/fill_scheduler.py", "FillReconcileScheduler._tell_stop_limits"),
         "publish",
     ): "알림",
+    (("broker/unfit_fills.py", "UnfitFills.tell"), "_send"): "알림",
     (("main.py", "_init_gateway"), "publish"): "알림",
     (("main.py", "_init_treasury_sync"), "publish"): "알림",
     (("main.py", "_notify_rules_unavailable"), "publish"): "알림",
