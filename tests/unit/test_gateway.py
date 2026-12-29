@@ -340,7 +340,9 @@ class TestAPIGateway:
         """
         tracker = AsyncMock()
         tracker.is_past_day = MagicMock(return_value=False)
+        tracker.current = lambda given: given
         record = MagicMock()
+        record.number_unknown = False
         record.order_id = "ORD001"
         record.broker_order_id = "BRK-ORD001"
         record.account_id = "acc-001"
@@ -530,6 +532,7 @@ class TestAPIGateway:
     ):
         """#2134: record.account_id ≠ 요청 account_id → False + broker 미호출."""
         record = MagicMock()
+        record.number_unknown = False
         record.order_id = "ORD001"
         record.broker_order_id = "BRK-ORD001"
         record.account_id = "acc-OTHER"
@@ -569,7 +572,9 @@ class TestAPIGatewayEvents:
         """OrderTracker mock — order_id="ord1" → broker_order_id="BRK-ord1" (#2134)."""
         tracker = AsyncMock()
         tracker.is_past_day = MagicMock(return_value=False)
+        tracker.current = lambda given: given
         record = MagicMock()
+        record.number_unknown = False
         record.order_id = "ord1"
         record.broker_order_id = "BRK-ord1"
         record.account_id = "acc-001"

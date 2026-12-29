@@ -7,7 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from ante.broker.exceptions import BrokerError, OrderNotFoundError
+from ante.broker.exceptions import (
+    BrokerError,
+    ModifyNotAppliedError,
+    OrderNotFoundError,
+)
 from ante.broker.mock import FillMode, MockBrokerAdapter
 
 
@@ -380,7 +384,7 @@ async def test_cancel_nonexistent_order_raises(broker: MockBrokerAdapter) -> Non
 async def test_modify_pending_order_updates_price(
     partial_broker: MockBrokerAdapter,
 ) -> None:
-    """#2391: 미체결 주문 정정 → 가격 갱신 + True 반환."""
+    """#2391: 미체결 주문 정정 → 새 번호의 주문이 새 가격이다(#3946)."""
     order_id = await partial_broker.place_order(
         "005930", "buy", 10, "limit", price=50000
     )
@@ -388,25 +392,31 @@ async def test_modify_pending_order_updates_price(
     result = await partial_broker.modify_order(
         order_id, quantity=10, price=45000, order_type="limit"
     )
-    assert result is True
+    assert isinstance(result, str) and result != order_id
 
-    status = await partial_broker.get_order_status(order_id)
-    assert status["price"] == 45000
+    status = await partial_broker.get_order_status(result)
+    assert (status["price"], status["status"]) == (45000, "pending")
+    old = await partial_broker.get_order_status(order_id)
+    assert (old["price"], old["status"]) == (50000, "modified")
+    assert old["filled_quantity"] + status["quantity"] == 10
+    assert await partial_broker.modify_order(order_id, price=44000) is None
+    assert await partial_broker.cancel_order(order_id) is False
+    assert await partial_broker.cancel_order(result) is True
 
 
 @pytest.mark.asyncio
-async def test_modify_filled_order_returns_false(broker: MockBrokerAdapter) -> None:
-    """#2391: 이미 체결된 주문 정정 시 False."""
+async def test_modify_filled_order_returns_none(broker: MockBrokerAdapter) -> None:
+    """#2391: 이미 체결된 주문은 고치지 않고 ``None`` 이다."""
     order_id = await broker.place_order("005930", "buy", 10, "limit", price=50000)
 
     result = await broker.modify_order(order_id, price=45000)
-    assert result is False
+    assert result is None
 
 
 @pytest.mark.asyncio
 async def test_modify_nonexistent_order_raises(broker: MockBrokerAdapter) -> None:
-    """#2391: 존재하지 않는 주문 정정 시 OrderNotFoundError."""
-    with pytest.raises(OrderNotFoundError):
+    """#2391: 존재하지 않는 주문 정정 시 ModifyNotAppliedError."""
+    with pytest.raises(ModifyNotAppliedError):
         await broker.modify_order("nonexistent", price=45000)
 
 

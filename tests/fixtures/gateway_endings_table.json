@@ -964,9 +964,9 @@
    "modify/limit/buy/lost"
   ],
   "trace": [
-   "OrderModifyRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=0.0 price=990.0 reason='타임아웃 (10초 초과)'",
-   "전략: status='modify_rejected' symbol='005930' side='buy' reason='타임아웃 (10초 초과)'",
-   "증권사: 4",
+   "OrderModifyRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=0.0 price=990.0 reason='modify_outcome_unknown'",
+   "전략: status='modify_rejected' symbol='005930' side='buy' reason='modify_outcome_unknown'",
+   "증권사: 1",
    "추적: open",
    "예약: 10001.5",
    "거래: []"
@@ -1155,9 +1155,9 @@
    "modify/limit/sell/lost"
   ],
   "trace": [
-   "OrderModifyRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=0.0 price=990.0 reason='타임아웃 (10초 초과)'",
-   "전략: status='modify_rejected' symbol='005930' side='sell' reason='타임아웃 (10초 초과)'",
-   "증권사: 4",
+   "OrderModifyRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=0.0 price=990.0 reason='modify_outcome_unknown'",
+   "전략: status='modify_rejected' symbol='005930' side='sell' reason='modify_outcome_unknown'",
+   "증권사: 1",
    "추적: open",
    "예약: 0",
    "거래: []"

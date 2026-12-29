@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from ante.core.price import is_valid_price
@@ -49,3 +50,38 @@ class StopLimitTerms:
             return None
         limit, stop = int(self.limit_price), int(self.stop_price)
         return (limit, stop) if min(limit, stop) >= 1 else None
+
+
+@dataclass(frozen=True, slots=True)
+class LivingOrder:
+    """증권사에 살아 있는 주문 하나. ``left`` 는 정정하거나 취소할 수 있는 수량."""
+
+    number: str
+    original: str
+    left: float
+
+
+@dataclass(frozen=True, slots=True)
+class LivingAnswer:
+    """살아 있는 주문을 물은 답. ``orders`` 가 없으면 모름, ``asked_at`` 은 물은 때."""
+
+    orders: list[LivingOrder] | None
+    asked_at: float
+
+
+@dataclass(frozen=True, slots=True)
+class FillRow:
+    """체결을 관측한 이력의 행. ``chain`` 은 그 번호부터 원주문번호를 따라간 번호다."""
+
+    quantity: float = 0.0
+    symbol: str = ""
+    side: str = ""
+    chain: Sequence[str] = ()
+
+
+def traced_numbers(number: str, originals: dict[str, str]) -> Sequence[str]:
+    """그 번호에서 원주문번호를 따라간 번호들(그 번호부터). 고리는 한 번만 돈다."""
+    chain = [number]
+    while (before := originals.get(chain[-1], "")) and before not in chain:
+        chain.append(before)
+    return chain

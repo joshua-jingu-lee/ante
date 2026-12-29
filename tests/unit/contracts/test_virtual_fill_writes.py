@@ -32,6 +32,9 @@ from tests.unit.contracts.test_treasury_budget_writes import (
 APPLIER = "src/ante/trade/fill_applier.py"
 VIRTUAL = "src/ante/bot/providers/virtual.py"
 TREASURY = "src/ante/treasury/treasury.py"
+GATEWAY = "src/ante/gateway/gateway.py"
+TRACKER = "src/ante/trade/order_tracker.py"
+_MODIFY = "APIGateway._on_order_modify"
 
 WHOLE = Counter(
     {
@@ -39,6 +42,11 @@ WHOLE = Counter(
         (TREASURY, "Treasury.reserve_for_order", "self._reserve"): 1,
         (TREASURY, "Treasury.release_reservation", "self._release"): 1,
         (TREASURY, "Treasury._on_order_filled", "self._settle_fill"): 1,
+        (APPLIER, "FillApplier.apply_cumulative", "self._apply_whole"): 1,
+        (TRACKER, "OrderTracker._saved", "whole"): 1,
+        (GATEWAY, _MODIFY, "self._begin_modify"): 1,
+        (GATEWAY, _MODIFY, "self._finish_modify"): 1,
+        (GATEWAY, "APIGateway._end_modify", "self._order_tracker.drop_modify"): 1,
     }
 )
 "``run_to_end`` 를 부르는 (파일, 함수, 끝까지 도는 저장)."
@@ -55,9 +63,11 @@ AWAITED = frozenset(
         "self._position_history.get_current",
         "self._position_history.on_trade",
         "self._outbox.enqueue",
+        "write",
     }
 )
 "끝까지 도는 저장이 트랜잭션 안에서 기다리는 것. 모두 DB의 호출이다."
+"``write`` 는 번호의 행을 적는 일이고 ``test_revised_number_sites.py`` 가 본다."
 "``_awaiting_cost`` 가 기다리는 것은 ``test_treasury_settlement_share.py`` 가 본다."
 
 _OUTSIDE = frozenset(

@@ -518,10 +518,16 @@ async def test_an_order_answered_without_a_number_is_unknown(
 
 @pytest.mark.parametrize("answer", [None, 1, "Y", object()], ids=SHAPES)
 @pytest.mark.parametrize("lane", [CANCEL, MODIFY])
-async def test_only_true_is_a_success(made: Ends, lane: str, answer: Any) -> None:
+async def test_only_its_own_answer_is_a_success(
+    made: Ends, lane: str, answer: Any
+) -> None:
+    """취소는 참만, 정정은 주문번호의 글만 성공이다(#3946)."""
     event = await made.ready(lane)
     made.answers(f"{lane}_order", answer)
     seen = await made.publish(lane, event)
+    if lane == MODIFY and answer == "Y":
+        assert [type(e) for e in seen.ends] == [DONE[lane]]
+        return
     assert len(seen.refusals) == len(seen.ends) == 1
     assert (seen.tracked, seen.reserved) == ("open", COST)
 

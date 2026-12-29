@@ -35,6 +35,12 @@ BEFORE_NINE = datetime(2026, 12, 27, 23, 30, tzinfo=UTC)
 "한국 시각으로 12월 28일 오전 8시 30분."
 
 
+def on_the_day(test: Any) -> Any:
+    """「지금」을 제출한 때로 고정한다. 지난 날의 주문의 취소는 나가지 않는다."""
+    fixed = pytest.mark.parametrize("manual_clock", [BEFORE_NINE], indirect=True)
+    return pytest.mark.usefixtures("manual_clock")(fixed(test))
+
+
 @pytest.fixture
 async def db(tmp_path: Path) -> AsyncIterator[Database]:
     made = Database(str(tmp_path / "tracker.db"))
@@ -183,6 +189,7 @@ async def test_every_field_survives_a_partial_fill_and_a_restart(
 # ── 취소 ──
 
 
+@on_the_day
 async def test_a_cancel_after_a_restart_carries_the_original_prices(
     db: Database, tracker: OrderTracker
 ) -> None:
@@ -200,6 +207,7 @@ async def test_a_cancel_after_a_restart_carries_the_original_prices(
     assert body["CNDT_PRIC"] == "69500"
 
 
+@on_the_day
 @pytest.mark.parametrize(
     ("kind", "over"),
     [
@@ -225,6 +233,7 @@ async def test_any_other_cancel_passes_the_order_number_alone(
     assert calls == [((event.broker_order_id,), {})]
 
 
+@on_the_day
 @pytest.mark.parametrize("blank", [["stop_price"], ["price"], ["price", "stop_price"]])
 async def test_a_stop_limit_record_without_a_price_still_passes_the_breaker(
     tracker: OrderTracker, blank: list[str]
@@ -321,11 +330,15 @@ def test_the_eighth_migration_is_registered() -> None:
 async def test_an_old_database_is_upgraded(seventh: Database, tmp_path: Path) -> None:
     assert "stop_price" not in await columns(seventh)
 
-    assert await run_migrations(seventh) == ["008_0.14.0", "009_0.15.0"]
+    assert await run_migrations(seventh) == [
+        "008_0.14.0",
+        "009_0.15.0",
+        "010_0.15.0",
+    ]
     assert await run_migrations(seventh) == []
 
     assert (await columns(seventh)).count("stop_price") == 1
-    assert max(await get_applied_seqs(seventh)) == 9
+    assert max(await get_applied_seqs(seventh)) == 10
     assert (tmp_path / "seventh.db.bak.v0.14.0").is_file()
     upgraded = OrderTracker(seventh)
     await upgraded.initialize()

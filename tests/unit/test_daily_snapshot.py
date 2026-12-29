@@ -6,7 +6,7 @@ DailyReportEvent 구독을 검증한다.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, timedelta
 
 import pytest
 
@@ -224,9 +224,9 @@ class TestGetSnapshots:
 
 
 class TestCleanupOldSnapshots:
-    async def test_cleanup_deletes_old_snapshots(self, treasury):
+    async def test_cleanup_deletes_old_snapshots(self, manual_clock, treasury):
         """5년 초과 스냅샷이 삭제된다."""
-        old_date = (datetime.now(UTC) - timedelta(days=365 * 5 + 1)).strftime(
+        old_date = (manual_clock.now(UTC) - timedelta(days=365 * 5 + 1)).strftime(
             "%Y-%m-%d"
         )
         recent_date = "2026-03-21"
@@ -243,8 +243,8 @@ class TestCleanupOldSnapshots:
         assert old_snap is None
         assert recent_snap is not None
 
-    async def test_cleanup_keeps_recent_snapshots(self, treasury):
-        """5년 이내 스냅샷은 유지된다."""
+    async def test_cleanup_keeps_recent_snapshots(self, manual_clock, treasury):
+        """5년 이내 스냅샷은 유지된다. 「지금」은 2026-01-02로 고정한다."""
         dates = ["2022-01-01", "2023-06-15", "2026-03-21"]
         for d in dates:
             event = _make_event(report_date=d)

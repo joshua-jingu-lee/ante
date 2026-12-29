@@ -2,15 +2,29 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from ante.broker.exceptions import BrokerError, IncompleteListError
-from ante.broker.models import CommissionInfo, StopLimitTerms
+from ante.broker.models import (
+    CommissionInfo,
+    LivingAnswer,
+    LivingOrder,
+    StopLimitTerms,
+)
+from ante.core import clock
 
 if TYPE_CHECKING:
     from ante.eventbus.bus import EventBus
+
+logger = logging.getLogger(__name__)
+
+LIVING_DEADLINE_SECONDS = 5.0
+LIVING_KEPT_SECONDS, LIVING_FAILED_KEPT_SECONDS = 10.0, 60.0
+"살아 있는 주문을 물은 답을 다시 묻지 않고 쓰는 시간(성공, 실패)."
 
 ORDER_SIDES: frozenset[str] = frozenset({"buy", "sell"})
 
@@ -50,6 +64,18 @@ def sent_quantity(quantity: float) -> int:
     return int(quantity)
 
 
+def _failed(task: asyncio.Task[LivingAnswer]) -> bool:
+    """끝난 물음이 답 없이 끝났는지. 예외의 종류를 가리지 않는다."""
+    return task.cancelled() or task.exception() is not None
+
+
+def _log_living_failure(task: asyncio.Task[LivingAnswer]) -> None:
+    """실패한 물음을 한 번 로그로 남긴다."""
+    if _failed(task):
+        error = None if task.cancelled() else task.exception()
+        logger.warning("살아 있는 주문을 묻지 못함: %r", error)
+
+
 class BrokerAdapter(ABC):
     """증권사 API 어댑터 추상 기본 클래스."""
 
@@ -63,6 +89,9 @@ class BrokerAdapter(ABC):
         self.is_connected: bool = False
         self.exchange: str = config.get("exchange", "KRX")
         self.currency: str = config.get("currency", "KRW")
+        self._living: asyncio.Task[LivingAnswer] | None = None
+        self._living_asked_at = 0.0
+        self._living_answered_at: float | None = None
 
     @classmethod
     def accepted_order_types(cls, broker_config: Mapping[str, Any]) -> frozenset[str]:
@@ -179,15 +208,64 @@ class BrokerAdapter(ABC):
         quantity: float | None = None,
         price: float | None = None,
         order_type: str = "limit",
-    ) -> bool:
-        """주문 정정 (v1=price-only).
+    ) -> str | None:
+        """주문 정정 (v1=price-only). 살아 있는 주문번호나, 고치지 않았으면 ``None``.
 
+        들어가지 않은 것이 분명하면 ``ModifyNotAppliedError`` 다. 다른 예외는 모름이다.
         v1 은 ``open`` 상태 주문의 **가격 정정**만 지원한다(수량 불변). 수량 변경
         (``quantity``)·예산 증가 buy 가격↑·부분체결/터미널·동시성은 Gateway 가
         broker 호출 **전** fail-closed 로 거부하므로 broker 까지 내려오지 않는다
         (고급 케이스는 deferred). ``quantity`` 는 forward-compat 파라미터다.
         """
         ...
+
+    async def living_orders(self) -> list[LivingOrder] | None:
+        """증권사에 살아 있는 주문. 답할 수 없으면 ``None`` 이고 그것이 기본이다."""
+        return None
+
+    async def ask_living_orders(
+        self, since: float, *, fresh: bool = False
+    ) -> LivingAnswer:
+        """``since`` 뒤에 묻기 시작한 답을 준다. 물음의 실패는 모름이다.
+
+        겹친 물음은 같은 요청을 기다리고, 끝난 답은 정해진 시간 동안 다시 쓴다.
+        ``fresh`` 면 끝난 답을 쓰지 않는다. 기한을 넘기면 모름이고 요청은 끊지 않는다.
+        """
+        task = self._living
+        if task is None or self._living_asked_at < since or self._stale(fresh=fresh):
+            self._living_asked_at = clock.monotonic()
+            self._living_answered_at = None
+            task = self._living = asyncio.create_task(self._ask_living())
+            task.add_done_callback(_log_living_failure)
+        asked_at = self._living_asked_at
+        left = asked_at + LIVING_DEADLINE_SECONDS - clock.monotonic()
+        if not task.done() and left > 0:
+            await asyncio.wait({task}, timeout=left)
+        answered = task.done() and not _failed(task)
+        return task.result() if answered else LivingAnswer(None, asked_at)
+
+    def _stale(self, *, fresh: bool) -> bool:
+        """앞의 답을 더 쓰지 않는지. 답을 기다리는 요청은 기한 뒤에도 실패로 센다."""
+        ended = self._living_answered_at
+        assert self._living is not None
+        if ended is None and clock.monotonic() < self._living_asked_at + (
+            LIVING_FAILED_KEPT_SECONDS
+        ):
+            return False
+        if fresh or ended is None:
+            return True
+        known = not _failed(self._living) and self._living.result().orders is not None
+        kept = LIVING_KEPT_SECONDS if known else LIVING_FAILED_KEPT_SECONDS
+        return clock.monotonic() - ended >= kept
+
+    async def _ask_living(self) -> LivingAnswer:
+        """한 번 묻고 답한 때를 적는다. 예외는 부르는 쪽이 모름으로 읽는다."""
+        asked_at = self._living_asked_at
+        try:
+            return LivingAnswer(await self.living_orders(), asked_at)
+        finally:
+            if self._living_asked_at == asked_at:
+                self._living_answered_at = clock.monotonic()
 
     @abstractmethod
     async def get_order_status(self, order_id: str) -> dict[str, Any]:

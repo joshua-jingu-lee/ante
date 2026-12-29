@@ -7,7 +7,11 @@ from __future__ import annotations
 
 import pytest
 
-from ante.broker.exceptions import BrokerError, OrderNotFoundError
+from ante.broker.exceptions import (
+    BrokerError,
+    ModifyNotAppliedError,
+    OrderNotFoundError,
+)
 from ante.broker.models import CommissionInfo
 from ante.broker.test import TestBrokerAdapter, tick_round
 
@@ -384,7 +388,7 @@ class TestModifyOrder:
     async def test_modify_pending_order_updates_price(
         self, connected_broker: TestBrokerAdapter
     ) -> None:
-        """미체결 지정가 주문 정정 → 가격 갱신 + True."""
+        """미체결 지정가 주문 정정 → 새 번호의 주문이 새 가격이다(#3946)."""
         order_id = await connected_broker.place_order(
             "000001", "buy", 10, order_type="limit", price=1_000.0
         )
@@ -393,16 +397,19 @@ class TestModifyOrder:
             result = await connected_broker.modify_order(
                 order_id, quantity=10, price=900.0, order_type="limit"
             )
-            assert result is True
-            updated = await connected_broker.get_order_status(order_id)
+            assert isinstance(result, str) and result != order_id
+            updated = await connected_broker.get_order_status(result)
             assert updated["price"] == 900.0
+            assert await connected_broker.modify_order(order_id, price=800.0) is None
+            assert await connected_broker.cancel_order(order_id) is False
+            assert await connected_broker.cancel_order(result) is True
 
     @pytest.mark.asyncio
     async def test_modify_nonexistent_order_raises(
         self, connected_broker: TestBrokerAdapter
     ) -> None:
-        """존재하지 않는 주문 정정 시 OrderNotFoundError."""
-        with pytest.raises(OrderNotFoundError):
+        """존재하지 않는 주문 정정 시 ModifyNotAppliedError."""
+        with pytest.raises(ModifyNotAppliedError):
             await connected_broker.modify_order("nonexistent", price=900.0)
 
 

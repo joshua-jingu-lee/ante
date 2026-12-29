@@ -37,7 +37,9 @@ def _order_tracker_mock(
     """
     tracker = AsyncMock()
     tracker.is_past_day = MagicMock(return_value=False)
+    tracker.current = lambda given: given
     record = MagicMock()
+    record.number_unknown = False
     record.order_id = order_id
     record.broker_order_id = broker_order_id
     record.account_id = account_id

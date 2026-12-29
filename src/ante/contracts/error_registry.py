@@ -49,6 +49,7 @@ from ante.broker.exceptions import (
     APIError,
     AuthenticationError,
     CircuitOpenError,
+    ModifyNotAppliedError,
     ModifyOrgnoUnavailableError,
     OrderNotFoundError,
     RateLimitError,
@@ -499,6 +500,11 @@ _BROKER_CIRCUIT_OPEN_SPEC: Final[ErrorSpec] = ErrorSpec(
 _BROKER_INVALID_TYPE_SPEC: Final[ErrorSpec] = ErrorSpec(
     code="BROKER_INVALID_TYPE",
     category="validation",
+)
+
+_BROKER_MODIFY_NOT_APPLIED_SPEC: Final[ErrorSpec] = ErrorSpec(
+    code="BROKER_MODIFY_NOT_APPLIED",
+    category="state_conflict",
 )
 
 _BROKER_MODIFY_ORGNO_UNAVAILABLE_SPEC: Final[ErrorSpec] = ErrorSpec(
@@ -1300,6 +1306,7 @@ EXCEPTION_TO_SPEC: Final[dict[type[BaseException], ErrorSpec]] = {
     FeedInjectValidationError: _FEED_INJECT_VALIDATION_ERROR_SPEC,
     FeedNotInitializedError: _NOT_INITIALIZED_SPEC,
     GuardPermanentlyBlockedError: _GUARD_PERMANENTLY_BLOCKED_SPEC,
+    ModifyNotAppliedError: _BROKER_MODIFY_NOT_APPLIED_SPEC,
     ModifyOrgnoUnavailableError: _BROKER_MODIFY_ORGNO_UNAVAILABLE_SPEC,
 }
 """fault lock registry. ``error_spec_for_exception(exc)`` 는 ``type(exc).__mro__``

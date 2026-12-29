@@ -450,7 +450,8 @@ class BotEffects:
             return self._state().run != run
 
         tally = Tally()
-        for record in [r for r in records if r.bot_id == self._bot.bot_id]:
+        mine = [r for r in records if r.bot_id == self._bot.bot_id]
+        for record in sorted(mine, key=lambda r: r.number_unknown):
             if stale():
                 logger.info(
                     "봇 정지 — 다음 실행이 시작돼 취소를 멈춤: %s", self._bot.bot_id

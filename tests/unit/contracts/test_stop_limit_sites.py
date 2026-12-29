@@ -34,10 +34,13 @@ CANCEL = (KIS, "KISDomesticAdapter.cancel_order")
 CANCEL_ONCE = (KIS, "KISDomesticAdapter._cancel_once")
 "멈춘 봇의 남은 주문의 취소: 유형과 관계없이 한 번만 보내고 실패를 적지 않는다."
 PLACE = (KIS, "KISDomesticAdapter.place_order")
+MODIFY = (KIS, "KISDomesticAdapter.modify_order")
+"정정: 접수 여부를 모르는 실패를 다시 보내지 않는다(#3946). 거부 규칙은 켜지 않는다."
+PAGES = (KIS, "KISBaseAdapter._request_paginated")
+"살아 있는 주문의 조회가 한 번만 묻는 표지를 넘기는 자리(#3946)."
 RECORDS = {
     (TRACKER, "OrderTrackerRecord.from_row"),
     (TRACKER, "OrderTracker.open"),
-    (TRACKER, "OrderTracker.mirror_fill_to_cache"),
 }
 
 
@@ -123,6 +126,8 @@ def test_only_a_stop_limit_turns_the_refusal_rule_on() -> None:
         PLACE: 1,
         CANCEL_BODY: 2,
         CANCEL_ONCE: 1,
+        MODIFY: 1,
+        PAGES: 1,
     }
 
 
@@ -155,7 +160,7 @@ def test_a_third_condition_price_is_found() -> None:
 
 
 def test_a_wider_refusal_rule_is_found() -> None:
-    old = 'await self._request("POST", url, tr_id, json_data=modify_data)'
+    old = 'await self._request("POST", url, tr_id, json_data=order_data)'
     changed = _changed(KIS, old, old[:-1] + ", stop_limit=None)")
     assert refusal_keyword_sites(changed) != refusal_keyword_sites(_sources())
 
@@ -215,11 +220,11 @@ def test_a_second_broker_cancel_is_found() -> None:
     "line",
     [
         "            stop_price=float(raw_stop) if raw_stop is not None else None,\n",
-        "                stop_price=stop_price,\n            )\n",
-        "                stop_price=record.stop_price,\n",
+        "                stop_price=stop_price,\n"
+        "                number_unknown=False,\n",
     ],
 )
 def test_a_record_without_the_stop_price_is_found(line: str) -> None:
-    kept = "            )\n" if line.endswith(")\n") else ""
+    kept = line.partition("\n")[2]
     changed = _changed(TRACKER, line, kept)
     assert record_builds(changed) != record_builds(_sources())

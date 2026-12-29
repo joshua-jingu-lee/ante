@@ -1,0 +1,674 @@
+{
+ "실전/앱/True/1/0/cancel": [
+  true,
+  1.0
+ ],
+ "실전/앱/True/1/0/stop": [
+  true,
+  1.0
+ ],
+ "실전/앱/True/1/2/cancel": [
+  true,
+  1.0
+ ],
+ "실전/앱/True/1/2/stop": [
+  true,
+  1.0
+ ],
+ "실전/앱/True/4/0/cancel": [
+  true,
+  4.0
+ ],
+ "실전/앱/True/4/0/stop": [
+  true,
+  4.0
+ ],
+ "실전/앱/True/4/2/cancel": [
+  true,
+  4.0
+ ],
+ "실전/앱/True/4/2/stop": [
+  true,
+  4.0
+ ],
+ "실전/앱/True/9/0/cancel": [
+  true,
+  9.0
+ ],
+ "실전/앱/True/9/0/stop": [
+  true,
+  9.0
+ ],
+ "실전/앱/True/9/2/cancel": [
+  true,
+  9.0
+ ],
+ "실전/앱/True/9/2/stop": [
+  true,
+  9.0
+ ],
+ "실전/앱, 우리/True/1/0/cancel": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리/True/1/0/stop": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리/True/1/2/cancel": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리/True/1/2/stop": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리/True/4/0/cancel": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리/True/4/0/stop": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리/True/4/2/cancel": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리/True/4/2/stop": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리/True/9/0/cancel": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리/True/9/0/stop": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리/True/9/2/cancel": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리/True/9/2/stop": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리/False/1/0/cancel": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리/False/1/0/stop": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리/False/1/2/cancel": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리/False/1/2/stop": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리/False/4/0/cancel": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리/False/4/0/stop": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리/False/4/2/cancel": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리/False/4/2/stop": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리/False/9/0/cancel": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리/False/9/0/stop": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리/False/9/2/cancel": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리/False/9/2/stop": [
+  false,
+  10.0
+ ],
+ "실전/우리, 앱/True/1/0/cancel": [
+  false,
+  10.0
+ ],
+ "실전/우리, 앱/True/1/0/stop": [
+  false,
+  10.0
+ ],
+ "실전/우리, 앱/True/1/2/cancel": [
+  false,
+  10.0
+ ],
+ "실전/우리, 앱/True/1/2/stop": [
+  false,
+  10.0
+ ],
+ "실전/우리, 앱/True/4/0/cancel": [
+  false,
+  10.0
+ ],
+ "실전/우리, 앱/True/4/0/stop": [
+  false,
+  10.0
+ ],
+ "실전/우리, 앱/True/4/2/cancel": [
+  false,
+  10.0
+ ],
+ "실전/우리, 앱/True/4/2/stop": [
+  false,
+  10.0
+ ],
+ "실전/우리, 앱/True/9/0/cancel": [
+  false,
+  10.0
+ ],
+ "실전/우리, 앱/True/9/0/stop": [
+  false,
+  10.0
+ ],
+ "실전/우리, 앱/True/9/2/cancel": [
+  false,
+  10.0
+ ],
+ "실전/우리, 앱/True/9/2/stop": [
+  false,
+  10.0
+ ],
+ "실전/우리, 앱/False/1/0/cancel": [
+  false,
+  10.0
+ ],
+ "실전/우리, 앱/False/1/0/stop": [
+  false,
+  10.0
+ ],
+ "실전/우리, 앱/False/1/2/cancel": [
+  false,
+  10.0
+ ],
+ "실전/우리, 앱/False/1/2/stop": [
+  false,
+  10.0
+ ],
+ "실전/우리, 앱/False/4/0/cancel": [
+  false,
+  10.0
+ ],
+ "실전/우리, 앱/False/4/0/stop": [
+  false,
+  10.0
+ ],
+ "실전/우리, 앱/False/4/2/cancel": [
+  false,
+  10.0
+ ],
+ "실전/우리, 앱/False/4/2/stop": [
+  false,
+  10.0
+ ],
+ "실전/우리, 앱/False/9/0/cancel": [
+  false,
+  10.0
+ ],
+ "실전/우리, 앱/False/9/0/stop": [
+  false,
+  10.0
+ ],
+ "실전/우리, 앱/False/9/2/cancel": [
+  false,
+  10.0
+ ],
+ "실전/우리, 앱/False/9/2/stop": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리, 앱/True/1/0/cancel": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리, 앱/True/1/0/stop": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리, 앱/True/1/2/cancel": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리, 앱/True/1/2/stop": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리, 앱/True/4/0/cancel": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리, 앱/True/4/0/stop": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리, 앱/True/4/2/cancel": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리, 앱/True/4/2/stop": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리, 앱/True/9/0/cancel": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리, 앱/True/9/0/stop": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리, 앱/True/9/2/cancel": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리, 앱/True/9/2/stop": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리, 앱/False/1/0/cancel": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리, 앱/False/1/0/stop": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리, 앱/False/1/2/cancel": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리, 앱/False/1/2/stop": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리, 앱/False/4/0/cancel": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리, 앱/False/4/0/stop": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리, 앱/False/4/2/cancel": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리, 앱/False/4/2/stop": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리, 앱/False/9/0/cancel": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리, 앱/False/9/0/stop": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리, 앱/False/9/2/cancel": [
+  false,
+  10.0
+ ],
+ "실전/앱, 우리, 앱/False/9/2/stop": [
+  false,
+  10.0
+ ],
+ "모의/앱/True/1/0/cancel": [
+  true,
+  1.0
+ ],
+ "모의/앱/True/1/0/stop": [
+  true,
+  1.0
+ ],
+ "모의/앱/True/1/2/cancel": [
+  true,
+  1.0
+ ],
+ "모의/앱/True/1/2/stop": [
+  true,
+  1.0
+ ],
+ "모의/앱/True/4/0/cancel": [
+  true,
+  4.0
+ ],
+ "모의/앱/True/4/0/stop": [
+  true,
+  4.0
+ ],
+ "모의/앱/True/4/2/cancel": [
+  true,
+  4.0
+ ],
+ "모의/앱/True/4/2/stop": [
+  true,
+  4.0
+ ],
+ "모의/앱/True/9/0/cancel": [
+  true,
+  9.0
+ ],
+ "모의/앱/True/9/0/stop": [
+  true,
+  9.0
+ ],
+ "모의/앱/True/9/2/cancel": [
+  true,
+  9.0
+ ],
+ "모의/앱/True/9/2/stop": [
+  true,
+  9.0
+ ],
+ "모의/앱, 우리/True/1/0/cancel": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리/True/1/0/stop": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리/True/1/2/cancel": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리/True/1/2/stop": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리/True/4/0/cancel": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리/True/4/0/stop": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리/True/4/2/cancel": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리/True/4/2/stop": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리/True/9/0/cancel": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리/True/9/0/stop": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리/True/9/2/cancel": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리/True/9/2/stop": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리/False/1/0/cancel": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리/False/1/0/stop": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리/False/1/2/cancel": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리/False/1/2/stop": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리/False/4/0/cancel": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리/False/4/0/stop": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리/False/4/2/cancel": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리/False/4/2/stop": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리/False/9/0/cancel": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리/False/9/0/stop": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리/False/9/2/cancel": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리/False/9/2/stop": [
+  false,
+  10.0
+ ],
+ "모의/우리, 앱/True/1/0/cancel": [
+  false,
+  10.0
+ ],
+ "모의/우리, 앱/True/1/0/stop": [
+  false,
+  10.0
+ ],
+ "모의/우리, 앱/True/1/2/cancel": [
+  false,
+  10.0
+ ],
+ "모의/우리, 앱/True/1/2/stop": [
+  false,
+  10.0
+ ],
+ "모의/우리, 앱/True/4/0/cancel": [
+  false,
+  10.0
+ ],
+ "모의/우리, 앱/True/4/0/stop": [
+  false,
+  10.0
+ ],
+ "모의/우리, 앱/True/4/2/cancel": [
+  false,
+  10.0
+ ],
+ "모의/우리, 앱/True/4/2/stop": [
+  false,
+  10.0
+ ],
+ "모의/우리, 앱/True/9/0/cancel": [
+  false,
+  10.0
+ ],
+ "모의/우리, 앱/True/9/0/stop": [
+  false,
+  10.0
+ ],
+ "모의/우리, 앱/True/9/2/cancel": [
+  false,
+  10.0
+ ],
+ "모의/우리, 앱/True/9/2/stop": [
+  false,
+  10.0
+ ],
+ "모의/우리, 앱/False/1/0/cancel": [
+  false,
+  10.0
+ ],
+ "모의/우리, 앱/False/1/0/stop": [
+  false,
+  10.0
+ ],
+ "모의/우리, 앱/False/1/2/cancel": [
+  false,
+  10.0
+ ],
+ "모의/우리, 앱/False/1/2/stop": [
+  false,
+  10.0
+ ],
+ "모의/우리, 앱/False/4/0/cancel": [
+  false,
+  10.0
+ ],
+ "모의/우리, 앱/False/4/0/stop": [
+  false,
+  10.0
+ ],
+ "모의/우리, 앱/False/4/2/cancel": [
+  false,
+  10.0
+ ],
+ "모의/우리, 앱/False/4/2/stop": [
+  false,
+  10.0
+ ],
+ "모의/우리, 앱/False/9/0/cancel": [
+  false,
+  10.0
+ ],
+ "모의/우리, 앱/False/9/0/stop": [
+  false,
+  10.0
+ ],
+ "모의/우리, 앱/False/9/2/cancel": [
+  false,
+  10.0
+ ],
+ "모의/우리, 앱/False/9/2/stop": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리, 앱/True/1/0/cancel": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리, 앱/True/1/0/stop": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리, 앱/True/1/2/cancel": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리, 앱/True/1/2/stop": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리, 앱/True/4/0/cancel": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리, 앱/True/4/0/stop": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리, 앱/True/4/2/cancel": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리, 앱/True/4/2/stop": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리, 앱/True/9/0/cancel": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리, 앱/True/9/0/stop": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리, 앱/True/9/2/cancel": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리, 앱/True/9/2/stop": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리, 앱/False/1/0/cancel": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리, 앱/False/1/0/stop": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리, 앱/False/1/2/cancel": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리, 앱/False/1/2/stop": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리, 앱/False/4/0/cancel": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리, 앱/False/4/0/stop": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리, 앱/False/4/2/cancel": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리, 앱/False/4/2/stop": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리, 앱/False/9/0/cancel": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리, 앱/False/9/0/stop": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리, 앱/False/9/2/cancel": [
+  false,
+  10.0
+ ],
+ "모의/앱, 우리, 앱/False/9/2/stop": [
+  false,
+  10.0
+ ]
+}
