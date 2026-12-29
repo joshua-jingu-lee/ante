@@ -922,9 +922,9 @@ class KISFillRow:
 
     행이 객체가 아니거나, 문자열의 필드가 문자열이 아니거나, 수가 아닌 글이면 해석
     오류(``json.JSONDecodeError``)다. 없거나 null·빈 문자열이거나 유한하지 않은 수는
-    모름(``None``), 없는 문자열은 ``""``이다. ``details``가 거짓이면 종목·구분·주문
-    수량과 아래의 네 칸을 읽지 않고 빈 값으로 둔다. 원주문번호, 조건 가격, 거부 수량,
-    취소의 표시는 못 읽어도 해석 오류가 아니다(``""``나 ``None``).
+    모름(``None``), 없는 문자열은 ``""``이다. ``details``가 거짓이면 구분·주문 수량과
+    아래의 네 칸을 읽지 않고 빈 값으로 둔다. 그때의 종목과, 원주문번호, 조건 가격,
+    거부 수량, 취소의 표시는 못 읽어도 해석 오류가 아니다(``""``나 ``None``).
     """
 
     order_id: str
@@ -953,7 +953,7 @@ class KISFillRow:
         made = cls(
             order_id=order_id,
             order_date=_text_or_blank(row.get("ord_dt")),
-            symbol=_text_or_blank(row.get("pdno")) if details else "",
+            symbol=(_text_or_blank if details else text_or_empty)(row.get("pdno")),
             side_code=_text_or_blank(row.get("sll_buy_dvsn_cd")) if details else "",
             quantity=_amount_or_unread(row.get("ord_qty")) if details else None,
             filled_quantity=_amount_or_unread(filled),

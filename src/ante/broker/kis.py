@@ -1056,11 +1056,13 @@ def _nameless(
     rows: list[KISFillRow], received: list[dict[str, Any]]
 ) -> IncompleteListError:
     """누구의 체결인지 모르는 행이 있는 목록의 오류. 셈의 이름은 연속 조회와 따로다."""
-    return IncompleteListError(
+    error = IncompleteListError(
         f"주문번호가 없는 체결의 행이 {len(rows)}건 있다",
         query=NAMELESS_FILLS,
         received=received,
     )
+    error.nameless = frozenset(row.symbol for row in rows)
+    return error
 
 
 class KISDomesticAdapter(KISBaseAdapter):
@@ -1814,7 +1816,9 @@ class KISDomesticAdapter(KISBaseAdapter):
             nameless: list[KISFillRow] = []
             exc.received = self._fold_order_history(exc.received, nameless)
             if nameless:
-                await self._unfinished_lists.unfinished(_nameless(nameless, []))
+                named = _nameless(nameless, [])
+                exc.nameless = named.nameless
+                await self._unfinished_lists.unfinished(named)
             raise
         nameless = []
         found = self._fold_order_history(rows, nameless)

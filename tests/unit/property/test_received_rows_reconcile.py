@@ -57,7 +57,7 @@ class Model:
     orders: list[Order] = field(default_factory=list)
     today: int = 0
     since: int = -1
-    whole: bool = False
+    whole: bool = True
     cut: bool = False
     last_whole_day: int = -1
     last_answered_day: int = -1

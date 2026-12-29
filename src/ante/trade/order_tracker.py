@@ -282,6 +282,14 @@ class _Judged:
     used: bool = True
 
 
+class FillDoubt(StrEnum):
+    """그 종목의 체결을 다 반영했다고 말할 수 없는 까닭. 대사의 사유로 쓴다."""
+
+    HELD = "체결의 통보가 보류돼 보정하지 않음"
+    NAMELESS = "주문번호 없는 체결이 있어 보정하지 않음"
+    UNSEEN = "기동 뒤 체결 내역을 다 읽지 못해 보정하지 않음"
+
+
 async def _never(_: str) -> bool:
     """환수를 물을 곳이 없으면 환수한 봇이 없는 것으로 본다."""
     return False
@@ -317,6 +325,8 @@ class OrderTracker:
         self._old_answers: dict[str, str] = {}
         self._history_since: dict[str, str] = {}
         self._history_whole: set[str] = set()
+        self._history_seen: set[str] = set()
+        self._nameless: dict[str, frozenset[str]] = {}
         self._list_cut: set[str] = set()
         self._held: dict[str, dict[str, HeldFill]] = {}
         self._unlooked: dict[str, OrderTrackerRecord] = {}
@@ -1066,10 +1076,17 @@ class OrderTracker:
     def history_applied(self, account_id: str) -> None:
         """끝까지 온 이력의 체결을 모두 반영했다(물을 주문이 없는 폴도 같다)."""
         self._history_whole.add(account_id)
+        self._history_seen.add(account_id)
+        self._nameless.pop(account_id, None)
 
     def list_cut(self, account_id: str, error: IncompleteListError | None) -> None:
         """폴이 끊긴 목록을 받아 만료가 쉰다. 연속 키가 깨진 응답은 세지 않는다."""
-        if error is not None and not error.cursor_broken:
+        if error is None:
+            return
+        self._nameless[account_id] = (
+            self._nameless.get(account_id, frozenset()) | error.nameless
+        )
+        if not error.cursor_broken:
             self._list_cut.add(account_id)
 
     def expiry_done(self, account_id: str) -> None:
@@ -1084,16 +1101,34 @@ class OrderTracker:
         """
         if account_id in self._history_whole:
             return False
-        found = await self._records(
-            """WHERE account_id = ?1 AND bot_id = ?2 AND symbol = ?3
-                   AND side = 'sell' AND recorded_filled_qty < ordered_qty
-                   AND (submitted_date >= ?4 OR EXISTS (
+        found = await self._may_fill(account_id, symbol)
+        return any(o.bot_id == bot_id and o.side == "sell" for o in found)
+
+    async def _may_fill(self, account_id: str, symbol: str) -> list[OrderTrackerRecord]:
+        """마지막으로 물은 이력에서 체결이 더 올 수 있는 주문. 상태를 가리지 않는다."""
+        return await self._records(
+            """WHERE account_id = ?1 AND symbol = ?2
+                   AND recorded_filled_qty < ordered_qty
+                   AND (submitted_date >= ?3 OR EXISTS (
                         SELECT 1 FROM order_broker_numbers m
-                         WHERE m.order_id = t.order_id AND m.number_date >= ?4))
-                 LIMIT 1""",
-            (account_id, bot_id, symbol, self._history_since.get(account_id, "")),
+                         WHERE m.order_id = t.order_id AND m.number_date >= ?3))""",
+            (account_id, symbol, self._history_since.get(account_id, "")),
         )
-        return bool(found)
+
+    async def fill_doubt(self, account_id: str, symbol: str) -> FillDoubt | None:
+        """그 계좌의 그 종목의 체결을 다 반영했다고 말할 수 없는 까닭(trade/03-07).
+
+        기동 뒤 이력을 물은 적이 있고 온전히 읽은 적이 없는 계좌만 ``UNSEEN`` 이다.
+        폴러가 없는 계좌는 이력을 묻지 않는다.
+        """
+        if self.held_fills(account_id, symbol=symbol):
+            return FillDoubt.HELD
+        if self._nameless.get(account_id, frozenset()) & {symbol, ""}:
+            return FillDoubt.NAMELESS
+        asked = self._history_since.keys() - self._history_seen
+        if account_id in asked and await self._may_fill(account_id, symbol):
+            return FillDoubt.UNSEEN
+        return None
 
     async def orders_by_number(
         self, account_id: str, number: str

@@ -290,9 +290,16 @@ def test_a_symbol_that_comes_twice_is_judged_wherever_the_books_are_corrected() 
 CORRECTS = ("trade/reconciler.py", "PositionReconciler.reconcile")
 
 
-def corrected_after_the_held_check(sources: _Sources) -> list[tuple[_Site, bool]]:
-    """장부를 고치는 호출의 자리마다, 같은 반복의 앞에 보류를 보고 넘어가는 문장이
-    하나 있고 그 조건이 보류와 「고치지 않기로 한 것이 아님」뿐인지."""
+ASKED = (
+    "if self._order_tracker is not None and (not is_detect_only):\n"
+    "    doubt = await self._order_tracker.fill_doubt(account_id, symbol)"
+)
+"체결을 다 반영했다고 말할 수 없는지 묻는 하나뿐인 문장."
+
+
+def corrected_after_the_doubt(sources: _Sources) -> list[tuple[_Site, bool]]:
+    """장부를 고치는 호출의 자리마다, 같은 반복의 앞에서 판정을 묻고 그 답이 있으면
+    넘어가는 문장이 하나인지."""
     found = []
     nodes = list(_nodes(sources))
     for site, node in nodes:
@@ -312,29 +319,33 @@ def corrected_after_the_held_check(sources: _Sources) -> list[tuple[_Site, bool]
             for statement in body
             if isinstance(statement, ast.If)
             and statement.lineno < node.lineno
-            and ast.unparse(statement.test)
-            == "not is_detect_only and self._fill_held(account_id, symbol)"
+            and ast.unparse(statement.test) == "doubt is not None"
             and isinstance(statement.body[-1], ast.Continue)
         ]
-        found.append((site, len(guards) == 1))
+        asked = [
+            ast.unparse(statement)
+            for body in loops
+            for statement in body
+            if isinstance(statement, ast.If) and "fill_doubt" in ast.unparse(statement)
+        ]
+        found.append((site, len(guards) == 1 and asked == [ASKED]))
     return found
 
 
-def test_the_books_are_corrected_only_after_the_held_fills_are_asked() -> None:
-    """새 보정의 자리나 보류를 보지 않는 보정은 여기서 붉다."""
-    assert corrected_after_the_held_check(_sources()) == [(CORRECTS, True)]
+def test_the_books_are_corrected_only_after_the_doubt_is_asked() -> None:
+    """새 보정의 자리나 판정을 보지 않는 보정은 여기서 붉다."""
+    assert corrected_after_the_doubt(_sources()) == [(CORRECTS, True)]
     path = CORRECTS[0]
-    test = (
-        "            if not is_detect_only and self._fill_held(account_id, symbol):\n"
-    )
-    weak = test.replace("self._fill_held(account_id, symbol)", "is_external_buy")
-    assert corrected_after_the_held_check(_changed(path, test, weak)) == [
-        (CORRECTS, False)
-    ]
+    skip = "            if doubt is not None:\n                continue\n"
+    held = "fill_doubt(account_id, symbol)"
+    for old, new in ((skip, ""), (held, held.replace("symbol", "bot_id"))):
+        assert corrected_after_the_doubt(_changed(path, old, new)) == [
+            (CORRECTS, False)
+        ]
     other = "gateway/gateway.py"
     source = _sources()[other] + "\n\nasync def _other(t: object) -> None:\n"
     added = {**_sources(), other: source + "    await t.correct_position()\n"}
-    assert ((other, "_other"), False) in corrected_after_the_held_check(added)
+    assert ((other, "_other"), False) in corrected_after_the_doubt(added)
 
 
 WRITERS = {
@@ -345,7 +356,9 @@ WRITERS = {
 }
 "온전함과 끊긴 목록을 적는 함수와, 폴이 그것을 부르는 수."
 FACTS = {
-    "_history_since": {"asking_history", "sell_may_fill"},
+    "_history_since": {"asking_history", "_may_fill", "fill_doubt"},
+    "_history_seen": {"history_applied", "fill_doubt"},
+    "_nameless": {"history_applied", "list_cut", "fill_doubt"},
     "_history_whole": {"asking_history", "history_applied", "sell_may_fill"},
     "_list_cut": {"list_cut", "expiry_done", "get_open_orders_for"},
 }

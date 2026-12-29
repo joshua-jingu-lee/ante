@@ -22,7 +22,6 @@ REASON_QTY_MISMATCH = "수량 불일치"
 REASON_SELF_SUBMITTED = "ante 미반영 체결"
 REASON_UNATTRIBUTED_HOLDING = "미귀속 보유"
 REASON_SELL_UNCONFIRMED = "자기 매도의 체결을 다 확인하지 못해 보정하지 않음"
-REASON_FILL_HELD = "체결의 통보가 보류돼 보정하지 않음"
 
 
 def _compared(
@@ -189,26 +188,11 @@ class PositionReconciler:
             else:
                 reason = REASON_QTY_MISMATCH
 
-            if not is_detect_only and self._fill_held(account_id, symbol):
-                logger.warning(
-                    "포지션 불일치 [%s] %s: 내부=%.2f, 브로커=%.2f → %s",
-                    bot_id,
-                    symbol,
-                    i_qty,
-                    b_qty,
-                    REASON_FILL_HELD,
-                )
-                await self._eventbus.publish(
-                    PositionMismatchEvent(
-                        account_id=account_id,
-                        bot_id=bot_id,
-                        symbol=symbol,
-                        internal_qty=i_qty,
-                        broker_qty=b_qty,
-                        reason=REASON_FILL_HELD,
-                    )
-                )
-                continue
+            doubt = None
+            if self._order_tracker is not None and not is_detect_only:
+                doubt = await self._order_tracker.fill_doubt(account_id, symbol)
+            if doubt is not None:
+                reason, is_external_buy = doubt.value, False
 
             if is_external_buy and skip_external_buy:
                 logger.warning(
@@ -253,6 +237,8 @@ class PositionReconciler:
                     reason=reason,
                 )
             )
+            if doubt is not None:
+                continue
             await self._eventbus.publish(
                 NotificationEvent(
                     level="critical",
@@ -535,13 +521,6 @@ class PositionReconciler:
         except Exception:
             logger.exception("%s [%s] %s side=%s", on_failure, bot_id, symbol, side)
             return None
-
-    def _fill_held(self, account_id: str, symbol: str) -> bool:
-        """그 계좌의 그 종목에 통보가 보류된 체결이 있는지(어느 봇의 것이든)."""
-        tracker = self._order_tracker
-        return tracker is not None and bool(
-            tracker.held_fills(account_id, symbol=symbol)
-        )
 
     async def _sell_may_fill(
         self, *, bot_id: str, account_id: str, symbol: str

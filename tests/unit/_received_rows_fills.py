@@ -144,7 +144,7 @@ async def _through(
 async def seen(
     made: Hands, own: str, path: str, outside: float, shape: str, last: str = WHOLE
 ) -> Seen:
-    ready = await bench(made)
+    ready = await bench(made, polled=path != "never" or own.endswith("old"))
     odno = await _own(ready, made, own)
     sign = -1.0 if own.startswith("sell") else 1.0
     actual = HELD + sign * FILLED + outside

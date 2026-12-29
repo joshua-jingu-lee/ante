@@ -336,7 +336,7 @@ async def test_the_facts_of_one_account_do_not_reach_another(hands: Hands) -> No
 
 async def test_a_poll_with_nothing_to_ask_counts_as_whole(hands: Hands) -> None:
     """물을 주문이 없는 폴은 온전한 폴이다. 끊긴 목록의 기억도 지운다."""
-    ready = await bench(hands)
+    ready = await bench(hands, polled=False)
     await ready.order("sell", "failed")
     tracker, bot = ready.desk.tracker, ready.desk.bot.bot_id
     tracker.list_cut(ACCOUNT, IncompleteListError("fake", query="q", received=[]))

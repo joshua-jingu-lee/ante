@@ -221,17 +221,20 @@ def said(events: list[Any]) -> list[tuple[Any, ...]]:
     return out
 
 
-async def bench(made: Hands, *, paper: bool = False) -> Bench:
+async def bench(made: Hands, *, paper: bool = False, polled: bool = True) -> Bench:
+    """장부에 열 주가 있는 계좌. ``polled`` 면 기동의 온전한 폴을 지난 뒤다."""
     exchange = cut_hands(made, is_paper=paper)
     desk = await made.boot(start=False)
     ready = Bench(desk, exchange)
     await ready.put(HELD)
+    if polled:
+        await ready.poll()
     return ready
 
 
 async def world(made: Hands, order: str, history: str) -> Bench:
     """자기 주문과 폴의 이력이 놓인 계좌."""
-    ready = await bench(made, paper=history == "paper")
+    ready = await bench(made, paper=history == "paper", polled=history != "never")
     side, _, ended = order.partition("_")
     symbols = {"none": (), "buy": (SYMBOL, NEW)}.get(side, (SYMBOL,))
     if ended == "past":
