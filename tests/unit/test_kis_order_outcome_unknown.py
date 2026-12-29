@@ -22,6 +22,7 @@ from ante.broker.kis import KISDomesticAdapter
 
 UNKNOWN = "order_outcome_unknown"
 NEW_ORDER_TRS = ("VTTC0012U", "TTTC0012U", "VTTC0011U", "TTTC0011U")
+OVERSEAS_ORDER_TRS = ("TTTT1002U", "TTTT1006U", "VTTT1002U", "VTTT1001U")
 CANCEL_TR = "VTTC0013U"
 QUERY_TR = "FHKST01010100"
 URL = "https://example.invalid/uapi/domestic-stock/v1/trading/order-cash"
@@ -451,7 +452,8 @@ async def test_new_order_tr_set_matches_place_order() -> None:
             chosen.update(session.sent_tr_ids)
 
     new_order_trs = kis_module._NEW_ORDER_TR_IDS
-    assert new_order_trs == chosen == set(NEW_ORDER_TRS)
+    assert chosen == set(NEW_ORDER_TRS)
+    assert new_order_trs == chosen | set(OVERSEAS_ORDER_TRS)
     assert new_order_trs < kis_module._ORDER_TR_IDS
     assert "VTTC0013U" not in new_order_trs
     assert "TTTC0013U" not in new_order_trs
