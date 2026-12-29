@@ -1,6 +1,6 @@
 {
   "README.md": 320,
-  "account": 11734,
+  "account": 11711,
   "api-gateway": 2539,
   "approval": 5489,
   "audit": 1009,
@@ -8,7 +8,7 @@
   "bot": 9095,
   "broker-adapter": 24417,
   "cli": 9412,
-  "config": 2775,
+  "config": 2772,
   "contracts": 8496,
   "core": 4912,
   "data-feed": 6440,

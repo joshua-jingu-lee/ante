@@ -406,6 +406,11 @@ def test_the_lock_is_held_from_the_open_to_the_audit(
 ) -> None:
     seen: list[tuple[str, bool]] = []
     execute, log, close = Database.execute, AuditLogger.log, Database.close
+    connect = Database.connect
+
+    async def opening(self: Database) -> None:
+        seen.append(("open", env.held))
+        await connect(self)
 
     async def saving(self: Database, sql: str, params: Any = ()) -> None:
         if sql.startswith("UPDATE accounts SET\n"):
@@ -420,11 +425,15 @@ def test_the_lock_is_held_from_the_open_to_the_audit(
         await close(self)
         seen.append(("closed", env.held))
 
+    monkeypatch.setattr(Database, "connect", opening)
     monkeypatch.setattr(Database, "execute", saving)
     monkeypatch.setattr(AuditLogger, "log", logging_)
     monkeypatch.setattr(Database, "close", closing_)
     assert env.set("--buy-rate", "0").exit_code == 0
-    assert [name for name, _ in seen] == ["save", "closed", "audit", "closed"]
+    assert [name for name, _ in seen] == [
+        *("open", "save", "closed"),
+        *("open", "audit", "closed"),
+    ]
     assert all(held for _, held in seen)
     assert env.held is False
 
@@ -765,19 +774,35 @@ def test_one_audit_is_left_only_when_a_rate_changed(env: Env) -> None:
     ]
 
 
+@pytest.mark.parametrize("failing", ["open", "initialize", "log"])
 def test_a_failed_audit_does_not_undo_the_answer(
-    env: Env, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+    env: Env,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    failing: str,
 ) -> None:
-    async def fail(self: AuditLogger, **given: Any) -> None:
+    """감사의 어느 걸음이 실패해도 답은 성공이고 잠금은 풀린다."""
+    connect, held = Database.connect, []
+
+    async def fail(self: Any, **given: Any) -> None:
+        if failing == "open" and env.rates() == STORED:
+            await connect(self)
+            return
+        held.append(env.held)
         raise OperationalError("disk I/O error")
 
-    monkeypatch.setattr(AuditLogger, "log", fail)
+    if failing == "open":
+        monkeypatch.setattr(Database, "connect", fail)
+    else:
+        monkeypatch.setattr(AuditLogger, failing, fail)
     result = env.set("--buy-rate", "0")
     assert result.exit_code == 0
     assert json.loads(result.stdout)["data"][BUY] == "0.0"
     assert env.rates()[BUY] == 0.0
     errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
     assert len(errors) == 1 and ACC in errors[0].getMessage()
+    assert env.audits() == []
+    assert (held, env.held) == ([True], False)
 
 
 # ── C6 스스로 갱신되지 않는다 ────────────────────────────
@@ -807,3 +832,83 @@ async def test_nothing_else_moves_the_stored_rates(env: Env, tmp_path: Path) -> 
         AccountStatus.ACTIVE,
         Decimal("0.00015"),
     )
+
+
+# ── 다른 부르는 자리: 저장이 트랜잭션 안이어도 전과 같다 ──
+
+
+async def _boot_account(env: Env) -> None:
+    """서버의 기동이 계좌를 싣고 ``is_paper`` 를 옮기는 걸음."""
+    db = Database(str(env.db_path))
+    await db.connect()
+    try:
+        services = main_module.Services()
+        services.db, services.eventbus = db, EventBus()
+        services.config = env.config
+        await main_module._init_account(services)
+    finally:
+        await db.close()
+
+
+NEW_KEYS = {"app_key": "k2", "app_secret": "s2", "account_no": "5012-02"}
+CALLERS: dict[str, tuple[dict[str, str], dict[str, Any]]] = {
+    "is-paper": ({"broker_config": "{}"}, {"broker_config": '{"is_paper": true}'}),
+    "set-credentials": ({}, {"credentials": NEW_KEYS}),
+    "repair-timezone": ({"timezone": "Not/AZone"}, {"timezone": "Asia/Seoul"}),
+}
+FAILURES = {
+    "none": "",
+    "statement": """
+        CREATE TRIGGER broken AFTER UPDATE ON accounts
+        BEGIN SELECT RAISE(ABORT, 'broken save'); END;
+    """,
+    "commit": """
+        CREATE TABLE parent (id INTEGER PRIMARY KEY);
+        CREATE TABLE child (
+            id INTEGER REFERENCES parent (id) DEFERRABLE INITIALLY DEFERRED
+        );
+        CREATE TRIGGER broken AFTER UPDATE ON accounts
+        BEGIN INSERT INTO child VALUES (1); END;
+    """,
+}
+
+
+def _call(env: Env, caller: str) -> bool:
+    """그 자리를 지난다. 성공했는가."""
+    if caller == "is-paper":
+        try:
+            asyncio.run(_boot_account(env))
+        except sqlite3.Error:
+            return False
+        return True
+    if caller == "repair-timezone":
+        return env.cli("repair-timezone", ACC, "Asia/Seoul").exit_code == 0
+    pairs = [x for k, v in NEW_KEYS.items() for x in ("--credential", f"{k}={v}")]
+    return env.cli("set-credentials", ACC, *pairs).exit_code == 0
+
+
+@pytest.mark.parametrize("failure", FAILURES)
+@pytest.mark.parametrize("caller", CALLERS)
+def test_the_other_callers_of_update_store_as_before(
+    env: Env, caller: str, failure: str
+) -> None:
+    """예약이 남아 있어도 된다. 저장이나 커밋이 실패하면 행이 글자까지 그대로다."""
+    given, expected = CALLERS[caller]
+    (env.root / "system.toml").write_text("[broker]\nis_paper = true\n")
+    for name, value in given.items():
+        env.sql(f"UPDATE accounts SET {name} = ? WHERE account_id = ?", value, ACC)
+    _reserve(env)
+    before = env.row()
+    if failure != "none":
+        with closing(sqlite3.connect(env.db_path)) as conn:
+            conn.executescript(FAILURES[failure])
+        assert _call(env, caller) is False
+        assert env.row() == before
+        env.sql("DROP TRIGGER broken")
+    assert _call(env, caller) is True
+
+    after = env.row()
+    for row in (before, after):
+        row["credentials"] = decrypt_credentials(row["credentials"])
+        del row["updated_at"]
+    assert after == {**before, **expected}

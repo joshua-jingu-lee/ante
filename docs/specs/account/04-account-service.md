@@ -87,7 +87,7 @@
 
 #### 예약이 남은 매수와 매수 요율
 
-`update`는 예약이 남은 매수가 있는 계좌의 `buy_commission_rate`를 다른 값으로 바꾸지 않고 `AccountHasOpenReservationsError`(`ACCOUNT_HAS_OPEN_RESERVATIONS`)로 거부한다. 거부하지 않으면 예약과 그 뒤의 체결의 요율이 갈린다([까닭](../treasury/03-treasury-model.md#예약과-체결의-요율)).
+`update`는 예약이 남은 매수가 있는 계좌의 `buy_commission_rate`를 다른 값으로 바꾸지 않고 `AccountHasOpenReservationsError`(`ACCOUNT_HAS_OPEN_RESERVATIONS`)로 거부한다([까닭](../treasury/03-treasury-model.md#예약과-체결의-요율)).
 
 - 예약이 남은 매수는 그 계좌의 `treasury_reservations`의 행이고, 남은 몫이 0인 행도 센다. 표가 없는 DB는 0건이고, 그 밖의 읽기 오류는 저장하지 않고 올린다.
 - 확인과 저장은 한 트랜잭션이다.

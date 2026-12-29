@@ -65,7 +65,7 @@ ante account set-credentials <account_id> \
   --credential-env app_secret=KIS_APP_SECRET \
   --credential account_no=5012XXXX-01
 
-# 수수료율 고치기 (cold-path 전용). 서버를 멈추고 낸 뒤 다시 띄운다. 매도에는 세금과 제비용을 더해 넣는다
+# 수수료율 고치기 (cold-path 전용)
 ante account set-commission <account_id> --buy-rate 0.00014 --sell-rate 0.00214
 
 # 시간대 고치기 (cold-path 전용)
