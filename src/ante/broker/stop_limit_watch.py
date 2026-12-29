@@ -11,7 +11,8 @@ from datetime import datetime, timedelta, timezone
 from enum import Enum, auto
 from typing import TYPE_CHECKING, Any
 
-from ante.core.fill_report import order_number_key, sent_quantity, sent_symbol
+from ante.broker.submission_match import Terms, same_terms, stop_differs
+from ante.core.fill_report import order_number_key
 from ante.eventbus.events import NotificationEvent
 
 if TYPE_CHECKING:
@@ -153,20 +154,17 @@ class _Seen:
             self.missing_polls += 1
 
 
-def _stop_differs(seen: float, order: OrderTrackerRecord) -> bool:
-    """행의 조건 가격이 보낸 값(정수로 자른 값)과 1원 이상 다른지."""
-    return order.stop_price is None or abs(seen - int(order.stop_price)) >= 1
-
-
 def _same_content(row: HistoryRow, order: OrderTrackerRecord) -> bool:
     """영업일·종목·방향·수량이 보낸 값과 같고 조건 가격이 같거나 비었는지."""
-    return (
-        row.date == order.submitted_date
-        and sent_symbol(row.symbol) == sent_symbol(order.symbol)
-        and row.side == order.side
-        and sent_quantity(row.quantity) == sent_quantity(order.ordered_qty)
-        and (row.stop_price is None or not _stop_differs(row.stop_price, order))
+    seen = Terms(row.date, row.symbol, row.side, row.quantity, None, row.stop_price)
+    sent = Terms(
+        order.submitted_date,
+        order.symbol,
+        order.side,
+        order.ordered_qty,
+        stop_price=order.stop_price,
     )
+    return same_terms(seen, sent) is True
 
 
 def _regular_close(order: OrderTrackerRecord) -> datetime:
@@ -300,7 +298,7 @@ class StopLimitWatch:
             told = seen.told_missing or FindingKind.MISSING in held
             if seen.missing_polls >= _MISSING_POLLS and not told:
                 yield Finding(FindingKind.MISSING, (order,))
-        elif row.stop_price is None or _stop_differs(row.stop_price, order):
+        elif row.stop_price is None or stop_differs(row.stop_price, order.stop_price):
             yield Finding(FindingKind.STOP_PRICE, (order,), row)
         else:
             seen.confirmed = True

@@ -48,7 +48,7 @@ BrokerAdapter는 증권사 API 어댑터의 추상 기본 클래스다. 생성 �
 
 **`get_order_history()` 반환 형식**: `[{"order_id": "...", "symbol": "005930", "side": "buy", "quantity": 100, "filled_quantity": 100, "price": 1000.0, "status": "filled", "timestamp": "..."}, ...]`
 
-**`get_order_history()`의 읽지 못한 칸 (#3903)**: 한국투자증권의 두 어댑터의 행에는 안쪽의 칸 둘이 더 있다. `unread`는 읽지 못한 칸의 이름이고 `order_price`는 행의 주문가다(모르면 `None`). 체결이 있는데 체결가를 모르면 `price`는 0이다. 체결 스케줄러만 읽고 CLI와 IPC의 출력에는 나오지 않는다.
+**`get_order_history()`의 읽지 못한 칸 (#3903)**: 한국투자증권의 두 어댑터의 행에는 안쪽의 칸 둘이 더 있다. `unread`는 읽지 못한 칸의 이름이고 `order_price`는 행의 주문가다(모르면 `None`). `mock`의 행에는 `order_price`만 더 있고 시장가면 `None`이다. 체결이 있는데 체결가를 모르면 `price`는 0이다. 체결 스케줄러만 읽고 CLI와 IPC의 출력에는 나오지 않는다.
 
 **`get_order_history()`의 스톱지정가의 칸 (#3858)**: 국내 어댑터와 `mock`의 행에는 네 칸이 더 있다. 감시([18 §6.4](18-fill-recovery.md#64-스톱지정가의-감시-3858))가 읽고, CLI와 IPC의 출력에는 나오지 않는다([14](14-cli.md)). 국내 어댑터에서 네 칸을 읽지 못한 것은 해석 오류가 아니다. 해외 어댑터의 행에는 넷 가운데 `original_order_id`만 있다.
 
