@@ -382,6 +382,7 @@ class NoRows(OrderTracker):
                 submitted_date=self.open_date,
                 order_type="stop_limit",
                 number_unknown=False,
+                is_open=True,
             )
         ]
 
