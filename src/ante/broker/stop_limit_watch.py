@@ -164,7 +164,7 @@ def _same_content(row: HistoryRow, order: OrderTrackerRecord) -> bool:
         order.ordered_qty,
         stop_price=order.stop_price,
     )
-    return same_terms(seen, sent, priced=False) is True
+    return same_terms(seen, sent) is True
 
 
 def _regular_close(order: OrderTrackerRecord) -> datetime:
