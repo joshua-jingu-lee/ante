@@ -16,7 +16,12 @@ from uuid import uuid4
 from ante.account.presets import Market, account_market
 from ante.account.scoping import require_account_id
 from ante.core import clock
-from ante.core.fill_report import FillMismatchError, FillReport, order_number_key
+from ante.core.fill_report import (
+    FillMismatchError,
+    FillReport,
+    PriceBasis,
+    order_number_key,
+)
 from ante.core.uncancelled import run_to_end
 from ante.eventbus.events import NotificationEvent
 from ante.trade.fill_outbox import make_fill_dedup_key
@@ -135,7 +140,8 @@ class FillApplier:
                     order_id=order_id,
                     broker_order_id=report.number,
                     observed_cumulative=report.cumulative,
-                    avg_price=report.price,
+                    price=report.price,
+                    basis=report.basis,
                     account_id=validated,
                     seen=seen,
                     frees=order_number_key(report.number) if frees else None,
@@ -180,7 +186,8 @@ class FillApplier:
         order_id: str,
         broker_order_id: str,
         observed_cumulative: float,
-        avg_price: float,
+        price: float,
+        basis: PriceBasis,
         account_id: str,
         seen: _Seen,
     ) -> float:
@@ -190,7 +197,7 @@ class FillApplier:
         assert isinstance(record, OrderTrackerRecord)
         fill_dedup_key = ""
         currency = market_or_default(self._market, account_id).currency
-        counted, average = observed_cumulative, avg_price
+        counted, average = observed_cumulative, price
         with self._position_history.defer_cache():
             async with self._db.transaction():
                 if numbers := seen.adopted:
@@ -205,7 +212,8 @@ class FillApplier:
                     order_id,
                     broker_order_id,
                     filled_qty=observed_cumulative,
-                    price=avg_price,
+                    price=price,
+                    basis=basis,
                     row_qty=seen.row_qty,
                     ordered_qty=record.ordered_qty,
                 )
@@ -216,6 +224,8 @@ class FillApplier:
                     order_id,
                     counted,
                     average,
+                    price=price,
+                    basis=basis,
                 )
                 delta = result.delta
                 if delta <= 0:
@@ -227,7 +237,7 @@ class FillApplier:
                     symbol=record.symbol,
                     side=record.side,
                     quantity=delta,
-                    price=avg_price,
+                    price=result.price,
                     status=TradeStatus.FILLED,
                     order_type=record.order_type,
                     timestamp=clock.now(UTC),
@@ -248,7 +258,7 @@ class FillApplier:
                         order_id,
                         broker_order_id,
                         delta,
-                        avg_price,
+                        result.price,
                         fill_dedup_key,
                     )
                     await self._outbox.enqueue(
@@ -264,7 +274,7 @@ class FillApplier:
                 self._publisher.notify()
         else:
             await self._publish_filled(
-                record, order_id, broker_order_id, delta, avg_price
+                record, order_id, broker_order_id, delta, result.price
             )
         logger.info(
             "체결 반영: order=%s odno=%s %s %s delta=%s @ %s (cumulative=%s)",
@@ -273,7 +283,7 @@ class FillApplier:
             record.side,
             record.symbol,
             delta,
-            avg_price,
+            result.price,
             result.confirmed_cumulative,
         )
         return delta
@@ -312,7 +322,7 @@ class FillApplier:
         order_id: str,
         broker_order_id: str,
         delta: float,
-        avg_price: float,
+        price: float,
         fill_dedup_key: str,
     ) -> dict[str, object]:
         """outbox 에 저장할 ``OrderFilledEvent`` 생성자 인자 payload."""
@@ -328,7 +338,7 @@ class FillApplier:
             "symbol": record.symbol,
             "side": record.side,
             "quantity": delta,
-            "price": avg_price,
+            "price": price,
             "order_type": record.order_type,
             "fill_dedup_key": fill_dedup_key,
             "exchange": record.exchange or "KRX",
@@ -340,7 +350,7 @@ class FillApplier:
         order_id: str,
         broker_order_id: str,
         delta: float,
-        avg_price: float,
+        price: float,
     ) -> None:
         """``OrderFilledEvent`` 직접 발행 (outbox 미주입 legacy fallback)."""
         from ante.eventbus.events import OrderFilledEvent
@@ -357,7 +367,7 @@ class FillApplier:
                 symbol=record.symbol,
                 side=record.side,
                 quantity=delta,
-                price=avg_price,
+                price=price,
                 order_type=record.order_type,
                 exchange=record.exchange or "KRX",
             )

@@ -219,7 +219,7 @@ class Strategy(ABC):
         ...
 
     async def on_fill(self, fill: dict[str, Any]) -> list[Signal]:
-        """주문 체결 통보.
+        """주문 체결 통보. ``quantity`` 와 ``price`` 는 그 체결분의 수량과 단가다.
 
         취소·만료를 통보받은 주문도 그 뒤에 관측된 체결로 불릴 수 있다.
         """
