@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
+from ante.broker.exceptions import APIError
 from ante.core.price import is_valid_price
 
 
@@ -85,3 +87,23 @@ def traced_numbers(number: str, originals: dict[str, str]) -> Sequence[str]:
     while (before := originals.get(chain[-1], "")) and before not in chain:
         chain.append(before)
     return chain
+
+
+def one_row_each(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """보유의 목록을 종목마다 한 행으로 만든다(규칙은 broker-adapter/15).
+
+    수량과 평단까지 같은 행은 되풀이로 보고 뒤의 것 하나로 센다. 하나라도 다르면
+    어느 것이 그 종목의 전부인지 모르므로 ``APIError`` 다.
+    """
+    seen: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        before = seen.setdefault(row["symbol"], row)
+        if _held(before) != _held(row):
+            raise APIError(f"보유의 한 종목이 다른 값으로 두 번 왔다: {row['symbol']}")
+        seen[row["symbol"]] = row
+    return list(seen.values())
+
+
+def _held(row: dict[str, Any]) -> tuple[Any, Any]:
+    """대사가 쓰는 수량과 평단."""
+    return row["quantity"], row.get("avg_price", 0.0)

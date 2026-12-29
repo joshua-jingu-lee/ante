@@ -15,6 +15,7 @@
   "kis_overseas.py:KISOverseasAdapter.__init__": 3,
   "kis_response.py:KISBalanceSummary.from_body": 8,
   "kis_response.py:KISBuyable.from_body": 6,
+  "kis_response.py:KISClosedHolding.from_row": 2,
   "kis_response.py:KISFillRow.from_row": 15,
   "kis_response.py:KISHolding.from_row": 8,
   "kis_response.py:KISLivingRow.from_row": 3,

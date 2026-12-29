@@ -443,6 +443,21 @@ class KISHolding:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class KISClosedHolding:
+    """수량이 0이라고 밝힌 보유의 행(당일에 모두 판 종목)."""
+
+    symbol: str
+
+    @classmethod
+    def from_row(cls, row: dict[str, Any]) -> KISClosedHolding | None:
+        """수량의 칸이 없거나 비었거나 0이 아니면, 또는 종목이 없으면 ``None``."""
+        quantity, symbol = row.get("hldg_qty"), row.get("pdno")
+        if quantity in (None, "") or _required_amount(quantity) != 0:
+            return None
+        return cls(symbol) if isinstance(symbol, str) and symbol else None
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class KISBuyable:
     """매수 가능 조회의 ``output``.

@@ -267,6 +267,9 @@ class OrderTracker:
         self._modifying: set[str] = set()
         self._unknown_since: dict[str, float] = {}
         self._old_answers: dict[str, str] = {}
+        self._history_since: dict[str, str] = {}
+        self._history_whole: set[str] = set()
+        self._list_cut: set[str] = set()
 
     def day_zone(self, account_id: str) -> tzinfo:
         """그 계좌의 하루의 시간대. 제출일과 체결의 폴이 함께 쓴다."""
@@ -976,6 +979,51 @@ class OrderTracker:
                  ORDER BY submitted_at""",
             (validated, bot_id, symbol, side, *sorted(OPEN_STATUSES)),
         )
+
+    def asking_history(self, account_id: str, since: str) -> None:
+        """``since`` 부터의 이력을 묻는다. 모두 반영할 때까지 온전하지 않은 것이다."""
+        self._history_since[account_id] = since
+        self._history_whole.discard(account_id)
+
+    def history_applied(self, account_id: str) -> None:
+        """끝까지 온 이력의 체결을 모두 반영했다(물을 주문이 없는 폴도 같다)."""
+        self._history_whole.add(account_id)
+
+    def list_cut(self, account_id: str, cursor_broken: bool) -> None:
+        """폴이 끊긴 목록을 받아 만료가 쉰다. 연속 키가 깨진 응답은 세지 않는다."""
+        if not cursor_broken:
+            self._list_cut.add(account_id)
+
+    def expiry_done(self, account_id: str) -> None:
+        """만료까지 마친 폴. 끊긴 목록의 기억을 지운다."""
+        self._list_cut.discard(account_id)
+
+    def without_past_buys(
+        self, account_id: str, orders: list[OrderTrackerRecord]
+    ) -> list[OrderTrackerRecord]:
+        """끊긴 목록으로 만료가 쉬는 동안은 지난 날의 매수를 뺀 주문."""
+        if account_id not in self._list_cut:
+            return orders
+        return [o for o in orders if o.side != "buy" or not self.is_past_day(o)]
+
+    async def sell_may_fill(self, account_id: str, bot_id: str, symbol: str) -> bool:
+        """그 봇의 그 종목에 체결이 더 올 수 있는 매도가 있는지(trade/03-07).
+
+        마지막 이력이 온전하면 없다. 아니면 상태를 가리지 않고 다 체결되지 않은 매도를
+        보고, 제출일과 정정으로 난 번호의 날짜가 모두 그 이력의 시작일보다 앞이면 뺀다.
+        """
+        if account_id in self._history_whole:
+            return False
+        found = await self._records(
+            """WHERE account_id = ?1 AND bot_id = ?2 AND symbol = ?3
+                   AND side = 'sell' AND recorded_filled_qty < ordered_qty
+                   AND (submitted_date >= ?4 OR EXISTS (
+                        SELECT 1 FROM order_broker_numbers m
+                         WHERE m.order_id = t.order_id AND m.number_date >= ?4))
+                 LIMIT 1""",
+            (account_id, bot_id, symbol, self._history_since.get(account_id, "")),
+        )
+        return bool(found)
 
     async def lookup_order_id(
         self,

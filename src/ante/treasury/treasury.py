@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, TypeGuard
 
 from ante.account.scoping import InvalidAccountIdError, require_account_id
 from ante.broker.exceptions import IncompleteListError
+from ante.broker.models import one_row_each
 from ante.core import clock
 from ante.core.amounts import movable, slack
 from ante.core.database import DatabaseError
@@ -2063,6 +2064,7 @@ class Treasury:
                 raise
             incomplete = exc
             broker_positions = exc.received
+        broker_positions = one_row_each(broker_positions)
         handled_symbols: set[str] = set()
         for pos in broker_positions:
             handled_symbols.add(pos["symbol"])

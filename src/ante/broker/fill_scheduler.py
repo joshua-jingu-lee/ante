@@ -292,6 +292,8 @@ class FillReconcileScheduler:
             self._account_id, self._late_fill_watch_since(today, zone)
         )
         if not open_orders and not self._fallback_verify and not watch:
+            self._tracker.history_applied(self._account_id)
+            self._tracker.expiry_done(self._account_id)
             await self._tell_stop_limits()
             return 0
 
@@ -303,6 +305,7 @@ class FillReconcileScheduler:
 
         await self._ask_numbers(open_orders)
         incomplete: IncompleteListError | None = None
+        self._tracker.asking_history(self._account_id, from_date)
         try:
             history = await self._broker.get_order_history(
                 from_date=from_date, to_date=to_date
@@ -310,6 +313,7 @@ class FillReconcileScheduler:
         except IncompleteListError as exc:
             incomplete = exc
             history = exc.received
+            self._tracker.list_cut(self._account_id, exc.cursor_broken)
         history_complete = incomplete is None
 
         applied = 0
@@ -349,13 +353,16 @@ class FillReconcileScheduler:
                 filled.append((broker_order_id, item_date))
 
         if incomplete is None:
+            self._tracker.history_applied(self._account_id)
             try:
                 applied += await self._apply_position_fallback()
             except IncompleteListError as exc:
                 incomplete = exc
+                self._tracker.list_cut(self._account_id, exc.cursor_broken)
 
         if incomplete is None:
             await self._tracker.expire_stale(self._account_id, before_date=today)
+            self._tracker.expiry_done(self._account_id)
             self._expire_stale_fallback_verify(before_date=today)
             self._last_success_poll_date = today
         await self._watch_stop_limits(

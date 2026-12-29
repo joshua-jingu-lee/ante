@@ -53,7 +53,7 @@ ReconcileScheduler는 `PositionReconciler`(Trade 모듈), `BrokerAdapter`(실제
 
 한 종목이 두 번 나온 목록은 끝까지 왔든 아니든 같게 본다. 종목, 수량, 평단이 모두 같은 행은 되풀이로 보고 하나로 센다. 하나라도 다르면 그 회의 대사를 쉬고 경고 로그를 남긴다.
 
-수동 대사는 보유가 끝까지 오지 않았거나 한 종목이 다른 값으로 두 번 나왔으면 `BROKER_API_ERROR`로 끝나고 아무것도 고치지 않는다.
+서버의 수동 대사는 보유가 끝까지 오지 않았거나 한 종목이 다른 값으로 두 번 나왔으면 `BROKER_API_ERROR`로 끝나고 아무것도 고치지 않는다.
 
 **`run_once()` 라우팅 (`bot_count==1` vs `2+`, normative):** `run_once()`는 자기
 `broker_account_id` 계좌의 broker 총합을 1회 조회한 뒤, **봇 귀속 ambiguity(status 무관 봇

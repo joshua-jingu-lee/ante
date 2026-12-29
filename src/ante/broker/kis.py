@@ -49,6 +49,7 @@ from ante.broker.kis_response import (
     CURSOR_PRESENT,
     KISBalanceSummary,
     KISBuyable,
+    KISClosedHolding,
     KISFillRow,
     KISHolding,
     KISLivingRow,
@@ -1145,8 +1146,8 @@ class KISDomesticAdapter(KISBaseAdapter):
             "profit_loss_rate": h.profit_loss_rate,
         }
 
-    async def _holdings(self) -> list[KISHolding]:
-        """보유를 종목별로 모두 모은다. 끝까지 못 받으면 오류가 받은 보유를 나른다."""
+    async def _holdings(self, *, closed: bool = False) -> list[KISHolding]:
+        """종목별로 모은 보유. 끊긴 오류는 받은 것(``closed`` 면 0주도)을 나른다."""
         tr_id = "VTTC8434R" if self.is_paper else "TTTC8434R"
         url = f"{self.base_url}/uapi/domestic-stock/v1/trading/inquire-balance"
         try:
@@ -1161,8 +1162,14 @@ class KISDomesticAdapter(KISBaseAdapter):
                 else _BALANCE_PAGE_LIMIT_LIVE,
             )
         except IncompleteListError as exc:
-            received = self._read_holdings(exc.received)
-            exc.received = [self._position_record(h) for h in received]
+            rows = exc.received
+            exc.received = [self._position_record(h) for h in self._read_holdings(rows)]
+            if closed:
+                exc.received += [
+                    {"symbol": ended.symbol, "quantity": 0.0, "avg_price": 0.0}
+                    for ended in map(KISClosedHolding.from_row, rows)
+                    if ended is not None
+                ]
             raise
         return self._read_holdings(rows)
 
@@ -1725,7 +1732,7 @@ class KISDomesticAdapter(KISBaseAdapter):
         """대사용 보유 잔고 조회."""
         return [
             {"symbol": h.symbol, "quantity": h.quantity, "avg_price": h.avg_price}
-            for h in await self._holdings()
+            for h in await self._holdings(closed=True)
         ]
 
     async def get_order_history(
