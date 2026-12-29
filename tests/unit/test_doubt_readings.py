@@ -6,14 +6,17 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from itertools import product
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from ante.core.fill_report import UnfitFill, sent_symbol
 from ante.rule.global_rules import DailyLossLimitRule
 from ante.rule.strategy_rules import PositionSizeRule, UnrealizedLossLimitRule
+from ante.trade.order_tracker import FillDoubt
 from tests.unit._fill_verdicts import SAME, judged
 from tests.unit._received_rows_table import DAY, NEW, Bench, bench
 from tests.unit._stop_limit_rig import SYMBOL, Hands, hands, within
@@ -160,3 +163,45 @@ async def test_a_spelling_the_reconcile_rests_on_stops_the_buy(
             engine.clear_rules()
             engine.add_account_rule(rule("r", {}))
             assert (await judged(ready.desk, SAME)).startswith("fills_unsettled: ")
+
+
+WRITTEN = tuple(
+    dict.fromkeys(
+        f"{before}{name}{after}"
+        for name in ("005930", "5930", "000660", "0005a0", "0005A0", "aapl", "AAPL", "")
+        for before in ("", " ")
+        for after in ("", " ")
+    )
+)
+"종목의 표기. 앞의 0, 소문자, 앞뒤의 빈칸, 빈 글의 곱이다."
+
+
+def _asked_before(ours: str | None, nameless: str | None, asked: str) -> str:
+    """``known_doubt`` 가 ``doubts`` 를 읽기 전의 답(#3958). 제품과 따로 적은 것이다."""
+    if ours is not None and sent_symbol(ours) == sent_symbol(asked):
+        return "HELD"
+    named = "" if nameless is None else sent_symbol(nameless.strip()).upper()
+    known = nameless is not None and named in ("", sent_symbol(asked).upper())
+    return "NAMELESS" if known else ""
+
+
+async def test_the_question_before_the_write_is_never_narrower(hands: Hands) -> None:
+    """대사가 쓰기의 앞에서 다시 묻는 답이 전보다 좁은 칸이 없다. 좁으면 두 번 센다."""
+    ready = await bench(hands)
+    await ready.order("buy")
+    tracker = ready.desk.tracker
+    [record] = await tracker.get_open_orders(ACCOUNT)
+    unfit = UnfitFill("1", record.submitted_date, "까닭", False)
+    narrower = []
+    for ours, nameless, asked in product((None, *WRITTEN), (None, *WRITTEN), WRITTEN):
+        tracker._held.clear()
+        tracker._nameless.clear()
+        if ours is not None:
+            tracker.hold_fill(replace(record, symbol=ours), unfit)
+        if nameless is not None:
+            tracker.saw_nameless(ACCOUNT, "20261229", frozenset({nameless}))
+        known = tracker.known_doubt(ACCOUNT, asked)
+        assert known is not FillDoubt.UNSEEN
+        if known is None and _asked_before(ours, nameless, asked):
+            narrower.append((ours, nameless, asked))
+    assert (len(narrower), narrower[:3]) == (0, [])

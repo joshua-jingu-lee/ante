@@ -1191,7 +1191,7 @@ class OrderTracker:
         """``fill_doubt`` 의 까닭 가운데 메모리만 읽고 기다림 없이 답하는 것."""
         for doubt in self.doubts(account_id):
             named = {sent_symbol(name.strip()).upper() for name in doubt.symbols}
-            if named & {"", sent_symbol(symbol).upper()}:
+            if named & {"", sent_symbol(symbol.strip()).upper()}:
                 return doubt.kind
         return None
 

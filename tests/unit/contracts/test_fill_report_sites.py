@@ -404,7 +404,7 @@ def test_control_a_raw_comparison_is_found() -> None:
 RECONCILED = {
     (TRACKER, f"{TRACKED}.known_doubt"): [
         "sent_symbol(name.strip())",
-        "sent_symbol(symbol)",
+        "sent_symbol(symbol.strip())",
     ],
     (TRACKER, f"{TRACKED}._may_fill"): ["sent_symbol(o.symbol)", "sent_symbol(symbol)"],
     ("treasury/treasury.py", "Treasury._external_eval_now"): [
