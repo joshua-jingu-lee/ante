@@ -132,7 +132,8 @@ class UnfitFills:
                 f"{self._order(record)}\n까닭: {reason} (이어서 {polls}번)\n"
                 "이 주문의 예약은 남아 있고 보유는 반영되지 않았습니다. 증권사 앱에서 "
                 "이 주문의 체결과 보유를 확인하세요. 온전한 내역이 오면 스스로 "
-                "풀립니다. 더 기다리지 않으려면 봇을 정지하고 지우세요: "
+                "풀립니다. 더 기다리지 않으려면 앱에서 이 보유를 정리한 뒤 봇을 "
+                "정지하고 지우세요: "
                 f"`ante bot stop {record.bot_id}`, "
                 f"`ante bot remove {record.bot_id} --yes`"
             ),

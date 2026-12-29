@@ -5,8 +5,8 @@
   "approval": 5489,
   "audit": 979,
   "backtest": 1517,
-  "bot": 9095,
-  "broker-adapter": 24417,
+  "bot": 9113,
+  "broker-adapter": 25496,
   "cli": 9251,
   "config": 2671,
   "contracts": 8496,
@@ -18,10 +18,10 @@
   "ipc": 3434,
   "logging": 2736,
   "member": 4087,
-  "notification": 3310,
+  "notification": 3419,
   "report-store": 389,
   "rule-engine": 6920,
   "strategy": 7270,
-  "trade": 6502,
-  "treasury": 7028
+  "trade": 6505,
+  "treasury": 7089
 }

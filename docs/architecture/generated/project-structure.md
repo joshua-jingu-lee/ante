@@ -4,7 +4,7 @@
 > 생성 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_project_structure.py`
 > Check 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_project_structure.py --check`
 > 생성 기준: 현재 Git 추적/비무시 파일 트리 (`git ls-files --cached --others --exclude-standard`)
-> 마지막 생성 시점: 2026-12-28 (KST)
+> 마지막 생성 시점: 2026-12-29 (KST)
 
 ## 최상위 구조
 
@@ -99,6 +99,7 @@ src/ante/
 │   ├── circuit_breaker.py            # CircuitBreaker — API 장애 차단
 │   ├── error_codes.py                # KIS API 에러 코드 분류 (영구/일시)
 │   ├── exceptions.py
+│   ├── fill_rows.py
 │   ├── fill_scheduler.py
 │   ├── kis.py                        # KISAdapter — 한국투자증권 API 구현체
 │   ├── kis_overseas.py
@@ -111,7 +112,8 @@ src/ante/
 │   ├── registry.py
 │   ├── stop_limit_watch.py
 │   ├── test.py
-│   └── unfinished_lists.py
+│   ├── unfinished_lists.py
+│   └── unfit_fills.py
 ├── cli/
 │   ├── commands/
 │   │   ├── __init__.py
@@ -179,6 +181,7 @@ src/ante/
 │   ├── clock.py
 │   ├── database.py                   # Database — SQLite WAL 연결 관리
 │   ├── exchange.py
+│   ├── fill_report.py
 │   ├── market_data_vocab.py
 │   ├── money.py
 │   ├── notice_interval.py
