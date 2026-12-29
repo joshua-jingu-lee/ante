@@ -1,29 +1,210 @@
-"""열린 차단기가 막은 지정가의 취소가 그 뒤에 다시 나가는가 (#3951)."""
+"""유형이 섞인 취소를 거둘 때 취소가 빠지거나 늦지 않는다 (#3951, 스펙 bot/03).
+
+``fixtures/halt_lanes_before.json`` 은 고치기 전의 소스로 잰 때다. 전에는 나갔는데
+이제 막히는 취소는 증권사에 닿지 못하는 동안의 것뿐이다. 정지와 삭제와 계좌의 정지의
+것은 남은 주문의 회차가 거두고, 전략의 것은 전략이 통보를 받고 정한다.
+"""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
-from tests.unit._halt_lanes import HALTS, OK, STRATEGY, halted
+from ante.bot.leftover_orders import INTERVAL_SECONDS
+from tests.unit._halt_lanes import (
+    BACK,
+    CLOSED,
+    CUT,
+    HALF,
+    HALTS,
+    OK,
+    REFUSED,
+    SILENT,
+    STRATEGY,
+    WAYS,
+    Order,
+    grids,
+    halted,
+    measure,
+    shut,
+    three,
+)
+
+BEFORE: dict[str, list[list[float | None]]] = json.loads(
+    (Path(__file__).parents[1] / "fixtures" / "halt_lanes_before.json").read_text(
+        encoding="utf-8"
+    )
+)
+SLOT = 1.15 + 0.1
+"요청 창의 한 자리와 반올림."
+OPENED = "Circuit breaker OPEN"
+RECOVERY = 60.0
+BLOCKED = {"stop": 29, "delete": 14, "account": 31, STRATEGY: 29}
+"길마다 새로 막힌 취소의 수. 늘면 붉다."
+STRATEGY_BLOCKED = {
+    "0.0 | S0:silent S0:silent L0:ok",
+    "40.0 | L0:cut S0:silent L0:ok",
+    "40.0 | L0:ok S0:silent L0:ok",
+    "40.0 | L0:refused S0:silent L0:ok",
+    "40.0 | S0:ok S0:silent L0:ok",
+    "40.0 | S0:silent L0:ok L0:cut",
+    "40.0 | S0:silent L0:ok L0:ok",
+    "40.0 | S0:silent L0:ok L0:refused",
+    "40.0 | S0:silent L0:ok S0:ok",
+    "40.0 | S0:silent L0:ok S0:silent",
+    "40.0 | S0:silent S0:silent L0:ok",
+    "40.0 | S0:silent S0:ok L0:ok",
+}
+"봇 하나에 주문 셋인 격자에서 전략의 새로 막힌 취소가 있는 칸. 취소로는 열셋이다."
+LATE = pytest.mark.deadline_fact("step", "기한을 넘긴 취소의 단계가 뒤에서 이어진다")
+CUT_OFF = pytest.mark.deadline_fact("cap", "종료의 상한이 정지의 취소를 끊는다")
 
 
-@pytest.mark.parametrize("how", HALTS)
-async def test_a_cancel_the_open_breaker_blocked_goes_out_after_the_halt(
+def test_the_baseline_has_every_cell() -> None:
+    assert sorted(BEFORE) == sorted(grid.name for grid in grids())
+
+
+@LATE
+@pytest.mark.parametrize("how", WAYS)
+async def test_no_cancel_is_lost_or_late_but_the_named(
     tmp_path: Path, how: str
 ) -> None:
-    """정지, 삭제, 계좌의 정지가 거두지 못한 주문은 남은 주문의 회차가 거둔다."""
-    seen = await halted(tmp_path / "ledger.db", how, [("limit", OK)], opened_ago=0.0)
-    assert (seen.first, seen.status) == ([None], ["open"])
-    assert seen.later == ["cancelled"]
+    cells = {g.name: g for g in grids() if g.how == how and g.shut_at is None}
+    blocked: list[str] = []
+    for name, seen in (await measure(tmp_path, list(cells.values()))).items():
+        grid = cells[name]
+        first, _ = BEFORE[name]
+        for index, (_, answer, _) in enumerate(grid.orders):
+            if answer != OK:
+                continue
+            was, now = first[index], seen.first[index]
+            if grid.breaker is CLOSED and grid.reached:
+                assert now is not None, name
+            if was is None:
+                continue
+            if now is not None:
+                assert now - was <= SLOT, (name, index, was, now)
+                continue
+            blocked.append(name)
+            assert not grid.reached, name
+            assert grid.breaker is not CLOSED or seen.opened, name
+            if how == STRATEGY:
+                assert seen.done[index] is None, name
+                [reason] = seen.told[index]
+                assert reason.startswith(OPENED), (name, reason)
+                continue
+            # 증권사와 차단기와 정지가 모두 돌아온 뒤의 회차가 거둔다
+            began = 0.0 if grid.breaker is CLOSED else -float(grid.breaker)
+            ready = max(BACK, *(at + RECOVERY for at in [began, *seen.opened]))
+            noted = seen.ended + INTERVAL_SECONDS
+            done = seen.done[index]
+            assert done is not None, name
+            assert done <= max(ready, noted) + INTERVAL_SECONDS + SLOT, (name, done)
+    assert len(blocked) == BLOCKED[how], blocked
+    if how == STRATEGY:
+        small = {g.name for g in three()}
+        names = {n.partition(" | ")[2] for n in blocked if n in small}
+        assert names == STRATEGY_BLOCKED
 
 
-async def test_a_cancel_of_a_running_strategy_is_not_sent_again(
+@LATE
+@CUT_OFF
+async def test_a_shutdown_in_the_middle_leaves_no_fewer_cancels(
     tmp_path: Path,
 ) -> None:
-    """실행 중인 봇의 전략이 낸 취소가 막히면 다시 낼지는 전략이 정한다."""
-    path = tmp_path / "ledger.db"
-    seen = await halted(path, STRATEGY, [("limit", OK)], opened_ago=0.0)
-    assert (seen.first, seen.status) == ([None], ["open"])
-    assert seen.later == ["open"]
+    """종료의 상한 안에서 거둔 주문이 전의 것을 모두 품고, 뒤에 도는 것이 없다."""
+    cells = {g.name: g for g in shut()}
+    more = 0
+    for name, seen in (await measure(tmp_path, list(cells.values()))).items():
+        at, before = cells[name].shut_at, BEFORE[name][1]
+        assert at is not None
+        assert seen.left == 0, name
+        for index, was in enumerate(before):
+            done = seen.done[index]
+            assert was is None or done is not None, (name, index)
+            assert done is None or done <= at + 10.0 + SLOT, (name, done)
+            more += was is None and done is not None
+    assert more
+
+
+GA: list[Order] = [("S", SILENT, 0), ("L", OK, 0)]
+NA: list[Order] = [
+    ("L", CUT, 0),
+    ("S", OK, 0),
+    ("L", CUT, 0),
+    ("S", OK, 0),
+    ("L", OK, 0),
+]
+
+
+@LATE
+@pytest.mark.parametrize("back", [100.0, 160.0, 280.0])
+@pytest.mark.parametrize("how", HALTS)
+async def test_a_blocked_cancel_goes_out_when_the_broker_is_back(
+    tmp_path: Path, how: str, back: float
+) -> None:
+    """증권사가 한 회차나 세 회차 늦게 돌아와도 그 뒤의 두 회차 안에 거둔다."""
+    for number, (orders, breaker) in enumerate(((GA, 40.0), (NA, CLOSED))):
+        # 돌아오기 전에는 받아들이던 주문도 받지 않는다
+        lost = [(k, CUT if a == OK and k == "L" else a, b) for k, a, b in orders]
+        seen = await halted(
+            tmp_path / f"{number}.db",
+            how,
+            lost,
+            breaker=breaker,
+            back=back,
+            horizon=back + 200.0,
+        )
+        assert None not in seen.done
+        last = max(at for at in seen.done if at is not None)
+        assert back <= last <= back + 2 * INTERVAL_SECONDS + SLOT * len(orders)
+
+
+@pytest.mark.parametrize("breaker", [0.0, 40.0, 55.0, HALF])
+async def test_a_strategy_can_send_a_blocked_cancel_again(
+    tmp_path: Path, breaker: float | str
+) -> None:
+    """막힌 취소는 스스로 다시 나가지 않고, 회복된 뒤 전략이 다시 내면 나간다."""
+    seen = await halted(
+        tmp_path / "ledger.db",
+        STRATEGY,
+        [("L", OK, 0)],
+        breaker=breaker,
+        again_at=130.0,
+    )
+    if breaker == HALF:
+        assert (seen.done, seen.told) == ([0.0], [[]])
+        return
+    [reason], [done] = seen.told[0], seen.done
+    assert reason.startswith(OPENED)
+    assert done == 130.0
+
+
+@pytest.mark.parametrize(
+    ("how", "orders", "breaker", "failed"),
+    [("account", GA, 40.0, 2), ("account", NA, CLOSED, 3), ("stop", NA, CLOSED, 3)],
+)
+async def test_a_blocked_cancel_is_counted_in_the_notice(
+    tmp_path: Path,
+    how: str,
+    orders: list[Order],
+    breaker: float | None,
+    failed: int,
+) -> None:
+    """차단기가 막은 취소도 결과의 알림의 실패에 든다."""
+    seen = await halted(tmp_path / "ledger.db", how, orders, breaker=breaker)
+    assert (seen.first[-1], seen.failed) == (None, failed)
+
+
+@pytest.mark.parametrize("how", WAYS)
+async def test_refused_cancels_do_not_hold_the_stop_limit(
+    tmp_path: Path, how: str
+) -> None:
+    """거부가 되풀이하는 동안 같은 줄의 취소만 기다린다."""
+    orders: list[Order] = [("L", REFUSED, 0)] * 3 + [("S", OK, 0), ("L", OK, 0)]
+    seen = await halted(tmp_path / "ledger.db", how, orders)
+    assert seen.first[3] == 0.0
+    assert seen.first[4] == pytest.approx(3 * 7.4, abs=0.1)
+    assert seen.opened == []

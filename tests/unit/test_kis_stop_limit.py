@@ -482,7 +482,7 @@ class PerOrder(Wire):
         self.reached, self.gate = asyncio.Event(), asyncio.Event()
 
     def post(
-        self, url: str, headers: Mapping[str, str], json: Mapping[str, Any]
+        self, url: str, headers: Mapping[str, str], json: Mapping[str, Any], **_: Any
     ) -> _Ctx:
         ctx = self.scripts[json["ORGN_ODNO"]].post(url, headers, json)
         first = json["ORGN_ODNO"] == "held" and not self.reached.is_set()
@@ -547,11 +547,11 @@ async def test_a_refused_stop_limit_order_is_not_sent_again(
 UNCHANGED: dict[str, tuple[Outcome, tuple[int, int], tuple[int, int], tuple[int, int]]]
 UNCHANGED = {
     "accepted": (ACCEPTED, (1, 0), (1, 0), (1, 0)),
-    "200-unregistered": (refused(UNREGISTERED), (4, 4), (1, 0), (4, 4)),
+    "200-unregistered": (refused(UNREGISTERED), (4, 0), (1, 0), (4, 0)),
     "200-permanent": (refused(PERMANENT), (1, 0), (1, 0), (1, 0)),
     "200-transient": (refused(TRANSIENT), (4, 4), (4, 4), (4, 4)),
     "200-token": (refused(TOKEN), (1, 0), (1, 0), (1, 0)),
-    "500-unregistered": (refused(UNREGISTERED, 500), (1, 1), (1, 1), (4, 4)),
+    "500-unregistered": (refused(UNREGISTERED, 500), (1, 1), (1, 1), (4, 0)),
     "500-transient": (refused(TRANSIENT, 500), (4, 4), (4, 4), (4, 4)),
     "500-no-code": (_status(500), (1, 1), (1, 1), (4, 4)),
     "timeout": (timeout, (1, 1), (1, 1), (4, 4)),
@@ -567,7 +567,7 @@ LOST_MODIFIES = ("500-unregistered", "500-no-code", "timeout", "200-no-rt-cd")
 @pytest.mark.parametrize("what", CALLS)
 async def test_the_other_calls_still_use_the_breaker(what: str, answer: str) -> None:
     """스톱지정가의 취소가 아닌 부름의 요청과 기록의 수의 표."""
-    # 답을 모르는 정정을 뺀 칸은 #3867 앞의 값 그대로다
+    # 답을 모르는 정정(#3946)과 답한 거부의 기록(#3951)을 뺀 칸은 #3867 앞의 값이다
     script, order, stop_limit, change = UNCHANGED[answer]
     wire = Wire(script)
     made = adapter(wire)

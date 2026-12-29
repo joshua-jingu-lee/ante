@@ -545,6 +545,17 @@ async def test_circuit_half_open_failure_reopens(eventbus, circuit_events, clock
             4,
             "HALF_OPEN 시험 실패",
         ),
+    ]
+
+
+async def test_circuit_reopened_after_six_hours_is_told_again(
+    eventbus, circuit_events, clock
+):
+    breaker = await _half_open_breaker(eventbus, circuit_events, clock)
+    clock.advance(6 * 3600)
+    breaker.record_failure()
+    await _drain()
+    assert [event[:4] for event in circuit_events[1:]] == [
         (
             "NotificationEvent",
             "error",
@@ -715,12 +726,6 @@ async def test_circuit_half_open_trial_retry_success_keeps_breaker_open(
     assert [event[:4] for event in circuit_events] == [
         ("CircuitBreakerEvent", "kis", "open", "half_open"),
         ("CircuitBreakerEvent", "kis", "half_open", "open"),
-        (
-            "NotificationEvent",
-            "error",
-            "서킷 브레이커 차단",
-            "브로커 `kis`\nhalf_open → *open* (HALF_OPEN 시험 실패)",
-        ),
     ]
 
 
@@ -881,9 +886,10 @@ def test_circuit_transition_table_equals_the_four_literal_pairs():
 
 _CIRCUIT_ALLOWED_EVENTS = {
     "open": "서킷 브레이커 차단",
-    "closed": "서킷 브레이커 복구",
+    "closed": None,
     "half_open": None,
 }
+"이 표는 상태를 곧바로 두므로 알린 차단이 없다. 알리지 않은 차단의 닫힘은 조용하다."
 
 
 @pytest.mark.parametrize(("current", "target"), CIRCUIT_ALL_PAIRS)

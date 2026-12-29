@@ -6,11 +6,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import Counter
 from collections.abc import Awaitable, Callable, Collection, Coroutine, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Protocol, assert_never
 
+from ante.bot.cancel_lanes import in_lanes
 from ante.bot.config import BotStatus
 from ante.bot.desired_store import StopMark, stamp
 from ante.bot.lifecycle import (
@@ -52,6 +54,7 @@ from ante.bot.lifecycle import (
     Tally,
     Unsubscribe,
 )
+from ante.broker.order_types import cancels_past_breaker
 from ante.core import clock
 from ante.eventbus.events import (
     BotErrorEvent,
@@ -449,28 +452,31 @@ class BotEffects:
         def stale() -> bool:
             return self._state().run != run
 
-        tally = Tally()
+        ends: Counter[str] = Counter()
+
+        async def lane(orders: list[OrderTrackerRecord]) -> None:
+            for record in orders:
+                if stale():
+                    logger.info(
+                        "봇 정지 — 다음 실행이 시작돼 취소를 멈춤: %s", self._bot.bot_id
+                    )
+                    break
+                try:
+                    ends[await cancel(record, wait, stale)] += 1
+                except Exception:
+                    logger.exception(
+                        "봇 정지 — 주문 취소 실패: %s %s",
+                        self._bot.bot_id,
+                        record.order_id,
+                    )
+                    ends["failed"] += 1
+
         mine = [r for r in records if r.bot_id == self._bot.bot_id]
-        for record in sorted(mine, key=lambda r: r.number_unknown):
-            if stale():
-                logger.info(
-                    "봇 정지 — 다음 실행이 시작돼 취소를 멈춤: %s", self._bot.bot_id
-                )
-                break
-            try:
-                outcome = await cancel(record, wait, stale)
-            except Exception:
-                logger.exception(
-                    "봇 정지 — 주문 취소 실패: %s %s", self._bot.bot_id, record.order_id
-                )
-                outcome = "failed"
-            if outcome == "cancelled":
-                tally = tally + Tally(cancelled=1)
-            elif outcome == "failed":
-                tally = tally + Tally(failed=1)
-            elif outcome == "skipped":
-                tally = tally + Tally(skipped=1)
-        return tally
+        mine.sort(key=lambda r: r.number_unknown)
+        await in_lanes(mine, lambda r: cancels_past_breaker(r.order_type), lane)
+        return Tally(
+            cancelled=ends["cancelled"], failed=ends["failed"], skipped=ends["skipped"]
+        )
 
     async def _reclaim(self) -> None:
         """그 계좌의 Treasury에서 봇의 닫힌 주문의 예약을 회수한다."""

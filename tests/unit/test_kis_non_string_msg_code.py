@@ -134,7 +134,7 @@ class TestHttp200Rejection:
             0,
             True,
             MAX_ORDER + 1,
-            MAX_ORDER + 1,
+            0,
         )
 
     async def test_registered_string_code_is_unchanged(self) -> None:

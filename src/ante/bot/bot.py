@@ -7,14 +7,17 @@ import logging
 from collections.abc import Awaitable, Callable, Collection
 from datetime import UTC, datetime
 from functools import partial
+from itertools import groupby
 from typing import TYPE_CHECKING, Any, TypeVar
 
+from ante.bot.cancel_lanes import in_lanes
 from ante.bot.config import BotConfig, BotStatus
 from ante.bot.exceptions import BotError, BotStateConflict
 from ante.bot.hook_line import HookLine, HookWork
 from ante.bot.lifecycle import ALIVE_SHOWN, Reason, RunEnd
 from ante.bot.outbound import Answer, Kind, Phase, admit, phase_of
 from ante.bot.run import BotRun
+from ante.broker.order_types import cancels_past_breaker
 from ante.core import clock
 from ante.eventbus.events import BotStepCompletedEvent, OrderFilledEvent
 from ante.eventbus.fill_dedup_guard import FillDedupGuard
@@ -659,13 +662,26 @@ class Bot:
                 self._run.number,
             )
 
+    def _past_breaker(self, actions: list[Any]) -> set[str]:
+        """이어진 취소 가운데 차단기를 보지 않는 것의 주문. 읽지 못하면 없는 것이다."""
+        if len(actions) < 2 or actions[0].action != "cancel":
+            return set()
+        try:
+            orders = self._ctx.get_open_orders()
+            past = [o for o in orders if cancels_past_breaker(o.get("order_type", ""))]
+            return {o["order_id"] for o in past}
+        except Exception:
+            logger.warning("열린 주문을 읽지 못함: %s", self.bot_id, exc_info=True)
+            return set()
+
     async def _publish_actions(self, actions: list[Any], *, run: BotRun) -> None:
         """꺼낸 OrderAction을 발행 직전에 하나씩 판정해 EventBus 이벤트로 낸다."""
         from ante.eventbus.events import OrderCancelEvent, OrderModifyEvent
 
         dropped: list[str] = []
-        try:
-            for action in actions:
+
+        async def lane(part: list[Any]) -> None:
+            for action in part:
                 kind = _DRAWN_KINDS.get(action.action)
                 if kind is not None and admit(kind, self._phase(run)) is Answer.DROP:
                     dropped.append(action.order_id)
@@ -691,6 +707,14 @@ class Bot:
                             reason=action.reason,
                         )
                     )
+
+        async def batch(part: list[Any]) -> None:
+            past = self._past_breaker(part)
+            await in_lanes(part, lambda a: a.order_id in past, lane)
+
+        try:
+            for _, group in groupby(actions, lambda a: a.action == "cancel"):
+                await batch(list(group))
         finally:
             if dropped:
                 logger.warning(

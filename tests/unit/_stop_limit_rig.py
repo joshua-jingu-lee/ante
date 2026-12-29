@@ -131,7 +131,9 @@ class Exchange:
     def cancel_bodies(self) -> list[Raw]:
         return [body for _, body in self.sent if "ORGN_ODNO" in body]
 
-    def post(self, url: str, headers: Mapping[str, str], json: Raw) -> _Answer:
+    def post(
+        self, url: str, headers: Mapping[str, str], json: Raw, **_: Any
+    ) -> _Answer:
         self.sent.append((headers["tr_id"], dict(json)))
         cancel = "ORGN_ODNO" in json
         return _Answer(self, lambda: self._answer(json, cancel=cancel)())
