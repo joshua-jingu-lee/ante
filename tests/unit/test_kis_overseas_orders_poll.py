@@ -29,6 +29,7 @@ from ante.trade.order_tracker import OrderTracker
 from tests.conftest import ManualClock
 from tests.unit._stop_limit_bench import TEN, Bench
 from tests.unit._unfinished_rig import NOTICE, RECOVERED
+from tests.unit._unfit_rig import HELD
 from tests.unit.kis_overseas_orders import (
     ACCT,
     CUTS,
@@ -324,21 +325,24 @@ async def test_an_empty_history_ends_only_the_orders_of_past_days(
             assert await desk.states() == {new: ("open", 0.0), old: ("expired", 0.0)}
 
 
-# ── 날짜의 뜻이 틀렸을 때 (5단계가 이 기대를 바꾼다) ────────────────────────
+# ── 날짜의 뜻이 틀렸을 때 (#3903이 붙이던 것을 보류로 바꿨다. 해외는 배선 전이다) ──
 
 
-async def test_a_broker_that_uses_the_korean_day_fills_after_midnight(
+async def test_a_broker_that_uses_the_korean_day_is_held_after_midnight(
     desk: Desk, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """요청과 응답이 모두 한국의 날짜면 뉴욕의 자정 뒤에 붙고 경고는 울리지 않는다."""
+    """요청과 응답이 모두 한국의 날짜면 뉴욕의 자정 뒤에 보류되고 알린다(#3903)."""
     order = await desk.limit()
     desk.orders.book = [fill_row(FIRST, 10, 10, ord_dt=TOMORROW)]
     with caplog.at_level(logging.WARNING, logger="ante.broker.kis_overseas"):
         assert await desk.ask() is None
         assert await desk.states() == {order: ("open", 0.0)}
-        assert await desk.ask(MIDNIGHT) is None
-    assert await desk.states() == {order: ("filled", 10.0)}
-    assert caplog.records == []
+        for after in (MIDNIGHT, 60.0, 60.0):
+            assert await desk.ask(after) is None
+    assert await desk.states() == {order: ("open", 0.0)}
+    assert len(desk.tracker.held_fills(ACCT)) == 1
+    assert desk.titles() == [HELD]
+    assert [r for r in caplog.records if r.name == "ante.broker.kis_overseas"] == []
 
 
 async def test_a_broker_that_uses_the_korean_day_loses_the_fill_before_a_cancel(

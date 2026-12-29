@@ -511,6 +511,8 @@ class BotEffects:
                 released = await treasury.release_budget(bot_id)
                 if released > 0:
                     break
+        if self._ports.tracker is not None:
+            await self._ports.tracker.close_held(self._bot.config.account_id, bot_id)
         if released > 0:
             logger.info("봇 삭제 시 예산 환수: %s -- %s", bot_id, f"{released:,.0f}")
 
@@ -526,7 +528,9 @@ class BotEffects:
         if tracker is None:
             return
         records = await tracker.get_open_orders(self._bot.config.account_id)
-        left = [r.order_id for r in records if r.bot_id == bot_id]
+        own = [r for r in records if r.bot_id == bot_id]
+        closable = tracker.closable(own)
+        left = [r.order_id for r in own if r.order_id not in closable]
         if left:
             raise RuntimeError(
                 f"열린 주문이 남아 예산을 환수하지 않는다: {bot_id} — {', '.join(left)}"

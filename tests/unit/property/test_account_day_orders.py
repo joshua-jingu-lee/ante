@@ -48,10 +48,7 @@ def test_an_order_and_its_polls_use_one_day(
         [day] = tracker.dates
         assert day == _day(sent, name)
         tracker.open_date = day
-        polled.rows = [
-            {"order_id": "7", "filled_quantity": 1.0, "timestamp": stamp}
-            for stamp in (event.timestamp.isoformat(), day)
-        ]
+        polled.rows = [_row(stamp) for stamp in (event.timestamp.isoformat(), day)]
         with clock.use_clock(ManualClock(sent + gap)):
             await polled.scheduler._poll_and_apply()
         [(first, last)] = polled.asked
@@ -59,6 +56,33 @@ def test_an_order_and_its_polls_use_one_day(
         assert polled.applied == polled.watched == [day, day]
         [before] = tracker.before
         assert (day < before) is (_day(sent, name) != _day(sent + gap, name))
+
+    asyncio.run(run())
+
+
+def _row(stamp: str) -> dict[str, object]:
+    return {"order_id": "7", "filled_quantity": 1.0, "price": 1.0, "timestamp": stamp}
+
+
+unread = st.sampled_from(("", "not-a-date", "00000000", "20260231", "2026-13-01"))
+
+
+@given(sent=moments, gap=gaps, name=names, stamp=unread)
+def test_a_row_without_a_day_is_applied_only_when_one_day_was_asked(
+    sent: datetime, gap: timedelta, name: str, stamp: str
+) -> None:
+    """여러 날을 물었으면 읽지 못한 날짜의 행은 어느 날에도 반영되지 않는다(#3903)."""
+
+    async def run() -> None:
+        tracker = _tracker(name)
+        polled = Polled(tracker)
+        tracker.open_date = _day(sent, name)
+        polled.rows = [_row(stamp)]
+        with clock.use_clock(ManualClock(sent + gap)):
+            await polled.scheduler._poll_and_apply()
+        today = _day(sent + gap, name)
+        only = [today] if tracker.open_date == today else []
+        assert polled.applied == polled.watched == only
 
     asyncio.run(run())
 

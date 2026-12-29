@@ -89,14 +89,22 @@ class TestDomesticIsUnchanged:
                     "not-a-date",
                 ]
                 polled.rows = [
-                    {"order_id": "9", "filled_quantity": 1.0, "timestamp": raw}
+                    {
+                        "order_id": "9",
+                        "filled_quantity": 1.0,
+                        "price": 1.0,
+                        "timestamp": raw,
+                    }
                     for raw in raws
                 ]
                 await tracker.open_submitted(submitted(ACCT, "o", "1"))
                 await polled.scheduler._poll_and_apply()
                 await polled.fresh()._poll_and_apply()
                 today = old_business_date(moment)
-                dates = [old_history_date(raw) or today for raw in raws]
+                single = today if today == NoRows.open_date else ""
+                dates = [
+                    day for raw in raws if (day := old_history_date(raw) or single)
+                ]
                 got = (
                     tracker.dates.pop(),
                     polled.asked,

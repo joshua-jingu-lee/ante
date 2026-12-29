@@ -29,6 +29,7 @@ from ante.broker.mock import MockBrokerAdapter
 from ante.config import Config, DynamicConfigService
 from ante.core import clock
 from ante.core.database import Database
+from ante.core.fill_report import FillReport
 from ante.eventbus import EventBus
 from ante.eventbus.events import (
     NotificationEvent,
@@ -41,7 +42,7 @@ from ante.eventbus.events import (
 from ante.gateway import APIGateway
 from ante.gateway.rate_limiter import RateLimitConfig
 from ante.instrument import InstrumentService
-from ante.trade.order_tracker import OrderTracker, OrderTrackerRecord
+from ante.trade.order_tracker import NumberedOrder, OrderTracker, OrderTrackerRecord
 from tests.unit._account_day import ACCT, BOT, SEOUL, STRATEGY, account, load, store
 
 # ── 고치기 전의 산식 ──
@@ -349,6 +350,16 @@ def submitted(
     )
 
 
+class AnyDay(str):
+    """어느 날과도 같은 날."""
+
+    def __eq__(self, other: object) -> bool:
+        return other != ""
+
+    def __hash__(self) -> int:
+        return 0
+
+
 class NoRows(OrderTracker):
     """DB 없이 넘겨받은 날짜만 적는 추적기. 열린 스톱지정가 하나를 늘 답한다."""
 
@@ -371,12 +382,26 @@ class NoRows(OrderTracker):
                 submitted_date=self.open_date,
                 order_type="stop_limit",
                 number_unknown=False,
+                is_open=True,
             )
         ]
 
     async def get_late_fill_watch(self, account_id: str, terminal_since: str) -> Any:
         self.since.append(terminal_since)
         return []
+
+    async def orders_by_number(self, account_id: str, number: str) -> Any:
+        """모르는 번호의 행이 모두 그 날의 지정가 주문에 닿는다."""
+        order: Any = SimpleNamespace(
+            order_id="any",
+            symbol="000001",
+            side="buy",
+            order_type="limit",
+            ordered_qty=10.0,
+            is_open=False,
+            is_whole=lambda _: False,
+        )
+        return [NumberedOrder(order, AnyDay(), True)]
 
     async def expire_stale(self, account_id: str, before_date: str) -> int:
         self.before.append(before_date)
@@ -411,8 +436,8 @@ class Polled:
         self.asked.append((from_date, to_date))
         return self.rows
 
-    async def apply_cumulative(self, *, submitted_date: str, **_: Any) -> float:
-        self.applied.append(submitted_date)
+    async def apply_cumulative(self, *, report: FillReport, **_: Any) -> float:
+        self.applied.append(report.date)
         return 0.0
 
     def suspects(self, poll: Any) -> list[Any]:

@@ -61,7 +61,7 @@ CLEAR = {"False", "doubtful & (not isinstance(e, ModifyNotAppliedError))"}
 "넘긴 정정이 들어가지 않은 것이 분명해지는 갈래."
 
 
-MEMORY = ("_open_cache", "_modifying", "_unknown_since", "_old_answers")
+MEMORY = ("_open_cache", "_modifying", "_unknown_since", "_old_answers", "_held")
 "추적기가 열린 주문과 물음에 대해 메모리에 두는 것."
 MIRRORS = ("_mirror", "_mirror_number", "_now_unknown", "mirror_adopted")
 
@@ -79,6 +79,9 @@ HELD: dict[str, str] = {
     "open": "앞부터 있던 길: 제출의 기록. 정정의 번호가 아니다",
     "_evict_open_cache": "끝난 주문을 뺀다. 기다림이 없다",
     "mirror_fill_to_cache": "``_apply_whole`` 안에서 부른다",
+    "hold_fill": "메모리만 바꾼다: 보류를 건다(#3903)",
+    "release_fill": "메모리만 바꾼다: 보류를 푼다(#3903)",
+    "close_held": "``run_to_end`` 의 한 덩어리: 만료로 적고 보류를 지운다(#3903)",
     "_mirror": "덩어리의 옮기기가 부른다",
     "_mirror_number": "덩어리의 옮기기가 부른다",
     "_now_unknown": "덩어리의 옮기기가 부른다",
@@ -184,6 +187,21 @@ def writers(sources: _Sources) -> dict[tuple[str, str], str]:
     return {site: " ".join(sorted(verbs)) for site, verbs in found.items()}
 
 
+ORDER_NUMBER = "LTRIM(TRIM(broker_order_id), '0')"
+"``order_number_key`` 와 같은 꼴의 SQL 식(#3903)."
+
+
+def raw_lookups(sources: _Sources) -> set[tuple[str, str]]:
+    """번호를 받은 글자 그대로 조건에 쓰는 문장의 자리."""
+    return {
+        site
+        for site, node in _nodes(sources)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and re.search(r"\b(WHERE|AND|OR)\s+[\w.]*broker_order_id\s*(=|IN)", node.value)
+    }
+
+
 def lookups(sources: _Sources) -> set[tuple[str, str]]:
     """번호를 조건으로 주문을 고르는 문장의 자리(번호의 행 하나를 고치는 것은 뺀다)."""
     return {
@@ -192,7 +210,7 @@ def lookups(sources: _Sources) -> set[tuple[str, str]]:
         if isinstance(node, ast.Constant)
         and isinstance(node.value, str)
         and "SELECT" in node.value
-        and re.search(r"broker_order_id = \?", node.value)
+        and f"{ORDER_NUMBER} = ?" in node.value
     }
 
 
@@ -241,7 +259,9 @@ def test_the_rows_are_written_in_a_closed_list() -> None:
 
 
 def test_an_order_is_looked_up_by_its_number_in_one_place() -> None:
+    """모두 견주는 꼴로 찾는다. 번호의 행의 누적을 적는 문장도 같다(#3903)."""
     assert lookups(_sources()) == {(TRACKER, "")}
+    assert raw_lookups(_sources()) == set()
 
 
 def test_only_a_clear_answer_drops_the_unknown() -> None:

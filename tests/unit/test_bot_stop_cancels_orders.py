@@ -69,6 +69,7 @@ from tests.unit._bot_supervisor_fakes import (
     restore_drop,
     stop_all_waiting,
 )
+from tests.unit._fill_reports import apply_fill
 
 ACCT = "acc-test"
 ACCT2 = "acc-two"
@@ -764,7 +765,8 @@ async def test_late_fill_after_stop_cancel_is_applied(rig: Rig) -> None:
     await rig.manager.stop_bot(BOT)
     assert await rig.status("ord-1") == "cancelled"
 
-    delta = await applier.apply_cumulative(
+    delta = await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="bk-ord-1",
         observed_cumulative=4.0,

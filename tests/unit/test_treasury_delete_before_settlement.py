@@ -678,15 +678,15 @@ async def test_a_row_that_is_not_a_buy_of_the_account_stops_nothing(
         assert funds(stack) == (ALLOCATED - first, 0.0, first)
 
 
-@pytest.mark.parametrize("price", [PRICE, 33.337, 0.0])
+@pytest.mark.parametrize("price", [PRICE, 33.337])
 @pytest.mark.parametrize("mode", [LIVE, VIRTUAL])
 async def test_every_row_the_applier_writes_can_be_read(
     boot: Boot, mode: str, price: float
 ) -> None:
-    """실제 반영이 쓴 행은 모두 읽힌다. 실전은 체결가 없이 온 통보를 0원으로 적는다."""
+    """실제 반영이 쓴 행은 모두 읽힌다. 체결가 없는 통보는 반영되지 않는다(#3903)."""
     stack = await boot(mode, fund=True)
     if mode == VIRTUAL:
-        order_id = await unsettled(stack, price or PRICE)
+        order_id = await unsettled(stack, price)
         count_of = 1
     else:
         order_id, placed = await buy(stack)

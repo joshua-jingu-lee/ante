@@ -170,8 +170,8 @@ def test_fold_empty():
     assert _fold([]) == []
 
 
-def test_folded_rows_have_only_the_twelve_normalized_keys():
-    """fold 결과 row 는 정규화 12키뿐이고 KIS 원시 필드는 남지 않는다 (#3858)."""
+def test_folded_rows_have_only_the_normalized_keys():
+    """fold 결과 row 는 정규화 키뿐이고 KIS 원시 필드는 없다 (#3858, #3903)."""
     raw = {
         "odno": "0001",
         "orgn_odno": "",
@@ -208,6 +208,8 @@ def test_folded_rows_have_only_the_twelve_normalized_keys():
             "stop_price",
             "rejected_quantity",
             "cancelled",
+            "unread",
+            "order_price",
         }
 
 

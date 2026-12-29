@@ -36,6 +36,7 @@ from ante.trade.position import PositionHistory
 from ante.trade.recorder import TradeRecorder
 from ante.treasury.manager import TreasuryManager
 from ante.treasury.treasury import Treasury
+from tests.unit._fill_reports import apply_fill
 
 SYMBOL = "005930"
 QUOTE = 70_000.0
@@ -214,7 +215,8 @@ class Book:
             exchange=self.account.exchange,
             submitted_date=DAY,
         )
-        applied = await self.applier.apply_cumulative(
+        applied = await apply_fill(
+            self.applier,
             account_id=self.account.account_id,
             broker_order_id=f"odno-{order_id}",
             observed_cumulative=quantity,

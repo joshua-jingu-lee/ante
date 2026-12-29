@@ -16,6 +16,7 @@ from ante.broker.models import (
     StopLimitTerms,
 )
 from ante.core import clock
+from ante.core.fill_report import sent_symbol
 
 if TYPE_CHECKING:
     from ante.eventbus.bus import EventBus
@@ -52,16 +53,6 @@ def ensure_stop_limit_prices(
             f"지정가 {price!r}, 조건 가격 {stop_price!r}"
         )
     return prices
-
-
-def sent_symbol(symbol: str) -> str:
-    """증권사로 보내는 종목코드. 숫자뿐이면 여섯 자리로 채운다."""
-    return symbol.zfill(6) if symbol.isdigit() else symbol
-
-
-def sent_quantity(quantity: float) -> int:
-    """증권사로 보내는 수량. 정수로 자른다."""
-    return int(quantity)
 
 
 def _failed(task: asyncio.Task[LivingAnswer]) -> bool:

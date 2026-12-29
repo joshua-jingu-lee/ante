@@ -28,9 +28,8 @@ DB 트랜잭션으로 수행한다. 백스톱 경로(REST
   제출 이벤트의 시각을 읽지 못하면 지금의 시각으로 제출일을 셈하고 경고를 남긴다.
   주문은 추적에 든다.
   KIS `odno`(broker_order_id)가 계좌 간/paper·live/영업일 재사용으로 충돌할 수
-  있어 broker_order_id 단독 키는 쓰지 않는다. 조회는 「열린 행이면서
-  `submitted_date <= 관측일`」 또는 「상태와 무관하게 `submitted_date == 관측일`」인
-  행 가운데 `submitted_date`가 가장 늦은 1건으로 한정해 일자 재사용 충돌을 닫는다.
+  있어 broker_order_id 단독 키는 쓰지 않는다. 조회는 상태와 무관하게 번호와 날짜가 같은 행 하나다.
+  번호는 앞뒤의 빈칸과 앞의 0을 뗀 꼴로 견준다(#3903).
   그래서 취소·만료 등으로 종결된 행도 같은 영업일의 체결은 이어 받는다
   ([broker-adapter/18-fill-recovery.md](../broker-adapter/18-fill-recovery.md) §4.1).
 
@@ -48,7 +47,8 @@ DB 트랜잭션으로 수행한다. 백스톱 경로(REST
 
 단일 인스턴스이며 `asyncio.Lock`이 **read → delta → txn → publish 전체**를 감싼다.
 
-`apply_cumulative(account_id, broker_order_id, observed_cumulative, avg_price, submitted_date)`:
+`apply_cumulative(account_id, report: FillReport)`. 보고는 번호, 날짜, 누적, 가격이 온전해야 만들어지고, 추적
+기록과 다르면 `FillMismatchError`다([broker-adapter/18-fill-recovery.md](../broker-adapter/18-fill-recovery.md) §5.4):
 
 1. `lookup_order_id`로 추적 주문 확인. 없으면 **무시**(self/external 경계 — 진짜
    외부 포지션은 reconciler 영역).

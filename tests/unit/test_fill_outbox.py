@@ -36,6 +36,7 @@ from ante.trade.fill_outbox import (
 from ante.trade.order_tracker import OrderTracker
 from ante.trade.position import PositionHistory
 from ante.trade.recorder import TradeRecorder
+from tests.unit._fill_reports import apply_fill
 
 ACCT = "acct-A"
 DATE = "20260529"
@@ -151,7 +152,8 @@ async def test_outbox_enqueued_in_same_transaction(
     """체결 적용 시 outbox row 가 trade/position 과 동일 커밋으로 기록된다."""
     applier = _make_applier(db, tracker, position_history, eventbus, outbox)
     await _seed(tracker)
-    delta = await applier.apply_cumulative(
+    delta = await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=40.0,
@@ -186,7 +188,8 @@ async def test_crash_between_commit_and_publish_redelivers_on_restart(
         db, tracker, position_history, eventbus, outbox, publisher=None
     )
     await _seed(tracker)
-    await applier.apply_cumulative(
+    await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=40.0,
@@ -222,7 +225,8 @@ async def test_publisher_drains_via_notify(
         db, tracker, position_history, eventbus, outbox, publisher=publisher
     )
     await _seed(tracker)
-    await applier.apply_cumulative(
+    await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=40.0,
@@ -250,7 +254,8 @@ async def test_same_fill_twice_no_duplicate_outbox_row(
     """
     applier = _make_applier(db, tracker, position_history, eventbus, outbox)
     await _seed(tracker)
-    await applier.apply_cumulative(
+    await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=40.0,
@@ -258,7 +263,8 @@ async def test_same_fill_twice_no_duplicate_outbox_row(
         submitted_date=DATE,
     )
     # 같은 누적 재관측 → record_fill no-op → outbox 미증가.
-    second = await applier.apply_cumulative(
+    second = await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=40.0,
@@ -281,7 +287,8 @@ async def test_outbox_payload_omits_event_id_and_timestamp(
     """outbox 에 저장된 payload 에는 event_id·timestamp 키가 없다."""
     applier = _make_applier(db, tracker, position_history, eventbus, outbox)
     await _seed(tracker)
-    await applier.apply_cumulative(
+    await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=40.0,
@@ -303,7 +310,8 @@ async def test_redelivered_outbox_row_gets_fresh_event_id_same_dedup_key(
     """같은 행을 다시 발행하면 event_id 는 새로 붙고 dedup 키는 그대로다."""
     applier = _make_applier(db, tracker, position_history, eventbus, outbox)
     await _seed(tracker)
-    await applier.apply_cumulative(
+    await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=40.0,
@@ -345,7 +353,8 @@ async def test_publish_failure_does_not_mark(
     """
     applier = _make_applier(db, tracker, position_history, eventbus, outbox)
     await _seed(tracker)
-    await applier.apply_cumulative(
+    await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=40.0,
@@ -394,7 +403,8 @@ async def test_publisher_start_stop_lifecycle(
     await publisher.start()
     try:
         await _seed(tracker)
-        await applier.apply_cumulative(
+        await apply_fill(
+            applier,
             account_id=ACCT,
             broker_order_id="0001",
             observed_cumulative=40.0,

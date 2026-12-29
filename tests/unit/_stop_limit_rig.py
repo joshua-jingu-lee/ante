@@ -451,7 +451,8 @@ class Desk(Stack):
         """폴러의 한 사이클과 체결의 발행."""
         await within(self.poller._poll_and_apply())
         await within(self.publisher.catch_up_once())
-        await hooks_done(self.bot)
+        if hasattr(self, "bot"):
+            await hooks_done(self.bot)
 
     async def hold(self, quantity: float = LOT) -> None:
         """지정가 매수의 체결로 보유를 만든다. 뒤에 남는 이벤트는 지운다."""

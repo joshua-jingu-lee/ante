@@ -8,6 +8,8 @@ from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from ante.core.fill_report import order_number_key
+
 if TYPE_CHECKING:
     from ante.broker.models import LivingOrder
 
@@ -24,6 +26,11 @@ class NumberRow:
     row_qty: float = 0.0
     filled_qty: float = 0.0
     filled_amount: float = 0.0
+
+    @property
+    def key(self) -> str | None:
+        """견주는 꼴의 번호. 모르는 번호면 ``None`` 이다."""
+        return None if self.number is None else order_number_key(self.number)
 
     @classmethod
     def from_row(cls, row: dict[str, Any]) -> NumberRow:
@@ -77,10 +84,13 @@ def fold_fills(rows: Iterable[NumberRow], ordered_qty: float) -> FoldedFills:
 
 
 def living_number(living: Iterable[LivingOrder], known: Collection[str]) -> str | None:
-    """살아 있는 주문의 행에서 그 주문의 번호. 하나로 정해지지 않으면 모름이다."""
+    """살아 있는 주문의 행에서 그 주문의 번호. 하나로 정해지지 않으면 모름이다.
+
+    ``known`` 은 견주는 꼴(``order_number_key``)의 번호들이다."""
     found = [
         order.number
         for order in living
-        if order.left > 0 and (order.number in known or order.original in known)
+        if order.left > 0
+        and any(order_number_key(n) in known for n in (order.number, order.original))
     ]
     return found[0] if len(found) == 1 else None

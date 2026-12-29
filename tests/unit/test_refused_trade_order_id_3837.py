@@ -51,6 +51,7 @@ from ante.trade.service import TradeService
 from ante.treasury.treasury import Treasury
 from tests.conftest import ManualClock
 from tests.e2e.judges import LEDGER_QUERIES
+from tests.unit._fill_reports import apply_fill
 from tests.unit.test_rule_trade_frequency_3099 import (
     ACCT,
     BOT,
@@ -272,7 +273,8 @@ async def _seed(path: Path) -> None:
             (_FILLED_ORDER, 3.0, 100.0),
             ("o-sell", 1.0, 120.0),
         ):
-            await applier.apply_cumulative(
+            await apply_fill(
+                applier,
                 account_id="acc-1",
                 broker_order_id=f"B-{order_id}",
                 observed_cumulative=cumulative,

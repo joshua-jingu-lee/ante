@@ -17,7 +17,6 @@ from ante.broker.base import (
     ensure_order_side,
     ensure_order_type,
     ensure_stop_limit_prices,
-    sent_quantity,
 )
 from ante.broker.circuit_breaker import CircuitBreaker
 from ante.broker.error_codes import (
@@ -60,8 +59,9 @@ from ante.broker.kis_response import (
     KISTokenResponse,
 )
 from ante.broker.models import CommissionInfo, LivingOrder, StopLimitTerms
-from ante.broker.unfinished_lists import UnfinishedLists
+from ante.broker.unfinished_lists import NAMELESS_FILLS, UnfinishedLists
 from ante.core import clock
+from ante.core.fill_report import known_amount, order_number_key, sent_quantity
 from ante.core.time import default_order_history_range
 
 if TYPE_CHECKING:
@@ -1051,6 +1051,17 @@ class KISBaseAdapter(BrokerAdapter):
         ...
 
 
+def _nameless(
+    rows: list[KISFillRow], received: list[dict[str, Any]]
+) -> IncompleteListError:
+    """누구의 체결인지 모르는 행이 있는 목록의 오류. 셈의 이름은 연속 조회와 따로다."""
+    return IncompleteListError(
+        f"주문번호가 없는 체결의 행이 {len(rows)}건 있다",
+        query=NAMELESS_FILLS,
+        received=received,
+    )
+
+
 class KISDomesticAdapter(KISBaseAdapter):
     """한국투자증권 국내주식 전용 어댑터.
 
@@ -1276,8 +1287,9 @@ class KISDomesticAdapter(KISBaseAdapter):
         if not orgno:
             return
         cache = self._krx_fwdg_orgno_cache
-        cache[broker_order_id] = (orgno, business_date_kst())
-        cache.move_to_end(broker_order_id)
+        key = order_number_key(broker_order_id)
+        cache[key] = (orgno, business_date_kst())
+        cache.move_to_end(key)
         while len(cache) > _KRX_FWDG_ORGNO_CACHE_MAXLEN:
             cache.popitem(last=False)
 
@@ -1359,7 +1371,7 @@ class KISDomesticAdapter(KISBaseAdapter):
             "QTY_ALL_ORD_YN": "Y",
             "EXCG_ID_DVSN_CD": DEFAULT_EXCG_ID_DVSN_CD,
         }
-        cached = self._krx_fwdg_orgno_cache.get(order_id)
+        cached = self._krx_fwdg_orgno_cache.get(order_number_key(order_id))
         if cached is not None and cached[1] == business_date_kst():
             cancel_data["KRX_FWDG_ORD_ORGNO"] = cached[0]
         else:
@@ -1458,7 +1470,7 @@ class KISDomesticAdapter(KISBaseAdapter):
             ord_dvsn = self._map_order_type(order_type)
         except BrokerError as e:
             raise ModifyNotAppliedError(str(e)) from e
-        cached = self._krx_fwdg_orgno_cache.get(order_id)
+        cached = self._krx_fwdg_orgno_cache.get(order_number_key(order_id))
         if cached is None or cached[1] != business_date_kst():
             logger.warning(
                 "정정 KRX_FWDG_ORD_ORGNO 미상: %s (cache=%s) — 전송 차단",
@@ -1549,7 +1561,7 @@ class KISDomesticAdapter(KISBaseAdapter):
         orders = [KISOrderRow.from_row(row) for row in rows]
 
         for order in orders:
-            if order.order_id == order_id:
+            if order_number_key(order.order_id or "") == order_number_key(order_id):
                 return {
                     "order_id": order.order_id,
                     "symbol": order.symbol,
@@ -1791,47 +1803,66 @@ class KISDomesticAdapter(KISBaseAdapter):
                 cb_exempt_timeout=True,
             )
         except IncompleteListError as exc:
-            exc.received = self._fold_order_history(exc.received)
+            nameless: list[KISFillRow] = []
+            exc.received = self._fold_order_history(exc.received, nameless)
+            if nameless:
+                await self._unfinished_lists.unfinished(_nameless(nameless, []))
             raise
-        return self._fold_order_history(rows)
+        nameless = []
+        found = self._fold_order_history(rows, nameless)
+        if nameless:
+            error = _nameless(nameless, found)
+            await self._unfinished_lists.unfinished(error)
+            raise error
+        await self._unfinished_lists.finished(NAMELESS_FILLS)
+        return found
 
     @staticmethod
-    def _fold_order_history(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """inquire-daily-ccld ``output1`` 행을 (odno, 영업일)별로 fold."""
-        folded: dict[tuple[str, str], KISFillRow] = {}
+    def _fold_order_history(
+        rows: list[dict[str, Any]], nameless: list[KISFillRow] | None = None
+    ) -> list[dict[str, Any]]:
+        """(odno, 영업일)별로 접는다. 온전하지 않은 행은 따로, 번호 없는 체결은 뺀다."""
+        folded: dict[tuple[str, str, bool], KISFillRow | None] = {}
         for row in rows:
             fill = KISFillRow.from_row(row, details=False)
             if fill is None:
                 continue
-            key = (fill.order_id, fill.order_date)
+            if fill.is_nameless:
+                if nameless is not None:
+                    nameless.append(fill)
+                continue
+            for whole in (True, False):
+                folded.setdefault((fill.order_id, fill.order_date, whole), None)
+            key = (fill.order_id, fill.order_date, fill.is_whole)
             existing = folded.get(key)
-            if existing is None or fill.filled_quantity >= existing.filled_quantity:
+            if existing is None or (fill.filled_quantity or 0.0) >= (
+                existing.filled_quantity or 0.0
+            ):
                 folded[key] = KISFillRow.from_row(row) or fill
-        return [KISDomesticAdapter._fill_record(fill) for fill in folded.values()]
+        return [KISDomesticAdapter._fill_record(f) for f in folded.values() if f]
 
     @staticmethod
     def _fill_record(fill: KISFillRow) -> dict[str, Any]:
-        """접은 행 하나의 반환 dict(체결가는 금액/수량, 평균가, 주문가 순)."""
-        cum_qty = fill.filled_quantity
-        if cum_qty > 0 and fill.filled_amount > 0:
-            fill_price = fill.filled_amount / cum_qty
-        elif fill.avg_price > 0:
-            fill_price = fill.avg_price
-        else:
-            fill_price = fill.order_price
+        """접은 행 하나의 반환 dict. 체결이 있으면 체결가를 주문가로 메우지 않는다."""
+        cum_qty = fill.filled_quantity or 0.0
+        price = fill.fill_price
+        if cum_qty <= 0:
+            price = known_amount(fill.avg_price) or fill.order_price
         return {
             "order_id": fill.order_id,
             "symbol": fill.symbol,
             "side": "buy" if fill.side_code == "02" else "sell",
-            "quantity": fill.quantity,
+            "quantity": fill.quantity or 0.0,
             "filled_quantity": cum_qty,
-            "price": fill_price,
+            "price": price or 0.0,
             "status": "filled" if cum_qty > 0 else "pending",
             "timestamp": fill.order_date,
             "original_order_id": fill.original_order_id,
             "stop_price": fill.stop_price,
             "rejected_quantity": fill.rejected_quantity,
             "cancelled": fill.cancelled,
+            "unread": fill.unread,
+            "order_price": known_amount(fill.order_price),
         }
 
 

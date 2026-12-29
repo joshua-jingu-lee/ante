@@ -192,7 +192,7 @@ _CREATE_TABLE_RE = re.compile(
 )
 _CREATE_INDEX_RE = re.compile(
     r"CREATE\s+(UNIQUE\s+)?INDEX\s+IF\s+NOT\s+EXISTS\s+(\w+)\s+"
-    r"ON\s+(\w+)\s*\(([^)]+)\)\s*;",
+    r"ON\s+(\w+)\s*\(([^;]+)\)\s*;",
     re.IGNORECASE | re.DOTALL,
 )
 _REFERENCES_RE = re.compile(

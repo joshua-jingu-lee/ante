@@ -25,6 +25,7 @@ from ante.trade.position import PositionHistory
 from ante.trade.recorder import TradeRecorder
 from ante.trade.service import TradeService
 from ante.treasury import Treasury
+from tests.unit._fill_reports import apply_fill
 from tests.unit._treasury_amounts_rig import BOT, Rig
 from tests.unit.kis_overseas_wallet import Wallet
 from tests.unit.kis_overseas_wire import Reply
@@ -230,12 +231,13 @@ class CashRig(Rig):
     async def polled(self, order: str, total: int, average: float) -> None:
         """폴러가 본 누적과 그 평균을 실제 ``FillApplier`` 와 발행기로 반영한다."""
         applier, _ = await self._applier()
-        await applier.apply_cumulative(
+        await apply_fill(
+            applier,
             account_id=self.account,
             broker_order_id=f"bk-{order}",
             observed_cumulative=float(total),
             avg_price=average,
-            submitted_date="2026-12-27",
+            submitted_date="20261227",
         )
         await self._published()
 

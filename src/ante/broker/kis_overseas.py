@@ -690,6 +690,8 @@ def _history_record(row: KISOverseasOrderRow) -> dict[str, Any]:
         "status": "filled" if row.filled_quantity > 0 else "pending",
         "timestamp": row.order_date,
         "original_order_id": row.original_order_id,
+        "unread": ("price",) if row.filled_quantity > 0 >= row.price else (),
+        "order_price": row.order_price or None,
     }
 
 

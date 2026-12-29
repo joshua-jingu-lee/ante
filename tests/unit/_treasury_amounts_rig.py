@@ -140,7 +140,7 @@ class Rig:
             side=side,
             order_type="limit",
             ordered_qty=quantity,
-            submitted_date="2026-12-27",
+            submitted_date="20261227",
         )
 
     async def fill(

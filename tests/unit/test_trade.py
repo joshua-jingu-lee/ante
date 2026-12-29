@@ -28,6 +28,7 @@ from ante.trade.performance import PerformanceTracker
 from ante.trade.position import PositionHistory
 from ante.trade.recorder import TradeRecorder
 from ante.trade.service import TradeService
+from tests.unit._fill_reports import apply_fill
 
 SEOUL = ZoneInfo("Asia/Seoul")
 
@@ -132,7 +133,8 @@ async def _apply_fill(
             ordered_qty=ordered_qty if ordered_qty is not None else cumulative,
             submitted_date=submitted_date,
         )
-    return await applier.apply_cumulative(
+    return await apply_fill(
+        applier,
         account_id=account_id,
         broker_order_id=broker_order_id,
         observed_cumulative=cumulative,
