@@ -71,6 +71,7 @@ DEPARTURE_LABELS = {
 }
 STANDING_LABELS = {
     "LISTED": "목록에 있음",
+    "STOPPED": "보내기 앞의 기다림의 사이에 멈춤",
     "DELETING": "삭제로 감(멈춘 삭제 포함)",
     "ABSENT": "목록에 없음",
 }
@@ -183,6 +184,7 @@ def render(m: ModuleType) -> str:
         "게이트웨이(`src/ante/gateway/gateway.py`)가 봇 관리자의 목록에서 본 그 봇의 "
         "처지를 다시 묻는다. 「버린다」는 주문이면 `OrderFailedEvent`와 알림, "
         "정정이면 `OrderModifyRejectedEvent`로 끝나고 사유는 `bot_deleted`다. "
+        "기다림의 사이에 멈췄는지는 매수에만 묻는다. 그 사유는 `bot_stopped`다. "
         "취소는 묻지 않고 낸다.",
         "",
         _row(["나가는 것", *(_label(STANDING_LABELS, s) for s in m.Standing)]),

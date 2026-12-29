@@ -403,7 +403,9 @@ async def _not_ready(made: Ends) -> None:
 
 
 async def _deleted(made: Ends) -> None:
-    made.gateway._bot_gate = SimpleNamespace(refuses=lambda *_: True)
+    made.gateway._bot_gate = SimpleNamespace(
+        refuses=lambda *_: True, running=lambda _: None
+    )
 
 
 async def _tripped(made: Ends) -> None:

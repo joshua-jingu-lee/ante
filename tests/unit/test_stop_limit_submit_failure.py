@@ -94,8 +94,11 @@ def titles(made: Chain) -> list[str]:
 
 
 class Gate:
-    def refuses(self, bot_id: str, departure: str) -> bool:
+    def refuses(self, bot_id: str, departure: str, run: object = None) -> bool:
         return True
+
+    def running(self, bot_id: str) -> object:
+        return None
 
 
 async def _suspended(made: Chain) -> None:

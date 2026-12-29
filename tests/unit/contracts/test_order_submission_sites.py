@@ -120,6 +120,47 @@ def test_the_record_comes_before_the_account_gate() -> None:
     assert waits_between_the_gate_and_the_place(source) == []
 
 
+PLACE = [
+    "self._ask_bot_gate(submit.bot_id, 'submit', submit.run)",
+    "submit.handed = True",
+    "return await broker.place_order",
+]
+"""증권사를 부르는 자리의 끝의 세 문장. 매수가 기다린 사이에 봇이 멈췄는지의 물음과
+호출의 사이에 기다림이 없다. 앞에 기다림이 더해져도 이 자리가 덮는다."""
+
+
+def the_place(source: str) -> list[str]:
+    """``_place`` 의 끝의 세 문장(호출의 인자는 뺀다)."""
+    body = _function(source, "APIGateway._place").body
+    return [ast.unparse(s).split("(symbol=")[0] for s in body[-3:]]
+
+
+def run_is_read_before_any_wait(source: str) -> bool:
+    """매수의 실행을 적는 문장이 처리기의 첫 기다림의 앞이다."""
+    approved = _function(source, "APIGateway._on_order_approved")
+    [read] = [
+        node.lineno
+        for node in ast.walk(approved)
+        if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "submit.run"
+    ]
+    return read < _awaits(approved)[0].lineno
+
+
+def test_the_last_question_is_next_to_the_broker() -> None:
+    source = _sources()[_GATEWAY]
+    assert the_place(source) == PLACE
+    assert run_is_read_before_any_wait(source)
+
+
+def test_control_a_wait_after_the_question_or_a_late_read_is_found() -> None:
+    line = "        submit.handed = True\n"
+    slow = _changed(_GATEWAY, line, "        await asyncio.sleep(0)\n" + line)
+    assert the_place(slow[_GATEWAY]) != PLACE
+    read = '        if event.side == "buy" and self._bot_gate is not None:\n'
+    late = _changed(_GATEWAY, read, "        await asyncio.sleep(0)\n" + read)
+    assert not run_is_read_before_any_wait(late[_GATEWAY])
+
+
 def test_the_record_begins_and_ends_in_one_place() -> None:
     sources = _sources()
     assert {name: calls(sources, name) for name in CALLS} == CALLS

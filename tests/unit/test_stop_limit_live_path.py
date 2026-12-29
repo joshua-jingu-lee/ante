@@ -207,8 +207,11 @@ async def _not_ready(desk: Desk) -> None:
 
 async def _deleting(desk: Desk) -> None:
     class Gate:
-        def refuses(self, bot_id: str, departure: str) -> bool:
+        def refuses(self, bot_id: str, departure: str, run: object = None) -> bool:
             return True
+
+        def running(self, bot_id: str) -> object:
+            return None
 
     desk.gateway._bot_gate = Gate()
 

@@ -103,8 +103,11 @@ class FakeBroker:
 
 
 class BrokenGate:
-    def refuses(self, bot_id: str, departure: str) -> bool:
+    def refuses(self, bot_id: str, departure: str, run: object = None) -> bool:
         raise RuntimeError("관문의 가짜 결함")
+
+    def running(self, bot_id: str) -> object:
+        return None
 
 
 class Hold:
@@ -364,6 +367,9 @@ async def _stand(rig: GateRig, standing: Standing) -> None:
     await rig.seed(ORDER)
 
 
+STANDS = [s for s in Standing if s is not Standing.STOPPED]
+"""물을 때의 처지. 기다리는 사이에 멈춘 칸은 ``test_stop_windows.py`` 가 태운다."""
+
 ASK: dict[Departure, Callable[[GateRig], Awaitable[None]]] = {
     Departure.SUBMIT: GateRig.ask,
     Departure.MODIFY: GateRig.ask_modify,
@@ -385,18 +391,20 @@ def _went(rig: GateRig) -> dict[Departure, int]:
 
 
 EXPECTED = {
-    (what, standing): what is Departure.CANCEL or standing is Standing.LISTED
+    (what, standing): what is Departure.CANCEL
+    or standing is Standing.LISTED
+    or (what, standing) == (Departure.MODIFY, Standing.STOPPED)
     for what in Departure
     for standing in Standing
 }
 
 
 def test_the_table_has_every_pair_and_the_agreed_answers() -> None:
-    assert len(EXPECTED) == 9
+    assert len(EXPECTED) == 12
     assert {k: v is Answer.SEND for k, v in DEPARTURES.items()} == EXPECTED
 
 
-@pytest.mark.parametrize("standing", list(Standing))
+@pytest.mark.parametrize("standing", STANDS)
 @pytest.mark.parametrize("what", list(Departure))
 async def test_each_cell_through_the_gateway(
     rig: GateRig, what: Departure, standing: Standing
@@ -460,7 +468,7 @@ async def test_a_stopping_or_waiting_bot_is_not_refused(
     await rig.let_cancel_go()
 
 
-@pytest.mark.parametrize("standing", list(Standing))
+@pytest.mark.parametrize("standing", STANDS)
 async def test_a_stop_limit_follows_the_same_row(
     rig: GateRig, standing: Standing
 ) -> None:
@@ -488,7 +496,7 @@ async def test_a_refusal_is_a_warning_and_a_failure_is_an_error(
     assert levels == [logging.ERROR if broken else logging.WARNING]
 
 
-@pytest.mark.parametrize("standing", list(Standing))
+@pytest.mark.parametrize("standing", STANDS)
 async def test_an_approval_without_the_rules_is_refused_too(
     rig: GateRig, standing: Standing
 ) -> None:

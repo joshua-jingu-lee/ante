@@ -866,16 +866,23 @@ class BotManager:
         """목록에 있는 봇이 삭제 중이거나 삭제가 멈춘 상태인지 돌려준다."""
         return self._standing(bot_id) is Standing.DELETING
 
-    def refuses(self, bot_id: str, departure: str) -> bool:
-        """게이트웨이의 관문: 그 봇의 것을 내거나 등록하지 않아야 하면 참이다."""
-        return not departs(Departure(departure), self._standing(bot_id))
+    def refuses(self, bot_id: str, departure: str, run: object = None) -> bool:
+        """관문: 그 봇의 것을 내지 않아야 하면 참. ``run`` 이 멈췄는지도 본다."""
+        return not departs(Departure(departure), self._standing(bot_id, run))
 
-    def _standing(self, bot_id: str) -> Standing:
+    def running(self, bot_id: str) -> object:
+        """그 봇의 멈추지 않은 실행. 없으면 ``None`` 이다."""
+        run = getattr(self._bots.get(bot_id), "_run", None)
+        return None if run is None or run.stopped else run
+
+    def _standing(self, bot_id: str, run: object = None) -> Standing:
         """목록에서 본 그 봇의 처지."""
         bot = self._bots.get(bot_id)
         if bot is None:
             return Standing.ABSENT
-        return Standing.DELETING if bot.deleting else Standing.LISTED
+        if bot.deleting:
+            return Standing.DELETING
+        return Standing.STOPPED if getattr(run, "stopped", False) else Standing.LISTED
 
     def _get_bot(self, bot_id: str) -> Bot:
         """봇 조회. 없으면 예외."""

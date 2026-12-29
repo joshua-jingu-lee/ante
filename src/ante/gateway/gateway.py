@@ -53,6 +53,7 @@ logger = logging.getLogger(__name__)
 
 _NOTIFY_REASON_MAX = 200
 _BOT_DELETED_REASON = "bot_deleted"
+_BOT_STOPPED_REASON = "bot_stopped"
 _NOT_RECORDED = "submission_not_recorded"
 _NOT_RECORDED_REASON = "보내기 전에 제출을 적지 못해 매수를 내지 않았습니다"
 _TOLD_REASONS = frozenset(
@@ -85,8 +86,14 @@ _VIRTUAL_NOT_HANDLED_REASON = "virtual_order_not_handled"
 class BotGate(Protocol):
     """봇의 것이 증권사로 나가기 직전에 묻는 관문."""
 
-    def refuses(self, bot_id: str, departure: Literal["submit", "modify"]) -> bool:
-        """그 봇의 것을 내지 않아야 하면 참."""
+    def refuses(
+        self, bot_id: str, departure: Literal["submit", "modify"], run: object = None
+    ) -> bool:
+        """그 봇의 것을 내지 않아야 하면 참. ``run`` 을 주면 그 뒤에 멈췄는지도 본다."""
+        ...
+
+    def running(self, bot_id: str) -> object:
+        """그 봇의 멈추지 않은 실행."""
         ...
 
 
@@ -97,7 +104,7 @@ class _Submit:
     ``told`` 는 그 호출이 끝을 알리려고 낸 이벤트다. ``handed`` 는 증권사에 넘겼고
     ``answered`` 는 증권사가 답했다는 표지다. ``refused`` 는 증권사의 분명한 거부이고
     ``number`` 는 받은 주문번호, ``recorded`` 는 보내기 전에 적었다는 표지, ``closing``
-    은 제출의 기록을 끝내는 태스크다.
+    은 제출의 기록을 끝내는 태스크, ``run`` 은 매수가 기다리기 앞에 돌던 실행이다.
     """
 
     bot_id: str
@@ -109,6 +116,7 @@ class _Submit:
     number: str | None = None
     recorded: bool = False
     closing: asyncio.Task[None] | None = None
+    run: object = None
 
     @property
     def alive(self) -> bool:
@@ -167,7 +175,8 @@ def _clearly_refused(error: Exception) -> bool:
 
 def _refused(error: Exception) -> bool:
     """봇의 관문의 거부이면 참이다."""
-    return getattr(error, "error_code", "") == _BOT_DELETED_REASON
+    code = getattr(error, "error_code", "")
+    return code in (_BOT_DELETED_REASON, _BOT_STOPPED_REASON)
 
 
 def _drop_refused(ledger: ExitStack[bool | None], error: Exception) -> None:
@@ -338,11 +347,14 @@ class APIGateway:
             return None, True
 
     def _ask_bot_gate(
-        self, bot_id: str, departure: Literal["submit", "modify"]
+        self, bot_id: str, departure: Literal["submit", "modify"], run: object = None
     ) -> None:
         """그 봇의 것을 내지 않아야 하면 예외를 올린다 — 뒤에 기다림 없이 바로 낸다."""
-        if self._bot_gate is not None and self._bot_gate.refuses(bot_id, departure):
-            raise _api_error(_BOT_DELETED_REASON, _BOT_DELETED_REASON)
+        gate = self._bot_gate
+        if gate is not None and gate.refuses(bot_id, departure, run):
+            stopped = run is not None and not gate.refuses(bot_id, departure)
+            reason = _BOT_STOPPED_REASON if stopped else _BOT_DELETED_REASON
+            raise _api_error(reason, reason)
 
     @contextmanager
     def _submitting(self, submit: _Submit) -> Iterator[None]:
@@ -593,7 +605,7 @@ class APIGateway:
     ) -> str:
         """봇의 관문에 묻고 곧바로 증권사에 넘기는 하나뿐인 자리."""
         stop = {"stop_price": stop_price} if order_type == "stop_limit" else {}
-        self._ask_bot_gate(submit.bot_id, "submit")
+        self._ask_bot_gate(submit.bot_id, "submit", submit.run)
         submit.handed = True
         return await broker.place_order(
             symbol=symbol,
@@ -891,6 +903,8 @@ class APIGateway:
         if getattr(event, "_virtual_handled", False):
             ending.leave()
             return
+        if event.side == "buy" and self._bot_gate is not None:
+            submit.run = self._bot_gate.running(event.bot_id)
         if await self._skips_broker_submit(event):
             logger.warning(
                 "가상 실행기가 받지 않은 가상 계좌의 주문을 내지 않음: %s "
