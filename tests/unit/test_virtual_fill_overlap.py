@@ -299,7 +299,8 @@ async def test_budget_adds_up_after_a_kill_at_any_wait(
 ) -> None:
     """사슬이 기다리는 자리마다 프로세스가 죽어도 다음 기동 뒤 등식이 선다.
 
-    취소의 사슬에서 받는 것은 취소하는 테스트와 같다.
+    취소의 사슬에서 받는 것은 취소하는 테스트와 같다. 실전의 주문의 사슬은 적은 뒤
+    추적 기록이 생기기 앞에 죽으면 끝을 모르는 제출의 행이 남는다(#2998).
     """
     before = await prepare(boot, mode, chain, side)
     copy_files(before, tmp_path / "whole")
@@ -315,15 +316,19 @@ async def test_budget_adds_up_after_a_kill_at_any_wait(
     await stack.close()
     assert_passes(probe.sites, saves)
 
-    broken, late = {}, {}
+    broken, late, unknown = {}, {}, []
     for at in range(1, len(probe.sites) + 1):
         found = await restarted(boot, mode, str(at), chain)
         if chain == "cancel" and found == [uncovered("o1")]:
             late[at] = cancelled[at]
+        elif chain == "order" and found == [f"R10 {ACCOUNT}/{BOT}/o1: 모름 != 끝남"]:
+            unknown.append(at)
         elif found:
             broken[at] = found
     assert broken == {}, f"자리 {len(probe.sites)} 가운데 {len(broken)}"
     assert_late(late, chain)
+    assert bool(unknown) is ((mode, chain) == (LIVE, "order"))
+    assert unknown == list(range(min(unknown, default=0), max(unknown, default=-1) + 1))
 
 
 # ── 정지의 길마다: 실제 봇 관리자와 서버의 종료 ──

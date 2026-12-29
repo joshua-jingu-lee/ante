@@ -23,6 +23,7 @@ from typing import Any
 
 import pytest
 
+from ante.broker.exceptions import BrokerError
 from ante.eventbus.events import OrderCancelEvent
 from tests.unit._budget_overlap_rig import (
     ACCOUNT,
@@ -49,7 +50,7 @@ COST = PRICE * 1.00015
 
 
 async def _refuse(**_: Any) -> str:
-    raise RuntimeError("거절")
+    raise BrokerError("거절")
 
 
 class Pass:

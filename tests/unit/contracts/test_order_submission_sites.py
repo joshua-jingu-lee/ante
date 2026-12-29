@@ -3,7 +3,8 @@
 - 제출 기록의 표의 SQL은 한 파일에만 있다.
 - 적기는 계좌 관문의 앞이고, 적기를 부르는 자리와 끝내는 자리는 하나씩이다.
 - 계좌 관문을 지난 뒤 증권사를 부르기까지 기다림이 없다.
-- 끝내기는 처리기의 ``finally`` 에 있어 어느 길로 나가도 지난다.
+- 끝내기는 처리기의 ``finally`` 에서 띄워 어느 길로 나가도 지난다. 기다리는 자리는 끝을
+  낸 처리기와, 끝을 대신 내는 ``_refuse_order`` 의 ``finally`` 다.
 - 게이트웨이를 만드는 하나뿐인 자리가 추적기를 준다.
 """
 
@@ -32,9 +33,8 @@ PREPARE = ["acquire", "_get_broker", "_record_submission", "_readiness_gate"]
 CALLS = {
     "record_submission": [(_GATEWAY, "APIGateway._record_submission")],
     "_record_submission": [(_GATEWAY, "APIGateway._prepare_submit")],
-    "_close_submission": [(_GATEWAY, "APIGateway._on_order_approved")],
     "record": [(TRACKER, "OrderTracker.record_submission")],
-    "close": [(_GATEWAY, "APIGateway._close_submission")],
+    "close": [(_GATEWAY, "APIGateway._start_closing")],
     "settle": [(TRACKER, "OrderTracker.open.write")],
     "tracked": [(TRACKER, "OrderTracker.open.mirror")],
 }
@@ -78,14 +78,24 @@ def waits_between_the_gate_and_the_place(source: str) -> list[str]:
     return names[first + 1 : names.index("_place")]
 
 
+CLOSED = [
+    "self._start_closing(event, submit)",
+    "if ending.over:\n    await self._finish_closing(event, submit)",
+]
+WAITED = ["await self._finish_closing(event, submit)"]
+
+
+def _finally(stmt: ast.stmt) -> list[str]:
+    """그 문장이 ``try`` 이면 ``finally`` 의 문장들."""
+    return [ast.unparse(s) for s in getattr(stmt, "finalbody", [])]
+
+
 def closed_in_finally(source: str) -> bool:
-    """처리기의 마지막 ``with`` 안의 ``try`` 의 ``finally`` 가 끝내기 하나다."""
+    """처리기의 마지막 ``with`` 안의 ``try`` 와 ``_refuse_order`` 의 ``finally``."""
     last = _function(source, "APIGateway._on_order_approved").body[-1]
     assert isinstance(last, ast.With)
-    inner = last.body[-1]
-    return isinstance(inner, ast.Try) and [ast.unparse(s) for s in inner.finalbody] == [
-        "await self._close_submission(event, submit)"
-    ]
+    refuse = _function(source, "APIGateway._refuse_order").body[-1]
+    return (_finally(last.body[-1]), _finally(refuse)) == (CLOSED, WAITED)
 
 
 def given_trackers(sources: dict[str, str]) -> list[str]:
@@ -142,13 +152,12 @@ def test_control_a_record_after_the_gate_or_a_wait_is_found() -> None:
 
 
 def test_control_an_end_outside_finally_or_a_second_one_is_found() -> None:
-    end = "            finally:\n                await self._close_submission("
-    moved = _changed(
-        _GATEWAY,
-        end,
-        "            else:\n                await self._close_submission(",
-    )
+    end = "            finally:\n                self._start_closing(event, submit)\n"
+    moved = _changed(_GATEWAY, end, end.replace("finally", "else"))
     assert not closed_in_finally(moved[_GATEWAY])
+    wait = "        finally:\n            await self._finish_closing(event, submit)\n"
+    unwaited = _changed(_GATEWAY, wait, "        finally:\n            pass\n")
+    assert not closed_in_finally(unwaited[_GATEWAY])
     sources = _sources()
     sources[_MAIN] += "\n\nasync def _p(t):\n    await t.submissions.close('o')\n"
     assert calls(sources, "close") != CALLS["close"]
