@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from typing import TYPE_CHECKING, Any
 
 from ante.core.fill_report import sent_symbol
@@ -34,14 +34,19 @@ def _compared(
     return named if received_only else named | set(internal)
 
 
-def _spelled_as_held(
-    rows: list[dict[str, Any]], held: Iterable[str]
+def _as_held(
+    rows: list[dict[str, Any]], held: Collection[str], received_only: bool
 ) -> list[dict[str, Any]]:
-    """같은 종목이면 장부의 표기로 바꾼 보유의 행(견주는 꼴은 ``sent_symbol``)."""
+    """장부의 표기로 바꾼 보유의 행. 끊긴 목록이면 두 표기로 있는 종목은 뺀다."""
     names = {sent_symbol(name): name for name in sorted(held, key=len)}
+    spare = set(held) - set(names.values()) if received_only else set()
+    several = {sent_symbol(name) for name in spare}
+    if several:
+        logger.warning("장부에 두 표기로 있어 끊긴 보유와 견주지 않음: %s", several)
     return [
         {**row, "symbol": names.get(sent_symbol(row["symbol"]), row["symbol"])}
         for row in rows
+        if sent_symbol(row["symbol"]) not in several
     ]
 
 
@@ -122,7 +127,7 @@ class PositionReconciler:
             if p.quantity > 0
         }
 
-        broker_positions = _spelled_as_held(broker_positions, internal_map)
+        broker_positions = _as_held(broker_positions, internal_map, received_only)
         broker_map: dict[str, dict[str, float]] = {
             p["symbol"]: {
                 "quantity": p["quantity"],
@@ -338,7 +343,7 @@ class PositionReconciler:
                     internal_totals.get(p.symbol, 0.0) + p.quantity
                 )
 
-        broker_positions = _spelled_as_held(broker_positions, internal_totals)
+        broker_positions = _as_held(broker_positions, internal_totals, received_only)
         broker_totals: dict[str, float] = {}
         for bp in broker_positions:
             qty = float(bp.get("quantity", 0.0))

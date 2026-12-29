@@ -408,8 +408,10 @@ RECONCILED = {
     ],
     (TRACKER, f"{TRACKED}._may_fill"): ["sent_symbol(o.symbol)", "sent_symbol(symbol)"],
     ("broker/models.py", "one_row_each"): ["sent_symbol(row['symbol'])"],
-    ("trade/reconciler.py", "_spelled_as_held"): [
+    ("trade/reconciler.py", "_as_held"): [
         "sent_symbol(name)",
+        "sent_symbol(name)",
+        "sent_symbol(row['symbol'])",
         "sent_symbol(row['symbol'])",
     ],
 }
