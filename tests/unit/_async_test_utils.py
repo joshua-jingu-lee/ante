@@ -57,6 +57,18 @@ async def until(
         await _real_sleep(0.001)
 
 
+async def hooks_done(owner: Any) -> None:
+    """봇(이나 관리자의 모든 봇)의 훅의 줄이 비기를 기다린다.
+
+    남이 낸 이벤트의 훅은 그 발행이 끝난 뒤에 돌 수 있다(#3983).
+    """
+    bots = [owner]
+    if hasattr(owner, "_executors"):
+        bots = [e._bot for e in (*owner._executors.values(), *owner._retired)]
+    lines = [line for bot in bots for line in (bot._fill_line, bot._update_line)]
+    await until(lambda: not any(line._works for line in lines), "훅의 줄이 빔")
+
+
 def _source(condition: Callable[[], object]) -> str:
     try:
         return " ".join(inspect.getsource(condition).split())

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
@@ -40,7 +41,7 @@ from ante.eventbus.events import (
     OrderRequestEvent,
 )
 from ante.strategy import Signal, Strategy, StrategyMeta
-from tests.unit._async_test_utils import until
+from tests.unit._async_test_utils import hooks_done, until
 from tests.unit._bot_supervisor_fakes import hold_drop, wait_closing
 from tests.unit.test_bot_manager_supervised import ACCT, BOT, COOLDOWN, Keys, Rig, fill
 
@@ -198,7 +199,9 @@ class Probe(Strategy):
 
     async def on_fill(self, fill: dict[str, Any]) -> list[Signal]:
         SCRIPT.fill_entered.set()
-        await SCRIPT.fill_gate.wait()
+        while not SCRIPT.fill_gate.is_set():
+            with contextlib.suppress(asyncio.CancelledError):
+                await SCRIPT.fill_gate.wait()
         SCRIPT.hook()
         self.ctx.cancel_order(CANCEL_ID, "콜백의 취소")
         self.ctx.modify_order(MODIFY_ID, price=1.0, reason="콜백의 정정")
@@ -319,6 +322,7 @@ class Drive:
         SCRIPT.fill_gate.set()
         SCRIPT.data_gate.set()
         await asyncio.wait_for(asyncio.gather(*armed), 5.0)
+        await hooks_done(self.rig.manager)
         self.at_release = (_cancels(self.rig), _modifies(self.rig))
 
     async def fresh_data(self) -> None:
@@ -917,6 +921,7 @@ async def test_actions_put_off_the_callback_task_raise_nothing_and_are_kept(
     await rig.create(Paths)
     await rig.start()
     await asyncio.wait_for(rig.bus.publish(fill()), 5.0)
+    await hooks_done(rig.manager)
     assert [e.reason for e in rig.of(OrderRequestEvent)] == ["follow"]
     await drive.step()
     assert _cancels(rig) == [f"c-{path}"]

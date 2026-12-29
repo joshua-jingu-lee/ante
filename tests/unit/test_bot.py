@@ -42,7 +42,7 @@ from ante.strategy import (
     StrategyContext,
     StrategyMeta,
 )
-from tests.unit._async_test_utils import until
+from tests.unit._async_test_utils import hooks_done, until
 from tests.unit._bot_supervisor_fakes import ParkedClock, stop_all_waiting
 from tests.unit.test_bot_restore import _ContextFactory, _register
 
@@ -427,6 +427,7 @@ class TestBot:
 
         # 체결 이벤트 전달
         await eventbus.publish(_filled("bot1", "fill_react_v1.0.0"))
+        await hooks_done(new_path.manager)
 
         assert len(received) == 1
         assert received[0].side == "sell"
@@ -463,6 +464,7 @@ class TestBot:
         event = _filled("bot1", "fill_react_v1.0.0", dedup_key="ord1:10.0")
         await eventbus.publish(event)
         await eventbus.publish(event)
+        await hooks_done(new_path.manager)
 
         # 재전달은 억제 — follow-up 1회만.
         assert len(received) == 1
@@ -483,6 +485,7 @@ class TestBot:
         event = _filled("bot1", "fill_react_v1.0.0", dedup_key="")
         await eventbus.publish(event)
         await eventbus.publish(event)
+        await hooks_done(new_path.manager)
 
         assert len(received) == 2
 
@@ -511,6 +514,7 @@ class TestBot:
         await new_path.run(config, CaptureStrategy, ctx)
 
         await eventbus.publish(_filled("bot1", "cap_v1.0.0", dedup_key="ord1:10.0"))
+        await hooks_done(new_path.manager)
 
         assert len(captured_fills) == 1
         assert captured_fills[0]["fill_dedup_key"] == "ord1:10.0"
@@ -545,6 +549,7 @@ class TestBot:
                 account_id="acc-test",
             )
         )
+        await hooks_done(new_path.manager)
 
         assert len(updates) == 1
         assert updates[0]["status"] == "rejected"
@@ -583,6 +588,7 @@ class TestBot:
                 account_id="acc-test",
             )
         )
+        await hooks_done(new_path.manager)
 
         assert len(updates) == 1
         assert updates[0]["status"] == "cancel_failed"
@@ -3035,6 +3041,7 @@ class TestBotOrderGateAfterStop:
             ),
             timeout=5.0,
         )
+        await hooks_done(bot)
 
         assert [(e.side, e.reason) for e, _ in orders] == [
             ("sell", "stop loss after fill")

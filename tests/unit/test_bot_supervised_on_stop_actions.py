@@ -21,7 +21,7 @@ from ante.eventbus.events import (
     OrderRequestEvent,
 )
 from ante.strategy import Signal
-from tests.unit._async_test_utils import until
+from tests.unit._async_test_utils import hooks_done, until
 from tests.unit.test_bot_manager_supervised import (
     ACCT,
     BOT,
@@ -526,6 +526,7 @@ async def test_fill_reaches_the_instance_that_got_on_stop(
     assert bot.strategy is expected
     assert cls.stopped == cls.made
     await asyncio.wait_for(rig.bus.publish(fill()), 5)
+    await hooks_done(rig.manager)
     assert cls.filled == [expected]
     assert _follow_ups(rig) == [(BOT, "sell", "follow")]
     if cell == "start_failed_idle":
@@ -550,6 +551,7 @@ async def test_fill_while_stopping_reaches_the_instance_that_got_on_stop(
     assert rig.sup().state.stage is Stage.STOPPING
     assert cls.stopped == cls.made
     await asyncio.wait_for(rig.bus.publish(fill()), 5)
+    await hooks_done(rig.manager)
     assert cls.filled == cls.made
     assert _follow_ups(rig) == [(BOT, "sell", "follow")]
     rig.cancel_gate.set()
@@ -564,11 +566,16 @@ async def test_follow_up_after_on_stop_is_dropped_until_the_stop_is_handled(
     await rig.start()
     await asyncio.wait_for(rig.manager.stop_bot(BOT), 5)
     handled = rig.sup().handled
+    bot = rig.manager._bots[BOT]
+    blocked, bot._blocked = bot._blocked, lambda: True
     rig.sup().put(Intent(Desired.STOP, IntentReason.COMMAND, None))
     await asyncio.wait_for(rig.bus.publish(fill()), 5)
+    await hooks_done(rig.manager)
+    bot._blocked = blocked
     assert cls.filled == cls.made
     assert _follow_ups(rig) == []
     await until(lambda: rig.sup().handled == handled + 1)
     await asyncio.wait_for(rig.bus.publish(fill()), 5)
+    await hooks_done(rig.manager)
     assert cls.filled == cls.made * 2
     assert _follow_ups(rig) == [(BOT, "sell", "follow")]

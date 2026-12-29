@@ -38,7 +38,7 @@ from ante.gateway import APIGateway, RateLimitConfig
 from ante.main import _subscribe_order_tracker
 from ante.rule.engine import RuleEngine
 from ante.strategy import Signal
-from tests.unit._async_test_utils import until
+from tests.unit._async_test_utils import hooks_done, until
 from tests.unit._readiness_gate_helpers import ready_registry
 from tests.unit.test_bot_manager_supervised import (
     ACCT,
@@ -244,6 +244,7 @@ class GateRig(Rig):
 
     async def drain(self) -> None:
         await asyncio.wait_for(asyncio.gather(*self.tasks), QUICK)
+        await hooks_done(self.manager)
 
     async def ask(self, bot_id: str = BOT, side: str = "sell", **kw: Any) -> None:
         price = 1_000.0 if side == "buy" else None
