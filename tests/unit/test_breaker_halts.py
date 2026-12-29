@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,7 @@ from ante.bot.leftover_orders import INTERVAL_SECONDS
 from tests.unit._halt_lanes import (
     CLOSED,
     CUT,
+    FULL,
     HALF,
     HALTS,
     OK,
@@ -53,10 +55,10 @@ BLOCKED = {
     ("account", THREE): (13, 13),
     ("kill", THREE): (13, 13),
     (STRATEGY, THREE): (13, 0),
-    ("stop", MANY): (14, 10),
-    ("delete", MANY): (1, 1),
-    ("account", MANY): (18, 18),
-    (STRATEGY, MANY): (14, 0),
+    ("stop", MANY): (6, 4),
+    ("delete", MANY): (0, 0),
+    ("account", MANY): (8, 8),
+    (STRATEGY, MANY): (6, 0),
 }
 "새로 막힌 취소와, 그 때문에 전보다 60초 넘게 늦게 거둔 주문의 수. 늘면 붉다."
 STRATEGY_BLOCKED = {
@@ -79,13 +81,22 @@ CUT_OFF = pytest.mark.deadline_fact("cap", "종료의 상한이 정지의 취소
 
 
 def test_the_baseline_has_every_cell() -> None:
-    assert sorted(BEFORE) == sorted(grid.name for grid in grids())
+    assert sorted(BEFORE) == sorted(g.name for g in grids() if not g.torn)
 
 
 def _part(grid: Grid, small: set[str]) -> str:
     if grid.name in small:
         return THREE
     return MANY if any(bot for *_, bot in grid.orders) else ONE
+
+
+def _slots(grid: Grid) -> float:
+    """처음 나간 때가 다를 수 있는 만큼. 다른 줄이 하나씩 먼저 서는 차례의 몫이다.
+
+    창 하나에 셋이 나가므로 봇이 둘까지면 한 자리, 넷이면 세 자리다.
+    """
+    others = 2 * grid.bots - 1
+    return 1.15 * max(1, math.ceil(others / 3)) + 0.1
 
 
 def _ago(grid: Grid) -> float:
@@ -102,7 +113,7 @@ async def test_no_cancel_is_lost_or_late_but_the_named(
     cells = {
         g.name: g
         for g in grids()
-        if g.how == how and g.shut_at is None and _part(g, small) == part
+        if g.how == how and g.shut_at is None and not g.torn and _part(g, small) == part
     }
     blocked: list[str] = []
     much_later = 0
@@ -128,7 +139,7 @@ async def test_no_cancel_is_lost_or_late_but_the_named(
             if was is None:
                 continue
             if now is not None:
-                assert now - was <= SLOT, (name, index, was, now)
+                assert now - was <= _slots(grid), (name, index, was, now)
                 continue
             blocked.append(name)
             if grid.breaker is CLOSED:
@@ -141,6 +152,33 @@ async def test_no_cancel_is_lost_or_late_but_the_named(
     if (how, part) == (STRATEGY, THREE):
         names = {n.partition(" | ")[2] for n in blocked}
         assert names == STRATEGY_BLOCKED
+
+
+@LATE
+@pytest.mark.parametrize("how", FULL)
+async def test_every_order_ends_whichever_bot_takes_the_recovered_breaker(
+    tmp_path: Path, how: str
+) -> None:
+    """차례에 따라 막히는 주문이 바뀌는 칸. 어느 쪽이든 두 회차 안에 끝난다.
+
+    전략의 것은 나가거나, 나가지 않고 차단을 말하는 통보를 한 번 받는다.
+    """
+    cells = {g.name: g for g in grids() if g.how == how and g.torn}
+    assert len(cells) == 50
+    for name, seen in (await measure(tmp_path, list(cells.values()))).items():
+        grid = cells[name]
+        for index, (_, answer, _) in enumerate(grid.orders):
+            if answer != OK:
+                continue
+            done = seen.done[index]
+            if how == STRATEGY:
+                told = [reason.startswith(OPENED) for reason in seen.told[index]]
+                assert (done is None, told) in ((False, []), (True, [True])), name
+                continue
+            assert done is not None, name
+            opened = [-_ago(grid), *seen.opened]
+            ready = max(seen.ended, *(at + RECOVERY for at in opened))
+            assert sum(ready < at <= done for at in seen.rounds) <= 2, name
 
 
 @LATE

@@ -52,7 +52,7 @@ OK, REFUSED, COLD, CUT, SILENT = "ok", "refused", "cold", "cut", "silent"
 """그 주문의 취소가 받는 답. 거부는 등록되지 않은 코드이고 ``cold`` 는 HTTP 500에
 붙은 것이다. 답이 없으면 10초가 간다."""
 UNREACHED = (CUT, SILENT)
-CLOSED, HALF = None, "half"
+CLOSED, HALF, NEARLY = None, "half", 58.0
 "차단기의 처음. 수를 주면 그 초만큼 앞에 열렸다."
 BACK, HORIZON = 100.0, 260.0
 "정지 뒤 증권사가 모든 취소를 받기 시작하는 때와, 보기를 멈추는 때."
@@ -373,6 +373,19 @@ class Grid:
         return f"{self.how} | {self.breaker} | {shown}{shut}"
 
     @property
+    def bots(self) -> int:
+        return 1 + max(bot for *_, bot in self.orders)
+
+    @property
+    def torn(self) -> bool:
+        """봇이 여럿이고 차단기가 첫 취소들이 몰리는 2초 안에 회복되는 칸.
+
+        회복된 자리를 어느 봇의 취소가 잡는지가 DB의 답의 차례로 갈려, 같은 칸에서도
+        막히는 주문이 바뀐다. 고치기 전의 소스도 그렇다. 그래서 때를 얼리지 않는다.
+        """
+        return self.bots > 1 and self.breaker == NEARLY
+
+    @property
     def reached(self) -> bool:
         """답이 없거나 끊긴 취소가 없는 칸."""
         return not any(answer in UNREACHED for _, answer, _ in self.orders)
@@ -440,7 +453,7 @@ def grids() -> list[Grid]:
         *dead((1,), (1, 3), (55.0, HALF)),
         *dead((2,), (1, 3), (CLOSED, 40.0)),
         *dead((4,), (1, 2), (CLOSED,)),
-        *dead((2,), (1, 3), (58.0,)),
+        *dead((2,), (1, 3), (NEARLY,)),
     ]
     return list({cell.name: cell for cell in cells}.values())
 
@@ -464,7 +477,7 @@ async def measure(path: Path, cells: list[Grid]) -> dict[str, Seen]:
 
 async def _write(target: Path) -> None:
     with tempfile.TemporaryDirectory() as made:
-        seen = await measure(Path(made), grids())
+        seen = await measure(Path(made), [g for g in grids() if not g.torn])
     rows = []
     for name, s in seen.items():
         times = json.dumps([s.first, s.done], separators=(",", ":"))
