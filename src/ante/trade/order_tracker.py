@@ -20,6 +20,7 @@ from ante.core.fill_report import (
     PriceBasis,
     UnfitFill,
     order_number_key,
+    sent_symbol,
 )
 from ante.core.time import UnreadableTimezoneError, business_date
 from ante.core.uncancelled import run_to_end
@@ -27,6 +28,7 @@ from ante.trade.order_numbers import FoldedFills, NumberRow, fold_fills, living_
 from ante.trade.order_submissions import OrderSubmissions, Submission
 
 if TYPE_CHECKING:
+    from ante.broker.exceptions import IncompleteListError
     from ante.broker.models import LivingAnswer
     from ante.core.database import Database
     from ante.eventbus.events import (
@@ -319,6 +321,14 @@ class _Judged:
     used: bool = True
 
 
+class FillDoubt(StrEnum):
+    """그 종목의 체결을 다 반영했다고 말할 수 없는 까닭. 대사의 사유로 쓴다."""
+
+    HELD = "체결의 통보가 보류돼 보정하지 않음"
+    NAMELESS = "주문번호 없는 체결이 있어 보정하지 않음"
+    UNSEEN = "기동 뒤 체결 내역을 다 읽지 못해 보정하지 않음"
+
+
 async def _never(_: str) -> bool:
     """환수를 물을 곳이 없으면 환수한 봇이 없는 것으로 본다."""
     return False
@@ -353,6 +363,11 @@ class OrderTracker:
         self._modifying: set[str] = set()
         self._unknown_since: dict[str, float] = {}
         self._old_answers: dict[str, str] = {}
+        self._history_since: dict[str, str] = {}
+        self._history_whole: set[str] = set()
+        self._history_seen: set[str] = set()
+        self._nameless: dict[str, set[str]] = {}
+        self._list_cut: set[str] = set()
         self._held: dict[str, dict[str, HeldFill]] = {}
         self._unlooked: dict[str, OrderTrackerRecord] = {}
         self._stuck: dict[str, dict[str, str]] = {}
@@ -1134,6 +1149,8 @@ class OrderTracker:
         bot_id: str,
         symbol: str,
         side: str,
+        *,
+        without_past_buys: bool = False,
     ) -> list[OrderTrackerRecord]:
         """``(account_id, bot_id, symbol, side)`` 의 non-terminal 주문.
 
@@ -1143,17 +1160,81 @@ class OrderTracker:
         이 범위에 든다. terminal(filled/expired/cancelled/...) 주문은 제외되어,
         주문 해소 후 잔여 broker 초과분이 외부 거래로 재검출되게 한다(R2-1 bounded
         known-limitation). 상세: ``docs/specs/trade/03-07-position-reconciler.md``.
+        ``without_past_buys`` 면 끊긴 목록으로 만료가 쉬는 동안 지난 날의 매수를 뺀다.
         """
         validated = require_account_id(
             account_id, context="order_tracker.get_open_orders_for"
         )
         placeholders = ", ".join("?" for _ in OPEN_STATUSES)
-        return await self._records(
+        found = await self._records(
             f"""WHERE account_id = ? AND bot_id = ? AND symbol = ? AND side = ?
                    AND status IN ({placeholders})
                  ORDER BY submitted_at""",
             (validated, bot_id, symbol, side, *sorted(OPEN_STATUSES)),
         )
+        if side != "buy" or not without_past_buys or validated not in self._list_cut:
+            return found
+        return [order for order in found if not self.is_past_day(order)]
+
+    def asking_history(self, account_id: str, since: str) -> None:
+        """``since`` 부터의 이력을 묻는다. 모두 반영할 때까지 온전하지 않은 것이다."""
+        self._history_since[account_id] = since
+        self._history_whole.discard(account_id)
+
+    def history_applied(self, account_id: str) -> None:
+        """끝까지 온 이력의 체결을 모두 반영했다(물을 주문이 없는 폴도 같다)."""
+        self._history_whole.add(account_id)
+        self._history_seen.add(account_id)
+        self._nameless.pop(account_id, None)
+
+    def list_cut(self, account_id: str, error: IncompleteListError | None) -> None:
+        """폴이 끊긴 목록을 받아 만료가 쉰다. 연속 키가 깨진 응답은 세지 않는다."""
+        if error is None:
+            return
+        self._nameless.setdefault(account_id, set()).update(error.nameless)
+        if not error.cursor_broken:
+            self._list_cut.add(account_id)
+
+    def expiry_done(self, account_id: str) -> None:
+        """만료까지 마친 폴. 끊긴 목록의 기억을 지운다."""
+        self._list_cut.discard(account_id)
+
+    async def sell_may_fill(self, account_id: str, bot_id: str, symbol: str) -> bool:
+        """그 봇의 그 종목에 더 체결될 수 있는 매도가 있는지. 온전한 이력 뒤면 없다."""
+        if account_id in self._history_whole:
+            return False
+        found = await self._may_fill(account_id, symbol)
+        return any(o.bot_id == bot_id and o.side == "sell" for o in found)
+
+    async def _may_fill(self, account_id: str, symbol: str) -> list[OrderTrackerRecord]:
+        """마지막 이력의 시작일부터의 주문 가운데 다 체결되지 않은 것(끝난 것도)."""
+        found = await self._records(
+            """WHERE account_id = ?1 AND recorded_filled_qty < ordered_qty
+                   AND (submitted_date >= ?2 OR EXISTS (
+                        SELECT 1 FROM order_broker_numbers m
+                         WHERE m.order_id = t.order_id AND m.number_date >= ?2))""",
+            (account_id, self._history_since.get(account_id, "")),
+        )
+        return [o for o in found if sent_symbol(o.symbol) == sent_symbol(symbol)]
+
+    def known_doubt(self, account_id: str, symbol: str) -> FillDoubt | None:
+        """``fill_doubt`` 의 까닭 가운데 메모리만 읽고 기다림 없이 답하는 것."""
+        held = {sent_symbol(h.record.symbol) for h in self.held_fills(account_id)}
+        if sent_symbol(symbol) in held:
+            return FillDoubt.HELD
+        nameless = self._nameless.get(account_id, ())
+        named = {sent_symbol(name.strip()).upper() for name in nameless}
+        doubtful = named & {"", sent_symbol(symbol).upper()}
+        return FillDoubt.NAMELESS if doubtful else None
+
+    async def fill_doubt(self, account_id: str, symbol: str) -> FillDoubt | None:
+        """그 계좌의 그 종목의 체결을 다 반영했다고 말할 수 없는 까닭(trade/03-07)."""
+        if (known := self.known_doubt(account_id, symbol)) is not None:
+            return known
+        asked = self._history_since.keys() - self._history_seen
+        if account_id in asked and await self._may_fill(account_id, symbol):
+            return FillDoubt.UNSEEN
+        return None
 
     async def orders_by_number(
         self, account_id: str, number: str

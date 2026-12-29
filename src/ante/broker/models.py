@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
-from ante.core.fill_report import order_number_key
+from ante.broker.exceptions import APIError
+from ante.core.fill_report import order_number_key, sent_symbol
 from ante.core.price import is_valid_price
 
 
@@ -81,3 +83,26 @@ def traced_numbers(number: str, originals: dict[str, str]) -> Sequence[str]:
         chain.append(before)
         seen.add(order_number_key(before))
     return chain
+
+
+def without_repeats(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """종목과 수량과 평단이 같은 행의 되풀이를 뒤의 것 하나로 센 보유의 목록."""
+    return list({(sent_symbol(r["symbol"]), *_held(r)): r for r in rows}.values())
+
+
+def one_row_each(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """보유의 목록을 종목마다 한 행으로 만든다(규칙은 broker-adapter/15).
+
+    되풀이가 아닌데 두 번 온 종목은 어느 것이 전부인지 모르므로 ``APIError`` 다.
+    """
+    kept, seen = without_repeats(rows), set()
+    for row in kept:
+        if sent_symbol(row["symbol"]) in seen:
+            raise APIError(f"보유의 한 종목이 다른 값으로 두 번 왔다: {row['symbol']}")
+        seen.add(sent_symbol(row["symbol"]))
+    return kept
+
+
+def _held(row: dict[str, Any]) -> tuple[Any, Any]:
+    """대사가 쓰는 수량과 평단."""
+    return row["quantity"], row.get("avg_price", 0.0)

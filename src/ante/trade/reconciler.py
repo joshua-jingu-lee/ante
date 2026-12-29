@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Collection, Iterable
+from functools import partial
 from typing import TYPE_CHECKING, Any
+
+from ante.core.fill_report import sent_symbol
 
 if TYPE_CHECKING:
     from ante.account.service import AccountService
     from ante.eventbus.bus import EventBus
     from ante.instrument.service import InstrumentService
-    from ante.trade.order_tracker import OrderTracker
+    from ante.trade.order_tracker import OrderTracker, OrderTrackerRecord
     from ante.trade.service import TradeService
 
 logger = logging.getLogger(__name__)
@@ -20,6 +24,31 @@ REASON_EXTERNAL_BUY = "외부 매수"
 REASON_QTY_MISMATCH = "수량 불일치"
 REASON_SELF_SUBMITTED = "ante 미반영 체결"
 REASON_UNATTRIBUTED_HOLDING = "미귀속 보유"
+REASON_SELL_UNCONFIRMED = "자기 매도의 체결을 다 확인하지 못해 보정하지 않음"
+
+
+def _compared(
+    internal: Iterable[str], rows: list[dict[str, Any]], *, received_only: bool
+) -> set[str]:
+    """견줄 종목. 끝까지 오지 않은 목록이면 받은 행에 있는 종목뿐이다."""
+    named = {row["symbol"] for row in rows}
+    return named if received_only else named | set(internal)
+
+
+def _as_held(
+    rows: list[dict[str, Any]], held: Collection[str], received_only: bool
+) -> list[dict[str, Any]]:
+    """장부의 표기로 바꾼 보유의 행. 끊긴 목록이면 두 표기로 있는 종목은 뺀다."""
+    names = {sent_symbol(name): name for name in sorted(held, key=len)}
+    spare = set(held) - set(names.values()) if received_only else set()
+    several = {sent_symbol(name) for name in spare}
+    if several:
+        logger.warning("장부에 두 표기로 있어 끊긴 보유와 견주지 않음: %s", several)
+    return [
+        {**row, "symbol": names.get(sent_symbol(row["symbol"]), row["symbol"])}
+        for row in rows
+        if sent_symbol(row["symbol"]) not in several
+    ]
 
 
 class PositionReconciler:
@@ -66,6 +95,7 @@ class PositionReconciler:
         account_id: str,
         skip_external_buy: bool = False,
         dry_run: bool = False,
+        received_only: bool = False,
     ) -> list[dict[str, Any]]:
         """포지션을 대조해 보정. 실제로 적용한 보정만 반환(감지만·dry-run·건너뜀 제외).
 
@@ -75,6 +105,7 @@ class PositionReconciler:
                 성공하지 못한 계좌에서, 미복구 ante 체결을 "외부 매수" 로
                 오분류하는 것을 막기 위한 barrier 안전장치다.
                 다른 분류(외부 청산·일부 매도)는 영향받지 않는다.
+            received_only: 끝까지 오지 않은 보유다. 받은 행에 있는 종목만 견준다.
         """
         from ante.account.scoping import require_account_id
         from ante.eventbus.events import (
@@ -97,6 +128,7 @@ class PositionReconciler:
             if p.quantity > 0
         }
 
+        broker_positions = _as_held(broker_positions, internal_map, received_only)
         broker_map: dict[str, dict[str, float]] = {
             p["symbol"]: {
                 "quantity": p["quantity"],
@@ -107,10 +139,12 @@ class PositionReconciler:
         }
 
         corrections: list[dict[str, Any]] = []
+        tracker = self._order_tracker
+        known = tracker.known_doubt if tracker is not None else lambda *_: None
 
-        all_symbols = set(internal_map.keys()) | set(broker_map.keys())
-
-        for symbol in all_symbols:
+        for symbol in _compared(
+            internal_map, broker_positions, received_only=received_only
+        ):
             i_qty = internal_map.get(symbol, {}).get("quantity", 0.0)
             b_qty = broker_map.get(symbol, {}).get("quantity", 0.0)
             b_avg = broker_map.get(symbol, {}).get("avg_price", 0.0)
@@ -141,6 +175,11 @@ class PositionReconciler:
                     reason = REASON_EXTERNAL_LIQUIDATION
                 else:
                     reason = REASON_EXTERNAL_PARTIAL_SELL
+                if received_only and await self._sell_may_fill(
+                    bot_id=bot_id, account_id=account_id, symbol=symbol
+                ):
+                    reason = REASON_SELL_UNCONFIRMED
+                    is_detect_only = True
             elif b_qty > i_qty:
                 if await self._is_self_submitted_fill(
                     bot_id=bot_id,
@@ -171,6 +210,12 @@ class PositionReconciler:
             else:
                 reason = REASON_QTY_MISMATCH
 
+            doubt = None
+            if tracker is not None and not is_detect_only:
+                doubt = await tracker.fill_doubt(account_id, symbol)
+            if doubt is not None:
+                reason, is_external_buy = doubt.value, False
+
             if is_external_buy and skip_external_buy:
                 logger.warning(
                     "포지션 불일치 [%s] %s: 내부=%.2f, 브로커=%.2f → %s "
@@ -183,7 +228,7 @@ class PositionReconciler:
                 )
                 continue
 
-            if is_detect_only:
+            if reason == REASON_UNATTRIBUTED_HOLDING:
                 logger.warning(
                     "포지션 불일치 [%s] %s: 내부=%.2f, 브로커=%.2f → %s "
                     "(미귀속 보유 — 어느 봇도 추적하지 않은 보유, "
@@ -214,6 +259,8 @@ class PositionReconciler:
                     reason=reason,
                 )
             )
+            if doubt is not None:
+                continue
             await self._eventbus.publish(
                 NotificationEvent(
                     level="critical",
@@ -250,8 +297,12 @@ class PositionReconciler:
                 avg_price=b_avg if b_avg > 0 else None,
                 reason=reason,
                 account_id=account_id,
+                unless=partial(known, account_id, symbol),
             )
-            corrections.append(correction)
+            if correction:
+                corrections.append(correction)
+            else:
+                logger.warning("그 사이에 안 까닭으로 보정하지 않음: %s", symbol)
 
         if corrections:
             logger.info(
@@ -275,6 +326,7 @@ class PositionReconciler:
         broker_positions: list[dict[str, Any]],
         *,
         account_id: str,
+        received_only: bool = False,
     ) -> list[dict[str, Any]]:
         """계좌 총합(broker) vs 전 봇 internal 합산 비교 — **순수(side-effect 無)**.
 
@@ -298,6 +350,7 @@ class PositionReconciler:
                     internal_totals.get(p.symbol, 0.0) + p.quantity
                 )
 
+        broker_positions = _as_held(broker_positions, internal_totals, received_only)
         broker_totals: dict[str, float] = {}
         for bp in broker_positions:
             qty = float(bp.get("quantity", 0.0))
@@ -306,8 +359,10 @@ class PositionReconciler:
                 broker_totals[symbol] = broker_totals.get(symbol, 0.0) + qty
 
         mismatches: list[dict[str, Any]] = []
-        all_symbols = set(internal_totals.keys()) | set(broker_totals.keys())
-        for symbol in sorted(all_symbols):
+        compared = _compared(
+            internal_totals, broker_positions, received_only=received_only
+        )
+        for symbol in sorted(compared):
             i_qty = internal_totals.get(symbol, 0.0)
             b_qty = broker_totals.get(symbol, 0.0)
             if i_qty == b_qty:
@@ -327,6 +382,7 @@ class PositionReconciler:
         broker_positions: list[dict[str, Any]],
         *,
         account_id: str,
+        received_only: bool = False,
     ) -> list[dict[str, Any]]:
         """계좌 단위 불일치 **detect-only** — 탐지 + account-scoped 알림.
 
@@ -345,7 +401,7 @@ class PositionReconciler:
         )
 
         mismatches = await self.compute_account_diff(
-            broker_positions, account_id=account_id
+            broker_positions, account_id=account_id, received_only=received_only
         )
         for m in mismatches:
             symbol = m["symbol"]
@@ -443,26 +499,13 @@ class PositionReconciler:
         side: str,
     ) -> bool:
         """broker-internal 불일치(``excess``)가 ante 미반영 체결로 설명되는지 판정."""
-        if self._order_tracker is None:
-            return False
-
-        try:
-            open_orders = await self._order_tracker.get_open_orders_for(
-                account_id=account_id,
-                bot_id=bot_id,
-                symbol=symbol,
-                side=side,
-            )
-        except Exception:
-            logger.exception(
-                "self-check OrderTracker 조회 실패 [%s] %s side=%s — "
-                "external 분류로 폴백",
-                bot_id,
-                symbol,
-                side,
-            )
-            return False
-
+        open_orders = await self._counted_orders(
+            account_id,
+            bot_id,
+            symbol,
+            side,
+            on_failure="self-check OrderTracker 조회 실패 — external 분류로 폴백",
+        )
         if not open_orders:
             return False
 
@@ -479,22 +522,43 @@ class PositionReconciler:
         symbol: str,
     ) -> bool:
         """미귀속 보유(carryover) 시그니처인지 판정."""
-        if self._order_tracker is None:
-            return False
+        open_orders = await self._counted_orders(
+            account_id,
+            bot_id,
+            symbol,
+            "buy",
+            on_failure="미귀속 판정 OrderTracker 조회 실패 — 외부 매수 분류 유지",
+        )
+        return open_orders is not None and not open_orders
 
+    async def _counted_orders(
+        self, account_id: str, bot_id: str, symbol: str, side: str, *, on_failure: str
+    ) -> list[OrderTrackerRecord] | None:
+        """분류가 세는 열린 주문. 추적기가 없거나 읽지 못하면 ``None``."""
+        if self._order_tracker is None:
+            return None
         try:
-            open_orders = await self._order_tracker.get_open_orders_for(
+            return await self._order_tracker.get_open_orders_for(
                 account_id=account_id,
                 bot_id=bot_id,
                 symbol=symbol,
-                side="buy",
+                side=side,
+                without_past_buys=True,
             )
         except Exception:
-            logger.exception(
-                "미귀속 판정 OrderTracker 조회 실패 [%s] %s — 외부 매수 분류 유지",
-                bot_id,
-                symbol,
-            )
-            return False
+            logger.exception("%s [%s] %s side=%s", on_failure, bot_id, symbol, side)
+            return None
 
-        return not open_orders
+    async def _sell_may_fill(
+        self, *, bot_id: str, account_id: str, symbol: str
+    ) -> bool:
+        """체결이 더 올 수 있는 자기 매도가 있는지. 추적기를 읽지 못하면 있다고 본다."""
+        if self._order_tracker is None:
+            return True
+        try:
+            return await self._order_tracker.sell_may_fill(account_id, bot_id, symbol)
+        except Exception:
+            logger.exception(
+                "자기 매도의 조회 실패 [%s] %s — 줄이는 보정을 쉼", bot_id, symbol
+            )
+            return True

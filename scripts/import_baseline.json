@@ -73,6 +73,7 @@
     "instrument->core",
     "ipc->account",
     "ipc->bot",
+    "ipc->broker",
     "ipc->contracts",
     "ipc->core",
     "ipc->rule",

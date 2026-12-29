@@ -162,6 +162,7 @@ class TestRepository:
         assert keys == [
             "kis_response.py:KISBalanceSummary.from_body",
             "kis_response.py:KISBuyable.from_body",
+            "kis_response.py:KISClosedHolding.from_row",
             "kis_response.py:KISFillRow.from_row",
             "kis_response.py:KISHolding.from_row",
             "kis_response.py:KISLivingRow.from_row",

@@ -135,10 +135,10 @@ class _Broker:
     purchasable_probe_symbol = "A"
 
     def __init__(
-        self, rows: Rows, eval_amount: float, total: float, *, cut: bool
+        self, rows: Rows, eval_amount: float, total: float, *, cut: bool, mixed: bool
     ) -> None:
         self.rows, self.eval_amount, self.total = rows, eval_amount, total
-        self.cut = cut
+        self.cut, self.mixed = cut, mixed
 
     async def get_account_balance(self) -> dict[str, float]:
         return {
@@ -152,8 +152,13 @@ class _Broker:
 
     async def get_positions(self) -> list[dict[str, Any]]:
         received = [
-            {"symbol": symbol, "quantity": 1.0, "avg_price": 1.0, "eval_amount": value}
-            for symbol, value in self.rows
+            {
+                "symbol": symbol,
+                "quantity": 1.0 + at * self.mixed,
+                "avg_price": 1.0,
+                "eval_amount": value,
+            }
+            for at, (symbol, value) in enumerate(self.rows)
         ]
         if self.cut:
             raise IncompleteListError("cut", query="q", received=received)
@@ -223,17 +228,35 @@ def _exposure_before(treasury: Any) -> float:
     total=_TOTALS,
     quantity=st.sampled_from([0.5, 1.0, 7.0]),
     cut=st.booleans(),
+    mixed=st.booleans(),
 )
-@example([("A", 4.0)], set(), {(ACCOUNT, "b1", "A")}, 7.0, 7.0, 9.0, 0.5, False)
-@example([("A", 4.0)], set(), {(ACCOUNT, "b1", "A")}, 7.0, 7.0, 9.0, 1.0, True)
+@example([("A", 4.0)], set(), {(ACCOUNT, "b1", "A")}, 7.0, 7.0, 9.0, 0.5, False, False)
+@example([("A", 4.0)], set(), {(ACCOUNT, "b1", "A")}, 7.0, 7.0, 9.0, 1.0, True, False)
 @example(
-    [("A", 4.0), ("B", 3.0)], set(), {(ACCOUNT, "b1", "A")}, 7.0, 7.0, 9.0, 1.0, False
+    [("A", 4.0), ("B", 3.0)],
+    set(),
+    {(ACCOUNT, "b1", "A")},
+    7.0,
+    7.0,
+    9.0,
+    1.0,
+    False,
+    False,
 )
 @example(
-    [("A", 4.0), ("A", 3.0)], set(), {(ACCOUNT, "b1", "A")}, 7.0, 9.0, 9.0, 1.0, False
+    [("A", 4.0), ("A", 3.0)],
+    set(),
+    {(ACCOUNT, "b1", "A")},
+    7.0,
+    9.0,
+    9.0,
+    1.0,
+    False,
+    False,
 )
-@example([("A", 4.0)], set(), {(OTHER, "b1", "A")}, 4.0, 4.0, 9.0, 1.0, False)
-@example([("A", -5.0)], set(), {(ACCOUNT, "b1", "A")}, 4.0, 4.0, 9.0, 1.0, False)
+@example([("A", 4.0)], set(), {(OTHER, "b1", "A")}, 4.0, 4.0, 9.0, 1.0, False, False)
+@example([("A", -5.0)], set(), {(ACCOUNT, "b1", "A")}, 4.0, 4.0, 9.0, 1.0, False, False)
+@example([("A", 4.0), ("A", 3.0)], set(), set(), 9.0, 9.0, 9.0, 1.0, False, True)
 def test_the_exposure_is_never_below_the_count_of_the_last_sync(
     rows: Rows,
     known: Holders,
@@ -243,11 +266,16 @@ def test_the_exposure_is_never_below_the_count_of_the_last_sync(
     total: float,
     quantity: float,
     cut: bool,
+    mixed: bool,
 ) -> None:
-    """동기화 때의 장부가 ``known`` 이고 지금은 ``now`` 다. ``cut`` 이면 끊긴 보유다."""
+    """동기화 때의 장부가 ``known`` 이고 지금은 ``now`` 다. ``cut`` 이면 끊긴 보유다.
+
+    수량과 평단이 같은 행이 되풀이되면 뒤의 것 하나로 센다(#3958). ``mixed`` 면 행마다
+    수량이 달라, 두 번 온 외부 종목은 외부에서 빼지 않는다.
+    """
     ledger = _ledger(known, quantity)
     treasury = asyncio.run(
-        _synced(ledger, _Broker(rows, eval_amount, total, cut=cut), later)
+        _synced(ledger, _Broker(rows, eval_amount, total, cut=cut, mixed=mixed), later)
     )
     shown = treasury.get_summary(), treasury._snapshot_assets("2026-12-29")
     _hold(ledger, now, quantity)
@@ -256,7 +284,10 @@ def test_the_exposure_is_never_below_the_count_of_the_last_sync(
 
     mine = {symbol for account, _, symbol in known if account == ACCOUNT}
     held = {symbol for account, _, symbol in now if account == ACCOUNT}
-    outside = [(symbol, value) for symbol, value in rows if symbol not in mine]
+    counted = rows if mixed else list(dict(rows).items())
+    outside = [(symbol, value) for symbol, value in counted if symbol not in mine]
+    named = [symbol for symbol, _ in outside]
+    held |= {symbol for symbol in named if named.count(symbol) > 1}
     if not all(math.isfinite(value) for _, value in outside):
         assert found.unavailable == "balance amounts are not finite"
         return
