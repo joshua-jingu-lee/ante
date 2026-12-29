@@ -33,6 +33,7 @@ import ante.main as main_module
 from ante.account.crypto import decrypt_credentials
 from ante.account.errors import AccountAlreadySuspendedError, AccountError
 from ante.account.models import Account, AccountStatus, TradingMode
+from ante.account.presets import BROKER_PRESETS
 from ante.account.service import AccountService
 from ante.audit import AuditLogger
 from ante.bot.exceptions import BotNotFoundError
@@ -125,8 +126,8 @@ class Env:
     def set(self, *args: str, fmt: str = "json", account: str = ACC) -> Result:
         return self.cli("set-commission", account, *args, fmt=fmt)
 
-    def info(self) -> dict[str, Any]:
-        data: dict[str, Any] = json.loads(self.cli("info", ACC).stdout)["data"]
+    def info(self, account: str = ACC) -> dict[str, Any]:
+        data: dict[str, Any] = json.loads(self.cli("info", account).stdout)["data"]
         return data
 
     def sql(self, statement: str, *params: Any) -> list[dict[str, Any]]:
@@ -138,8 +139,8 @@ class Env:
         (row,) = self.sql("SELECT * FROM accounts WHERE account_id = ?", account)
         return row
 
-    def rates(self) -> dict[str, float]:
-        return {name: self.row()[name] for name in STORED}
+    def rates(self, account: str = ACC) -> dict[str, float]:
+        return {name: self.row(account)[name] for name in STORED}
 
     def audits(self) -> list[tuple[str, str, str, str]]:
         found = self.sql("SELECT name FROM sqlite_master WHERE name = 'audit_log'")
@@ -985,6 +986,63 @@ async def test_nothing_else_moves_the_stored_rates(env: Env, tmp_path: Path) -> 
         AccountStatus.ACTIVE,
         Decimal("0.00015"),
     )
+
+
+# ── P1, P2 새 계좌의 요율은 0이고 0도 그대로다 ───────────
+
+NEW = "new-1"
+ZEROS = {BUY: 0.0, SELL: 0.0}
+
+
+def _create(env: Env, kind: str, fmt: str = "json") -> Result:
+    keys = BROKER_PRESETS[kind].required_credentials
+    result = env.cli(
+        *("create", "--broker-type", kind, "--account-id", NEW, "--name", NEW),
+        *("--trading-mode", "virtual", *(f"--credential={key}=x" for key in keys)),
+        fmt=fmt,
+    )
+    assert result.exit_code == 0, result.output
+    return result
+
+
+@pytest.mark.parametrize("kind", sorted(BROKER_PRESETS))
+def test_a_new_account_has_no_rate_and_says_so(env: Env, kind: str) -> None:
+    """만든 답과 조회의 요율이 같은 글의 0이고, 있던 계좌의 요율은 그대로다."""
+    created = json.loads(_create(env, kind).stdout)["data"]
+    info = env.info(NEW)
+    zeros = {BUY: "0.0", SELL: "0.0"}
+    assert {name: created[name] for name in zeros} == zeros
+    assert {name: info[name] for name in zeros} == zeros
+    assert (env.rates(NEW), env.rates()) == (ZEROS, STORED)
+
+    done = env.set("--buy-rate", "0.0003", "--sell-rate", "0.002", account=NEW)
+    assert done.exit_code == 0, done.output
+    assert (env.rates(NEW), env.rates()) == ({BUY: 0.0003, SELL: 0.002}, STORED)
+
+
+def test_the_text_of_a_new_account_names_the_command(env: Env) -> None:
+    text = _create(env, "mock", fmt="text").stdout
+    assert text.splitlines() == [
+        f'계좌 "{NEW}" 생성 완료 (TEST / KRW / mock)',
+        "  매수 수수료: 0%",
+        "  매도 수수료: 0%",
+        "  수수료율은 서버를 멈춘 때 ante account set-commission으로 고친다",
+    ]
+    assert env.cli("info", NEW, fmt="text").stdout.count(": 0.000%") == 3
+
+
+@pytest.mark.parametrize("kind", sorted(BROKER_PRESETS))
+async def test_a_stored_zero_stays_zero(env: Env, tmp_path: Path, kind: str) -> None:
+    """모든 이행과 두 번의 띄움(``is_paper`` 의 이관 포함)을 지난다."""
+    (env.root / "system.toml").write_text("[broker]\nis_paper = true\n")
+    await asyncio.to_thread(_create, env, kind)
+    async with opened(env.db_path) as (db, _):
+        assert "009_0.15.0" in await run_migrations(db, data_path=tmp_path / "data")
+    for _ in range(2):
+        await _boot_account(env)
+    moved = {"is_paper": True} if kind == "kis-domestic" else {}
+    assert json.loads(env.row(NEW)["broker_config"]) == moved
+    assert (env.rates(NEW), env.rates()) == (ZEROS, STORED)
 
 
 # ── 다른 부르는 자리: 저장이 트랜잭션 안이어도 전과 같다 ──

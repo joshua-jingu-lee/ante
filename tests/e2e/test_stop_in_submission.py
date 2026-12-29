@@ -23,7 +23,14 @@ from typing import Any
 
 import pytest
 
-from tests.e2e.harness import DaemonHarness, StreamCli, adopt_strategy, wait_until
+from tests.e2e.harness import (
+    BUY_RATE,
+    DaemonHarness,
+    StreamCli,
+    adopt_strategy,
+    set_rates,
+    wait_until,
+)
 from tests.e2e.test_bot_lifecycle_overlap import (
     CLEAN,
     assert_outcome,
@@ -38,7 +45,7 @@ PRICE = 10_000
 QUANTITY = 3
 INITIAL_CASH = 1_000_000
 ALLOCATION = 500_000
-COST = round(PRICE * QUANTITY * 1.00015, 6)
+COST = round(PRICE * QUANTITY * (1 + BUY_RATE), 6)
 DELAY_POLLS = 1000
 BALANCE_SYNC_SECONDS = 20.0
 SUBMIT_SECONDS = 30.0
@@ -112,6 +119,7 @@ def _run_bot(daemon: DaemonHarness, answer: Answer) -> None:
     daemon.order_gate = True
     daemon.init()
     _create_account(daemon, answer)
+    set_rates(daemon, ACCOUNT_ID)
     submitted = daemon.cli("strategy", "submit", str(STRATEGY_PATH))
     strategy_id = str(submitted["data"]["strategy_id"])
     daemon.start()

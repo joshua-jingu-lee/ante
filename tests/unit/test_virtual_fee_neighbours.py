@@ -28,7 +28,7 @@ from tests.unit._virtual_fee_rig import (
     account,
     executor,
     order,
-    preset_account,
+    rated_account,
     rejects_buy,
 )
 from tests.unit.test_backtest import BuySellStrategy, _make_ohlcv_df
@@ -129,7 +129,7 @@ async def test_the_live_daily_loss_counts_no_commission(
 
 
 async def test_the_domestic_virtual_buy_costs_the_same(db: Database) -> None:
-    book = await Book(db, preset_account("kis-domestic")).open(1_000_000.0)
+    book = await Book(db, rated_account("kis-domestic")).open(1_000_000.0)
 
     await book.send("buy", 1.0, 70_000.0)
 

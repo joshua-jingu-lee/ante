@@ -1259,8 +1259,6 @@ class AccountService:
             trading_mode=TradingMode.VIRTUAL,
             broker_type="test",
             credentials={k: "test" for k in preset.required_credentials},
-            buy_commission_rate=preset.buy_commission_rate,
-            sell_commission_rate=preset.sell_commission_rate,
             market_order_reserve_buffer_rate=preset.market_order_reserve_buffer_rate,
         )
         try:

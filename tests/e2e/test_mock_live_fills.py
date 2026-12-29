@@ -30,10 +30,12 @@ import pytest
 
 from ante.broker.fill_scheduler import DEFAULT_POLL_INTERVAL
 from tests.e2e.harness import (
+    BUY_RATE,
     OPEN_ORDER_STATUSES,
     DaemonHarness,
     adopt_strategy,
     run_json_command,
+    set_rates,
     wait_until,
 )
 from tests.e2e.judges import judge_ledger
@@ -128,7 +130,7 @@ class LiveCase:
     @property
     def reserved(self) -> float:
         """수수료까지 더한 매수의 예약."""
-        return self.order_amount * 1.00015
+        return self.order_amount * (1 + BUY_RATE)
 
 
 IMMEDIATE = LiveCase("liveimm", "immediate", 2, 3_000_000)
@@ -280,6 +282,7 @@ def test_mock_live_fill_modes(daemon: DaemonHarness) -> None:
     for case in CASES:
         created = daemon.cli(*_create_account_args(case, str(prices_file)))
         assert created["status"] == "ok", created
+        set_rates(daemon, case.account_id)
         source = daemon.root / f"{case.strategy_name}.py"
         source.write_text(
             _strategy_source(case),
