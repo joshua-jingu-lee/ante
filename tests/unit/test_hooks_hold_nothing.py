@@ -375,11 +375,13 @@ async def test_an_event_of_a_task_the_hook_started_is_not_its_own(pair: Pair) ->
     desk = pair.desk
     where: list[tuple[str, bool]] = []
 
+    async def send() -> None:
+        await desk.bus.publish(desk.a_fill())
+        where.append(("waited", pair.mine.fills != []))
+
     async def on_update() -> None:
         where.append(("own", asyncio.current_task() is desk.bot._run.task))
-        event = desk.a_fill()
-        await asyncio.ensure_future(desk.bus.publish(event))
-        assert pair.mine.fills == [], "낸 쪽이 훅을 기다렸다"
+        await asyncio.ensure_future(send())
 
     async def on_fill() -> None:
         where.append(("line", asyncio.current_task() is desk.bot._run.task))
@@ -388,7 +390,7 @@ async def test_an_event_of_a_task_the_hook_started_is_not_its_own(pair: Pair) ->
     pair.mine.on_fill = on_fill
     await desk.give(signal("limit"))
     await hooks_done(desk.bot)
-    assert where == [("own", True), ("line", False)]
+    assert where == [("own", True), ("waited", False), ("line", False)]
 
 
 async def test_a_long_own_hook_is_not_told(pair: Pair, loop_time: LoopTime) -> None:
