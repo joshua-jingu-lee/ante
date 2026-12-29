@@ -8,11 +8,17 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from typing import Any
 
-from ante.eventbus.events import OrderFailedEvent, OrderSubmittedEvent
+from ante.eventbus.events import (
+    OrderFailedEvent,
+    OrderRequestEvent,
+    OrderSubmittedEvent,
+)
 from tests.unit._async_test_utils import until
-from tests.unit._stop_limit_rig import NO, Desk, signal
+from tests.unit._cancel_times import OTHER, _second_bot
+from tests.unit._stop_limit_rig import ACCOUNT, BOT, LIMIT, NO, SYMBOL, Desk, signal
 
 STAGES = ("idle", "prepare", "gate", "sent", "refused", "tracking")
 STOPS = ("stop", "suspend")
@@ -151,27 +157,33 @@ async def _reach(desk: Desk, holder: Holder | Writes, stage: str, side: str) -> 
         await until(holder.queued, "저장이 줄을 섬")
 
 
-async def rounds(
-    desk: Desk, how: str, stage: str, side: str, *, writes: bool = False
-) -> list[int]:
-    """아는 주문의 취소마다 그것이 나갈 때까지 지나간 쥠(``writes`` 면 쓰기)의 수."""
-    if side == "sell":
-        await desk.hold()
+async def _known(desk: Desk) -> set[str]:
+    """아는 주문 셋을 내고 그 번호를 준다."""
     numbers = set()
     for _ in range(KNOWN):
         [order_id] = await desk.give(signal("limit", quantity=1.0))
         record = await desk.tracker.get(order_id)
         assert record is not None
         numbers.add(record.broker_order_id)
+    return numbers
+
+
+async def rounds(
+    desk: Desk, how: str, stage: str, side: str, *, writes: bool = False
+) -> list[int]:
+    """아는 주문의 취소마다 그것이 나갈 때까지 지나간 쥠(``writes`` 면 쓰기)의 수."""
+    if side == "sell":
+        await desk.hold()
+    numbers = await _known(desk)
     holder: Holder | Writes = Writes(desk) if writes else Holder(desk)
     seen, post = list[int](), desk.exchange.post
     began = 0
 
-    def logged(url: str, headers: Any, json: Any) -> Any:
+    def logged(url: str, headers: Any, json: Any, **more: Any) -> Any:
         desk.exchange.gate.set()
         if json.get("ORGN_ODNO") in numbers:
             seen.append(holder.rounds - began)
-        return post(url, headers, json)
+        return post(url, headers, json, **more)
 
     try:
         await _reach(desk, holder, stage, side)
@@ -181,4 +193,62 @@ async def rounds(
     finally:
         desk.exchange.gate.set()
         await holder.stop()
+    return seen
+
+
+async def crowded(desk: Desk, how: str, bots: tuple[str, ...]) -> list[int]:
+    """그 봇들의 새 매수가 함께 적기에 있을 때 정지가 오면 취소마다 앞에 지나간 쓰기.
+
+    ``bots`` 의 주문은 실행 밖에서 낸 것이라(훅과 외부 시그널처럼) 정지가 끊지 않는다.
+    스텝의 주문 하나는 늘 있다.
+    """
+    numbers = await _known(desk)
+    for bot in set(bots) - {BOT}:
+        await _second_bot(SimpleNamespace(desk=desk), [])  # type: ignore[arg-type]
+        assert bot == OTHER
+    gateway: Any = desk.gateway
+    lock = Writes(desk).lock
+    arrived, real, seen = [], gateway._get_broker, list[int]()
+    together = asyncio.Event()
+
+    async def broker(account_id: str) -> Any:
+        arrived.append(account_id)
+        if len(arrived) == len(bots) + 1:
+            together.set()
+        await together.wait()
+        return await real(account_id)
+
+    gateway._get_broker = broker
+    asked = [
+        asyncio.ensure_future(
+            desk.bus.publish(
+                OrderRequestEvent(
+                    account_id=ACCOUNT,
+                    bot_id=bot,
+                    strategy_id="s",
+                    symbol=SYMBOL,
+                    side="buy",
+                    quantity=1.0,
+                    order_type="limit",
+                    price=LIMIT,
+                )
+            )
+        )
+        for bot in bots
+    ]
+    desk.script.signals = [signal("limit", quantity=1.0)]
+    desk.script.step.set()
+    await until(together.is_set, "모두 적기의 앞에 닿음")
+    if hasattr(desk.tracker, "submissions"):
+        await until(lambda: len(lock._waiters or ()) == len(bots), "적기가 줄을 섬")
+    gateway._get_broker, began, post = real, lock.count, desk.exchange.post
+
+    def logged(url: str, headers: Any, json: Any, **more: Any) -> Any:
+        if json.get("ORGN_ODNO") in numbers:
+            seen.append(lock.count - began)
+        return post(url, headers, json, **more)
+
+    desk.exchange.post = logged  # type: ignore[method-assign]
+    await asyncio.wait_for(getattr(desk, how)(), 60.0)
+    await asyncio.wait_for(asyncio.gather(*asked), 60.0)
     return seen

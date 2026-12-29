@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import gc
 import json
 import logging
@@ -18,6 +19,7 @@ from typing import Any
 
 import pytest
 
+from ante.broker.error_codes import UNSURE_MSG_CODES
 from ante.broker.exceptions import (
     APIError,
     AuthenticationError,
@@ -42,6 +44,7 @@ from tests.unit._ending_rig import (
     Seen,
     ends,
 )
+from tests.unit._kis_wire import refused
 from tests.unit._stop_limit_rig import (
     LIMIT,
     NO,
@@ -53,8 +56,9 @@ from tests.unit._stop_limit_rig import (
     signal,
 )
 from tests.unit._submission_cells import FIRST_NUMBER, cells
-from tests.unit._submission_rounds import STAGES, STOPS, rounds
+from tests.unit._submission_rounds import OTHER, STAGES, STOPS, crowded, rounds
 from tests.unit.test_gateway_endings import Fault, _calls, _waits
+from tests.unit.test_kis_order_outcome_unknown import _status
 
 __all__ = ["desk", "hands"]
 
@@ -305,6 +309,77 @@ async def test_a_death_at_any_wait_leaves_what_may_be_at_the_broker(
         (True, True, False),
         (True, False, True),
     ]
+
+
+@pytest.mark.parametrize("kind", ["market", "limit"])
+async def test_a_stop_price_of_another_type_is_not_recorded(
+    made: Ends, kind: str
+) -> None:
+    """조건 가격은 스톱지정가의 것만 적는다. 추적 기록과 같다."""
+    event = await made.ready(NEW, kind)
+    made.desk.exchange.refusals = [TimeoutError] * 8
+    seen = await made.publish(NEW, dataclasses.replace(event, stop_price=STOP))
+    assert seen.submission is not None
+    assert seen.submission["stop_price"] is None
+
+
+async def test_the_timer_of_the_limit_does_not_outlive_the_order(made: Ends) -> None:
+    before = asyncio.all_tasks()
+    for side in SIDES:
+        await made.publish(NEW, await made.ready(NEW, "limit", side))
+        await asyncio.sleep(0)
+        assert asyncio.all_tasks() - before == set()
+
+
+async def test_unknown_leaves_out_what_was_ended_as_absent(made: Ends) -> None:
+    await made.ready(NEW)
+    db, submissions = made.desk.db, made.desk.tracker.submissions
+    made.desk.exchange.refusals = [TimeoutError] * 8
+    await made.publish(NEW, made.approved("limit", "buy"))
+    assert [s.order_id for s in await submissions.unknown()] == [ORDER]
+    await db.execute("UPDATE order_submissions SET absent_at = '2026-12-30'")
+    assert await submissions.unknown() == []
+
+
+async def test_unknown_leaves_out_an_order_that_began_while_it_read(
+    made: Ends,
+) -> None:
+    """읽기 앞에 없던 주문이 읽는 사이에 적혀도 모르는 주문으로 읽지 않는다."""
+    db, submissions = made.desk.db, made.desk.tracker.submissions
+    event = await made.ready(NEW)
+    read: Any = db.fetch_all
+
+    async def slow(*given: Any) -> Any:
+        assert submissions._sending == {}
+        assert await made.desk.tracker.record_submission(event)
+        return await read(*given)
+
+    db.fetch_all = slow  # type: ignore[method-assign]
+    try:
+        assert await submissions.unknown() == []
+    finally:
+        db.fetch_all = read  # type: ignore[method-assign]
+    assert len(committed(made.desk.path, "order_submissions")) == 1
+    await submissions.close(ORDER, alive=False, number=None)
+
+
+@pytest.mark.parametrize("side", SIDES)
+async def test_the_answers_of_the_broker_that_leave_the_row(
+    made: Ends, side: str
+) -> None:
+    """직전 거래를 확인하라는 코드와 3xx는 미상이라 남고, 답한 거부는 지운다(#3951)."""
+    found = {}
+    answers = {code: refused(code) for code in (*UNSURE_MSG_CODES, "APBK0919")}
+    answers["302"] = _status(302, "")
+    for name, answer in answers.items():
+        event = await made.ready(NEW, "limit", side)
+        made.desk.exchange.refusals = [answer] * 8
+        seen = await made.publish(NEW, event)
+        [end] = seen.ends
+        unknown = end.error_code == "order_outcome_unknown"
+        found[name] = (unknown, seen.submission is not None)
+    left = dict.fromkeys(answers, (True, True))
+    assert found == {**left, "APBK0919": (False, False)}
 
 
 ANSWERS: list[tuple[Exception, bool]] = [
@@ -715,6 +790,12 @@ def _unnoticed(text: str) -> list[str]:
 
 # ── 정지의 취소의 차례와 늦음 ──
 
+
+async def test_a_write_waits_for_another_process_this_long(desk: Desk) -> None:
+    [row] = await desk.db.execute_fetch_all("PRAGMA busy_timeout")
+    assert list(row.values()) == [5000]
+
+
 ROUNDS = {
     "idle": [1, 4, 7],
     "prepare": [3, 6, 9],
@@ -732,9 +813,18 @@ WRITES = {
     "refused": ([2, 5, 8], 1),
     "tracking": ([2, 5, 8], 0),
 }
-"""고치기 전의 코드에서 센 취소마다의 앞의 쓰기의 수와, 지금 느는 수."""
-MOST_WRITES = 2
-"스펙 18의 4.5절이 적은 상한."
+"""고치기 전의 코드에서 센 취소마다의 앞의 쓰기의 수와, 새 주문 하나에 느는 수."""
+CROWDED = {
+    ("stop", ()): [6, 9, 12],
+    ("stop", (BOT,)): [10, 14, 17],
+    ("stop", (OTHER,)): [8, 11, 14],
+    ("stop", (BOT, OTHER)): [12, 16, 19],
+    ("suspend", ()): [6, 9, 12],
+    ("suspend", (BOT,)): [10, 14, 17],
+    ("suspend", (OTHER,)): [11, 15, 18],
+    ("suspend", (BOT, OTHER)): [15, 20, 23],
+}
+"""스텝의 주문 하나에 그 봇들의 주문이 함께 적기에 있을 때의 취소마다의 앞의 쓰기."""
 
 
 @pytest.mark.parametrize("how", STOPS)
@@ -750,11 +840,22 @@ async def test_a_stop_waits_for_no_more_turns_of_another_writer(
 @pytest.mark.parametrize("how", STOPS)
 @pytest.mark.parametrize("side", SIDES)
 @pytest.mark.parametrize("stage", STAGES)
-async def test_a_stop_waits_for_at_most_two_more_writes(
+async def test_one_new_order_adds_these_writes_before_the_cancels(
     desk: Desk, how: str, stage: str, side: str
 ) -> None:
-    """쓰기마다 느린 DB에서는 적기와 지움만큼 늦다. 보내기 앞과 거부의 자리뿐이다."""
+    """새 주문이 하나면 그 적기와 지움만큼 늦다. 여럿이면 아래처럼 더해진다."""
     before, more = WRITES[stage]
     now = await rounds(desk, how, stage, side, writes=True)
     assert now == [count + more for count in before]
-    assert max(n - b for n, b in zip(now, before, strict=True)) <= MOST_WRITES
+
+
+@pytest.mark.parametrize(("how", "bots"), list(CROWDED))
+async def test_every_order_being_recorded_adds_to_the_wait_of_the_cancels(
+    desk: Desk, how: str, bots: tuple[str, ...]
+) -> None:
+    """적는 중인 새 주문마다 더해지고, 멈추지 않는 다른 봇의 것도 센다. 상한이 없다."""
+    assert await crowded(desk, how, bots) == CROWDED[how, bots]
+    alone = CROWDED[how, ()]
+    assert all(n > a for n, a in zip(CROWDED[how, bots], alone, strict=True)) is (
+        bots != ()
+    )
