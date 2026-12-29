@@ -1397,7 +1397,7 @@ class BotManager:
             self._eventbus.subscribe(event_type, bot.on_order_update)
 
     def _unregister_bot_events(self, bot: Bot) -> None:
-        """봇의 이벤트 핸들러 해제."""
+        """봇의 이벤트 핸들러 해제. 훅의 줄을 닫고 도는 전략의 코드를 끊는다."""
         from ante.eventbus.events import (
             ExternalSignalEvent,
             OrderCancelFailedEvent,
@@ -1422,6 +1422,7 @@ class BotManager:
             OrderModifyRejectedEvent,
         ):
             self._eventbus.unsubscribe(event_type, bot.on_order_update)
+        bot.cut_hooks()
 
     async def _save_bot_config(self, config: BotConfig) -> None:
         """봇 설정 DB 저장. 삭제가 끝난 봇의 행은 고치지 않는다."""

@@ -250,7 +250,7 @@ class BotEffects:
 
     async def close(self, seconds: float) -> int:
         """쥔 태스크와 지금의 실행을 취소하고 상한 안에서만 기다린다. 남은 수를 낸다."""
-        tasks = set(self._orphans)
+        tasks = {*self._orphans, *self._bot.close_hooks()}
         if self._run is not None and self._run.task is not None:
             tasks.add(self._run.task)
         tasks = {t for t in tasks if not t.done()}
