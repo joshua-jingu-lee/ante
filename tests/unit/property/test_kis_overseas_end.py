@@ -1,7 +1,9 @@
 """살아 있는 해외의 주문은 임의의 일의 열에서 취소로 읽히지 않는다 (#3965).
 
 가짜 증권사는 실제의 상태와 목록이 보여 주는 상태를 따로 갖는다. 목록의 행마다 늦음이
-다르고 빠진 행도 있다. 행은 실제의 읽는 함수를 지난다.
+다르고 빠진 행도 있다. 살아 있는 주문의 남은 수량을 0으로 보일 수도 있다. 취소의 행의
+「완료」만은 이루어진 뒤에 적는다(그 앞에 적는 것은 스펙의 대가의 첫째다). 주문은 현지의
+하루를 넘겨 살지 않는다. 행은 실제의 읽는 함수를 지난다.
 """
 
 from __future__ import annotations
@@ -97,6 +99,15 @@ class Book:
         self.write(new, left, SIZE - left, rvse_cncl_dvsn="01", orgn_odno=key[0])
         self.write(new, left, SIZE - left, prcs_stat_name=DONE)
 
+    def blur(self, key: tuple[str, str]) -> None:
+        """살아 있는 주문의 남은 수량을 0으로 적는다."""
+        self.write(key, 0, self.filled[key], prcs_stat_name=DONE)
+
+    def sleep(self) -> None:
+        """현지의 하루가 바뀐다. 어제의 주문은 끝나고 번호는 다시 1부터다."""
+        self.day, self.issued = self.day + 1, 0
+        self.alive.clear()
+
     def refuse(self, key: tuple[str, str]) -> None:
         del self.alive[key]
         self.write(
@@ -105,7 +116,17 @@ class Book:
 
 
 KEPT = {"rvse_cncl_dvsn", "orgn_odno", "prcs_stat_name", "rjct_rson"}
-STEPS = ("place", "fill", "cancel", "accept", "deny", "change", "refuse", "night")
+STEPS = (
+    "place",
+    "blur",
+    "fill",
+    "cancel",
+    "accept",
+    "deny",
+    "change",
+    "refuse",
+    "night",
+)
 
 
 def played(draw: Any) -> Book:
@@ -118,11 +139,13 @@ def played(draw: Any) -> Book:
         elif step in ("accept", "deny"):
             book.settle(step == "accept")
         elif step == "night" and book.day < len(DAYS) - 1:
-            book.day, book.issued = book.day + 1, 0
+            book.sleep()
         elif living and step != "night":
             key = draw(st.sampled_from(living))
             if step == "fill":
                 book.fill(key, draw(st.integers(1, SIZE)))
+            elif step == "blur":
+                book.blur(key)
             elif step == "cancel":
                 book.ask_cancel(key)
             elif step == "change":
