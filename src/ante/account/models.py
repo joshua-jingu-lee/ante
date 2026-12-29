@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
-from typing import Any
+from typing import Any, TypeGuard
 
 
 class AccountStatus(StrEnum):
@@ -104,7 +104,7 @@ class BrokerPreset:
     default_rule_types: tuple[str, ...]
 
 
-def is_usable_rate(value: object) -> bool:
+def is_usable_rate(value: object) -> TypeGuard[int | float | Decimal]:
     """불리언이 아닌 유한한 0 이상의 수인가."""
     if isinstance(value, bool) or not isinstance(value, int | float | Decimal):
         return False
@@ -117,7 +117,16 @@ def is_usable_rate(value: object) -> bool:
 
 def is_storable_rate(value: object) -> bool:
     """저장할 수 있는 수수료율인가: 유한한 0 이상 1 미만의 수."""
-    return is_usable_rate(value) and float(value) < 1  # type: ignore[arg-type]
+    return is_usable_rate(value) and float(value) < 1
+
+
+def commission_rates(account: object) -> tuple[float, float] | None:
+    """그 계좌의 매수와 매도의 요율. 하나라도 셈할 수 없는 값이면 ``None``."""
+    buy = getattr(account, "buy_commission_rate", None)
+    sell = getattr(account, "sell_commission_rate", None)
+    if not (is_usable_rate(buy) and is_usable_rate(sell)):
+        return None
+    return float(buy), float(sell)
 
 
 def is_blank_credential(value: Any) -> bool:
