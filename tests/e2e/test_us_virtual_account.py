@@ -113,10 +113,7 @@ def _observe(daemon: DaemonHarness, day: date) -> dict[str, Any]:
     treasury = daemon.cli("treasury", "status", "--account", ACCOUNT_ID)["data"]
     positions = daemon.cli("bot", "positions", BOT_ID)["data"]["positions"]
     return {
-        "account": tuple(
-            account[key]
-            for key in ("exchange", "currency", "timezone", "trading_hours")
-        ),
+        "account": tuple(account[key] for key in ACCOUNT_KEYS),
         "filled": [
             (
                 *(t[key] for key in ("side", "symbol", "quantity")),
