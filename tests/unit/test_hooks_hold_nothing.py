@@ -767,6 +767,32 @@ async def test_limit_an_update_stuck_inside_a_follow_up_outlives_a_delete(
     assert task.cancelled() and pair.hook.ended
 
 
+async def test_limit_a_hook_that_only_computes_holds_the_whole_loop(
+    pair: Pair,
+) -> None:
+    """기다림 없이 계산만 하는 훅의 사이에는 다른 태스크가 한 번도 돌지 못한다."""
+    desk, ticks, seen = pair.desk, [0], []
+
+    async def tick() -> None:
+        while True:
+            ticks[0] += 1
+            await asyncio.sleep(0)
+
+    async def compute() -> None:
+        began = ticks[0]
+        sum(range(100_000))
+        seen.append(ticks[0] - began)
+
+    ticking = asyncio.ensure_future(tick())
+    try:
+        pair.mine.on_fill = compute
+        await within(desk.bus.publish(desk.a_fill()))
+        await hooks_done(desk.bot)
+    finally:
+        ticking.cancel()
+    assert seen == [0] and ticks[0] > 0
+
+
 async def test_limit_a_rejected_order_of_another_task_waits_too(pair: Pair) -> None:
     """대가 4: 남이 낸 갱신은 낸 쪽이 끝난 뒤에 불릴 수 있다."""
     desk = pair.desk
