@@ -394,6 +394,7 @@ OTHER_COROUTINES = {
     "_is_deleted_bot_id": "조회",
     "_strategy_meta": "조회",
     "_refuse_suspended_account": "계좌의 상태의 조회",
+    "close_hooks": "프로세스의 출구: 훅의 줄만 닫고 봇의 상태를 바꾸지 않는다",
     "get_signal_key": "키의 조회",
     "validate_signal_key": "키의 대조",
     "_update_in_edit": _EDIT,
