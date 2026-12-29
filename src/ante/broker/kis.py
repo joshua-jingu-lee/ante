@@ -1297,9 +1297,8 @@ class KISDomesticAdapter(KISBaseAdapter):
             symbol, side, quantity, order_type, price, stop_price
         )
 
-        call = _StopLimitCall()
-        if order_type == "stop_limit":
-            call.refused = _clearly_refused
+        stop_limit = order_type == "stop_limit"
+        call = _StopLimitCall(_clearly_refused) if stop_limit else _StopLimitCall()
         try:
             result = await self._request(
                 "POST", url, tr_id, json_data=order_data, stop_limit=call
