@@ -8,17 +8,18 @@ import logging
 from collections import Counter
 from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator
 from contextlib import contextmanager
-from enum import StrEnum
-from typing import TYPE_CHECKING
+from enum import IntEnum, StrEnum
+from typing import TYPE_CHECKING, NamedTuple
 
 from ante.broker.exceptions import BrokerError
 from ante.broker.unfinished_lists import logged
+from ante.core.fill_report import sent_symbol
 from ante.core.notice_interval import NoticeInterval
-from ante.eventbus.events import NotificationEvent
+from ante.eventbus.events import NotificationEvent, OrderRequestEvent
 
 if TYPE_CHECKING:
     from ante.eventbus.bus import EventBus
-    from ante.trade.order_tracker import HeldFill, OrderTrackerRecord
+    from ante.trade.order_tracker import Doubt, HeldFill, OrderTrackerRecord
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +56,73 @@ def excuse(
             return Excuse.UNSEEN if hold.unfit.reason == UNSEEN else Excuse.HELD
     stopped = record.is_open and record.order_id in halted
     return Excuse.NAMELESS if stopped else None
+
+
+class FillScope(IntEnum):
+    """보류된 체결이 룰의 값에서 빠지는 매수의 범위. 큰 것이 작은 것을 품는다."""
+
+    NONE, SYMBOL, BOT, ACCOUNT = range(4)
+
+
+class MissingFill(NamedTuple):
+    """매수를 막는 상태의 상세와 그 주문. ``held`` 면 봇을 지워 끝낼 수 있다."""
+
+    detail: str
+    record: OrderTrackerRecord | None
+    held: bool
+
+
+_DETAILS = {"HELD": "held_fill", "UNSEEN": "unseen_day", "NAMELESS": "unowned_fill"}
+"``FillDoubt`` 마다 거부의 사유에 적는 상세. 겹치면 앞의 것을 적는다."
+
+
+def missing_fill(
+    doubts: Iterable[Doubt], scope: FillScope, bot_id: str, symbol: str
+) -> MissingFill | None:
+    """룰의 값에서 빠진 체결이 있어 그 매수를 막는 상태. 여럿이면 앞선 것이다.
+
+    ``excuse`` 와 다르다. 그것은 조회의 실패를 차단기에 적을지라 오늘의 보류를 빼고,
+    이것은 장부에 빠진 체결이 있는지라 오늘의 보류도 든다.
+    """
+    found = []
+    for kind, record, unfit, _ in doubts:
+        unseen = unfit is not None and unfit.reason == UNSEEN
+        detail = _DETAILS["UNSEEN" if unseen else kind.name]
+        if scope >= _least_scope(record, bot_id, symbol):
+            found.append(MissingFill(detail, record, held=unfit is not None))
+    order = list(_DETAILS.values())
+    return min(found, key=lambda m: order.index(m.detail), default=None)
+
+
+def _least_scope(
+    record: OrderTrackerRecord | None, bot_id: str, symbol: str
+) -> FillScope:
+    """그 주문의 체결이 빠지면 이 매수에 닿는 가장 좁은 범위. 주인을 모르면 모두다."""
+    if record is not None and record.bot_id != bot_id:
+        return FillScope.ACCOUNT
+    apart = record is not None and sent_symbol(record.symbol) != sent_symbol(symbol)
+    return FillScope.BOT if apart else FillScope.SYMBOL
+
+
+def missing_notice(event: OrderRequestEvent, missing: MissingFill) -> NotificationEvent:
+    """빠진 체결이 있어 매수를 거부한 알림. 까닭과 끝나는 길을 적는다."""
+    record = missing.record
+    why = "다시 띄운 뒤 그 날의 체결 내역을 끝까지 읽지 못했습니다. 읽으면 풀립니다."
+    if missing.detail == _DETAILS["NAMELESS"]:
+        why = (
+            "마지막으로 읽은 체결 내역에 주문번호가 없는 체결이 있습니다. 그런 체결이 "
+            "없는 내역을 읽거나 그 날을 더 묻지 않으면 풀립니다. 앱에서 확인하세요."
+        )
+    if record is not None:
+        end = _todo(record.bot_id) if missing.held else why
+        why = f"봇 `{record.bot_id}` · 주문 `{record.order_id}`\n{end}"
+    return NotificationEvent(
+        level="warning",
+        title="체결을 다 반영하지 못해 매수를 내지 않음",
+        message=f"계좌 `{event.account_id}` · 봇 `{event.bot_id}` · "
+        f"매수 `{event.symbol}`\n{why}",
+        category="trade",
+    )
 
 
 class UnfitFills:
@@ -170,7 +238,7 @@ class UnfitFills:
                 if held is None
                 else f"{self._order(held.record)}\n까닭: {UNSEEN} "
                 f"({held.unfit.date}). 체결이 있었는지 모르므로 이 주문에 남은 예약을 "
-                f"풀지 않습니다. {_todo(held)}"
+                f"풀지 않습니다. {_todo(held.record.bot_id)}"
             )
             return NotificationEvent(
                 level="error",
@@ -184,7 +252,7 @@ class UnfitFills:
             message=(
                 f"{self._order(held.record)}\n까닭: {held.unfit.reason} "
                 f"(이어서 {polls}번)\n이 주문의 예약은 남아 있고 보유는 반영되지 "
-                f"않았습니다. {_todo(held)}"
+                f"않았습니다. {_todo(held.record.bot_id)}"
             ),
             category="trade",
         )
@@ -207,9 +275,8 @@ class UnfitFills:
         )
 
 
-def _todo(held: HeldFill) -> str:
+def _todo(bot_id: str) -> str:
     """보류의 알림에 적는 할 일."""
-    bot_id = held.record.bot_id
     return (
         "증권사 앱에서 이 주문의 체결과 보유를 확인하세요. 온전한 내역이 오면 스스로 "
         "풀립니다. 더 기다리지 않으려면 앱에서 이 보유를 정리한 뒤 봇을 정지하고 "

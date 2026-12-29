@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple
 
+from ante.broker.unfit_fills import FillScope
 from ante.core import clock
 from ante.rule.base import Rule, RuleAction, RuleContext, RuleEvaluation, RuleResult
 from ante.rule.exceptions import RuleConfigError
@@ -29,6 +30,7 @@ class DailyLossLimitRule(Rule):
     """일일 손실 한도 초과 시 계좌 중지."""
 
     CONFIG_KEYS: ClassVar[frozenset[str]] = frozenset({"max_daily_loss_percent"})
+    FILL_SCOPE: ClassVar[FillScope] = FillScope.ACCOUNT
 
     _PARAM_LIMITS: dict[str, float] = {
         "max_daily_loss_percent": 1,
@@ -107,6 +109,7 @@ class TotalExposureLimitRule(Rule):
     CONFIG_KEYS: ClassVar[frozenset[str]] = frozenset(
         {"max_exposure_percent", "max_exposure_amount"}
     )
+    FILL_SCOPE: ClassVar[FillScope] = FillScope.ACCOUNT
 
     @classmethod
     def validate_config(cls, params: dict[str, Any]) -> list[str]:
@@ -236,6 +239,7 @@ class TradingHoursRule(Rule):
     """
 
     CONFIG_KEYS: ClassVar[frozenset[str]] = frozenset({"allowed_hours", "timezone"})
+    FILL_SCOPE: ClassVar[FillScope] = FillScope.NONE
 
     def __init__(self, rule_id: str, config: dict[str, Any]) -> None:
         """설정을 한 번 해석해 담는다. 형식 밖이면 ``RuleConfigError``."""

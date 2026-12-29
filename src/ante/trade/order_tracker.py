@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable, Collection, Coroutine
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ante.account.errors import AccountNotFoundError
 from ante.account.scoping import require_account_id
@@ -329,6 +329,15 @@ class FillDoubt(StrEnum):
     UNSEEN = "기동 뒤 체결 내역을 다 읽지 못해 보정하지 않음"
 
 
+class Doubt(NamedTuple):
+    """까닭 하나와 그 주문, 보류, 대사가 쉴 종목. 주문이 없으면 주인을 모른다."""
+
+    kind: FillDoubt
+    record: OrderTrackerRecord | None = None
+    unfit: UnfitFill | None = None
+    symbols: Collection[str] = ()
+
+
 async def _never(_: str) -> bool:
     """환수를 물을 곳이 없으면 환수한 봇이 없는 것으로 본다."""
     return False
@@ -366,7 +375,7 @@ class OrderTracker:
         self._history_since: dict[str, str] = {}
         self._history_whole: set[str] = set()
         self._history_seen: set[str] = set()
-        self._nameless: dict[str, set[str]] = {}
+        self._nameless: dict[str, dict[str, frozenset[str]]] = {}
         self._list_cut: set[str] = set()
         self._held: dict[str, dict[str, HeldFill]] = {}
         self._unlooked: dict[str, OrderTrackerRecord] = {}
@@ -1181,19 +1190,34 @@ class OrderTracker:
         self._history_since[account_id] = since
         self._history_whole.discard(account_id)
 
-    def history_applied(self, account_id: str) -> None:
-        """끝까지 온 이력의 체결을 모두 반영했다(물을 주문이 없는 폴도 같다)."""
+    def history_applied(self, account_id: str, apart: Collection[str] = ()) -> None:
+        """끝까지 온 이력의 체결을 모두 반영했다(물을 주문이 없는 폴도 같다).
+
+        ``apart`` 는 따로 묻는 날이다. 그 날에 닿는 주문번호 없는 체결의 기억은 남긴다.
+        """
         self._history_whole.add(account_id)
         self._history_seen.add(account_id)
-        self._nameless.pop(account_id, None)
+        seen = self._nameless.get(account_id, {})
+        self._nameless[account_id] = {
+            day: frozenset().union(*(s for since, s in seen.items() if since <= day))
+            for day in apart
+        }
 
     def list_cut(self, account_id: str, error: IncompleteListError | None) -> None:
         """폴이 끊긴 목록을 받아 만료가 쉰다. 연속 키가 깨진 응답은 세지 않는다."""
         if error is None:
             return
-        self._nameless.setdefault(account_id, set()).update(error.nameless)
         if not error.cursor_broken:
             self._list_cut.add(account_id)
+
+    def saw_nameless(self, account_id: str, day: str, symbols: frozenset[str]) -> None:
+        """``day`` 부터 물은 이력에 있던 주문번호 없는 체결의 종목을 적는다."""
+        days = self._nameless.setdefault(account_id, {})
+        days[day] = days.get(day, frozenset()) | symbols
+
+    def drop_nameless(self, account_id: str, day: str) -> None:
+        """따로 물은 그 날의 온전한 이력을 반영했다."""
+        self._nameless.get(account_id, {}).pop(day, None)
 
     def expiry_done(self, account_id: str) -> None:
         """만료까지 마친 폴. 끊긴 목록의 기억을 지운다."""
@@ -1219,13 +1243,11 @@ class OrderTracker:
 
     def known_doubt(self, account_id: str, symbol: str) -> FillDoubt | None:
         """``fill_doubt`` 의 까닭 가운데 메모리만 읽고 기다림 없이 답하는 것."""
-        held = {sent_symbol(h.record.symbol) for h in self.held_fills(account_id)}
-        if sent_symbol(symbol) in held:
-            return FillDoubt.HELD
-        nameless = self._nameless.get(account_id, ())
-        named = {sent_symbol(name.strip()).upper() for name in nameless}
-        doubtful = named & {"", sent_symbol(symbol).upper()}
-        return FillDoubt.NAMELESS if doubtful else None
+        for doubt in self.doubts(account_id):
+            named = {sent_symbol(name.strip()).upper() for name in doubt.symbols}
+            if named & {"", sent_symbol(symbol.strip()).upper()}:
+                return doubt.kind
+        return None
 
     async def fill_doubt(self, account_id: str, symbol: str) -> FillDoubt | None:
         """그 계좌의 그 종목의 체결을 다 반영했다고 말할 수 없는 까닭(trade/03-07)."""
@@ -1235,6 +1257,21 @@ class OrderTracker:
         if account_id in asked and await self._may_fill(account_id, symbol):
             return FillDoubt.UNSEEN
         return None
+
+    def doubts(self, account_id: str) -> list[Doubt]:
+        """그 계좌에 지금 있는 까닭 모두. 메모리만 읽어 기다림이 없다.
+
+        ``UNSEEN`` 은 끝난 주문이면 묻기 전부터 서고, 온전히 읽기 전이면 주문을 가리지
+        않는다(어느 주문에 체결이 더 올지는 DB만 안다).
+        """
+        held = [(h.record, h.unfit) for h in self.held_fills(account_id)]
+        found = [Doubt(FillDoubt.HELD, r, unfit, (r.symbol,)) for r, unfit in held]
+        found += [Doubt(FillDoubt.UNSEEN, r) for r in self.unlooked(account_id)]
+        if named := frozenset().union(*self._nameless.get(account_id, {}).values()):
+            found.append(Doubt(FillDoubt.NAMELESS, symbols=named))
+        if account_id in self._history_since.keys() - self._history_seen:
+            found.append(Doubt(FillDoubt.UNSEEN))
+        return found
 
     async def orders_by_number(
         self, account_id: str, number: str

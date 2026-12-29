@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
+from ante.broker.unfit_fills import FillScope
 from ante.rule.base import Rule, RuleAction, RuleContext, RuleEvaluation, RuleResult
 from ante.rule.global_rules import _is_finite_numeric
 
@@ -14,6 +15,7 @@ class PositionSizeRule(Rule):
     CONFIG_KEYS: ClassVar[frozenset[str]] = frozenset(
         {"max_position_percent", "max_position_amount"}
     )
+    FILL_SCOPE: ClassVar[FillScope] = FillScope.SYMBOL
 
     @classmethod
     def validate_config(cls, params: dict[str, Any]) -> list[str]:
@@ -91,6 +93,7 @@ class UnrealizedLossLimitRule(Rule):
     """
 
     CONFIG_KEYS: ClassVar[frozenset[str]] = frozenset({"max_unrealized_loss_percent"})
+    FILL_SCOPE: ClassVar[FillScope] = FillScope.BOT
 
     @classmethod
     def validate_config(cls, params: dict[str, Any]) -> list[str]:
@@ -147,6 +150,7 @@ class TradeFrequencyRule(Rule):
     """
 
     CONFIG_KEYS: ClassVar[frozenset[str]] = frozenset({"max_trades_per_hour"})
+    FILL_SCOPE: ClassVar[FillScope] = FillScope.ACCOUNT
 
     @classmethod
     def validate_config(cls, params: dict[str, Any]) -> list[str]:

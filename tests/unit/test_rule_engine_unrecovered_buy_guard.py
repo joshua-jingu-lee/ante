@@ -110,6 +110,10 @@ class FakeOrderTracker:
         self._raise = raise_on_query
         self.calls: list[dict[str, str]] = []
 
+    def doubts(self, account_id: str) -> list[object]:
+        """빠진 체결이 없다."""
+        return []
+
     async def get_open_orders_for(
         self, account_id: str, bot_id: str, symbol: str, side: str
     ) -> list[FakeOrderRecord]:

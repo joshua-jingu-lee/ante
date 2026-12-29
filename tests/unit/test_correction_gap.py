@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from ante.broker.exceptions import IncompleteListError
 from ante.eventbus.events import PositionMismatchEvent, ReconcileEvent
 from tests.unit._correction_gap_table import CELLS, line
 from tests.unit._held_reconcile_table import FILLED, OUTSIDE, Kept
@@ -66,11 +65,9 @@ async def test_a_nameless_fill_between_is_seen_and_the_correction_is_not_told(
     """알린 뒤에 안 까닭이면 고치지 않고, 고쳤다는 이벤트 없이 로그를 남긴다."""
     ready = await bench(hands)
     ready.exchange.positions = {SYMBOL: 7.0}
-    error = IncompleteListError("fake", query="q", received=[])
-    error.nameless = frozenset({SYMBOL})
 
     async def heard(event: PositionMismatchEvent) -> None:
-        ready.desk.tracker.list_cut(ACCOUNT, error)
+        ready.desk.tracker.saw_nameless(ACCOUNT, "20261229", frozenset({SYMBOL}))
 
     ready.desk.bus.subscribe(PositionMismatchEvent, heard)
     with caplog.at_level(logging.WARNING, "ante.trade.reconciler"):

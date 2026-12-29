@@ -510,7 +510,7 @@ def schema_db(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture
 def ledger(schema_db: Path, tmp_path: Path) -> Path:
-    """등식 열이 모두 서는 DB: 실전 봇 b1, 가상 봇 v1, 삭제된 봇 gone."""
+    """등식 열하나가 모두 서는 DB: 실전 봇 b1, 가상 봇 v1, 삭제된 봇 gone."""
     path = tmp_path / "ante.db"
     shutil.copy(schema_db, path)
     with closing(sqlite3.connect(path)) as conn:
@@ -586,6 +586,7 @@ def test_every_equation_sees_rows(ledger: Path) -> None:
         "R8": 1,
         "R9": 0,
         "R10": 0,
+        "R11": 1,
     }
 
 
@@ -757,6 +758,14 @@ BREAKS = [
             " VALUES ('o-lost', 'live', 'b1', 's', '1', 'buy', 'market', 1, '', '')",
         ],
         [("R10", "live/b1/o-lost", "모름 != 끝남")],
+    ),
+    (
+        "buy-stopped-by-a-missing-fill",
+        [
+            "UPDATE trades SET reason = 'fills_unsettled: held_fill'"
+            " WHERE trade_id = 't5'",
+        ],
+        [("R11", "fills_unsettled", "1 != 0")],
     ),
 ]
 

@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, ClassVar, assert_never
 
+from ante.broker.unfit_fills import FillScope
+
 
 class RuleResult(StrEnum):
     """룰 평가 결과."""
@@ -155,6 +157,8 @@ class Rule(ABC):
     """룰 추상 기본 클래스."""
 
     CONFIG_KEYS: ClassVar[frozenset[str]] = frozenset()
+    FILL_SCOPE: ClassVar[FillScope] = FillScope.ACCOUNT
+    """읽는 값에서 빠진 체결이 있으면 막을 매수의 범위. 정하지 않으면 계좌 전체다."""
 
     def __init__(self, rule_id: str, config: dict[str, Any]) -> None:
         """config에서 name·description·priority·enabled를 읽는다.

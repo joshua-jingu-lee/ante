@@ -40,6 +40,7 @@ SYNC = ("treasury/treasury.py", "Treasury._do_sync")
 LOOP = (POLLER, "FillReconcileScheduler._loop")
 RECONCILE = ("bot/reconcile_scheduler.py", "ReconcileScheduler.run_once")
 MANUAL = ("ipc/registry.py", "_handle_broker_reconcile")
+HELD_DAY = (POLLER, "FillReconcileScheduler._ask_held_day")
 OFFLINE = ("cli/commands/broker.py", "reconcile._run_reconcile")
 TRACKER = "trade/order_tracker.py"
 ONE_ROW = ("broker/models.py", "one_row_each")
@@ -398,9 +399,14 @@ WRITERS = {
 }
 "온전함과 끊긴 목록을 적는 함수와, 폴이 그것을 부르는 수."
 FACTS = {
-    "_history_since": {"asking_history", "_may_fill", "fill_doubt"},
-    "_history_seen": {"history_applied", "fill_doubt"},
-    "_nameless": {"history_applied", "list_cut", "known_doubt"},
+    "_history_since": {"asking_history", "_may_fill", "fill_doubt", "doubts"},
+    "_history_seen": {"history_applied", "fill_doubt", "doubts"},
+    "_nameless": {
+        "history_applied",
+        "saw_nameless",
+        "drop_nameless",
+        "doubts",
+    },
     "_history_whole": {"asking_history", "history_applied", "sell_may_fill"},
     "_list_cut": {"list_cut", "expiry_done", "get_open_orders_for"},
 }
@@ -409,6 +415,8 @@ FACTS = {
 def test_the_two_facts_are_written_by_the_poll_and_answered_by_the_tracker() -> None:
     for name, count in WRITERS.items():
         assert called(_sources(), name) == [POLL] * count, name
+    assert called(_sources(), "saw_nameless") == [ASK]
+    assert called(_sources(), "drop_nameless") == [HELD_DAY]
     for name, methods in FACTS.items():
         sites = {(TRACKER, f"OrderTracker.{method}") for method in methods}
         assert readers(_sources(), name) == sites, name

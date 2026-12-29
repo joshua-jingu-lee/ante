@@ -292,10 +292,13 @@ def breaks(at: Revised) -> None:
     exchange.get = broken  # type: ignore[method-assign]
 
 
-async def fared(
-    at: Revised, hands: Hands, cell: str
-) -> tuple[dict[str, Any], set[str]]:
-    """그 칸을 차리고 이력을 고장 낸 뒤의 차단기와 주문, 그동안의 알림의 제목."""
+async def broken_down(
+    at: Revised,
+    hands: Hands,
+    cell: str,
+    ready: Callable[[Revised], Awaitable[None]] | None = None,
+) -> list[int]:
+    """그 칸을 차리고 이력을 고장 낸 폴의 차단기의 셈. ``ready`` 는 고장 앞에 돈다."""
     state, mix, day = cell.split(" / ")
     await at.desk.hold()
     if mix == WITH_HELD:
@@ -312,6 +315,8 @@ async def fared(
         if mix == WITH_CANCEL:
             await at.cancel()
     del ROWS[id(at)]
+    if ready is not None:
+        await ready(at)
     breaks(at)
     at.desk.forget()
     breaker = at.desk.broker.circuit_breaker
@@ -321,6 +326,14 @@ async def fared(
         hands.clock.advance(60.0 if turn else 0.0)
         await polled(at)
         counts.append(breaker.failure_count)
+    return counts
+
+
+async def fared(
+    at: Revised, hands: Hands, cell: str
+) -> tuple[dict[str, Any], set[str]]:
+    """그 칸을 차리고 이력을 고장 낸 뒤의 차단기와 주문, 그동안의 알림의 제목."""
+    counts = await broken_down(at, hands, cell)
     titles = set(at.desk.titles())
     sent = {}
     for side in ("sell", "buy"):
