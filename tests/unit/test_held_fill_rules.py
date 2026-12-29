@@ -1,4 +1,4 @@
-"""장부가 모르는 체결이 규칙의 판정에서 빠지는 것 (#3903, 스펙 18 5.4절과 6.2절의 한계).
+"""장부가 모르는 체결이 있을 때의 규칙의 판정 (#3903, #4000, 스펙 rule-engine 07).
 
 보류가 풀린 종목은 다음 동기화를 기다리지 않고 총 노출에 든다 (#4000, 스펙 treasury/04).
 
@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Mapping
 from dataclasses import replace
@@ -134,11 +135,11 @@ ROWS: dict[str, Any] = {
 
 
 @pytest.mark.parametrize("name", ["포지션 크기", "총 노출", "일일 손실"])
-async def test_a_fill_the_ledger_does_not_know_is_not_judged(
+async def test_a_held_fill_stops_the_buy_and_an_ignored_one_does_not(
     tmp_path: Path, hands: Hands, name: str
 ) -> None:
-    """사실로는 한도를 넘는 매수가, 보류되거나 붙이지 않은 체결이 있으면 지나간다."""
-    passed = {}
+    """한도를 넘는 매수를 보류는 거부하고, 붙이지 않은 다른 날의 행은 막지 못한다."""
+    told = {}
     for how, spoil in ROWS.items():
         own, at, exchange = await _opened(tmp_path / f"{how}.db", hands)
         try:
@@ -162,11 +163,11 @@ async def test_a_fill_the_ledger_does_not_know_is_not_judged(
             await _sync(at, exchange, **{f"s{SYMBOL}": 6.0 if loss else 4.0})
             _limit(desk, name, 200.0 if loss else 4_500.0)
             verdict = await judge(desk)
-            passed[how] = verdict.passed
-            assert verdict.passed or "exceed" in verdict.reason
+            told[how] = "exceed" if "exceed" in verdict.reason else verdict.reason
         finally:
             await _closed(own)
-    assert passed == {"온전함": False, "보류": True, "다른 날의 행": True}
+    held = "fills_unsettled: held_fill"
+    assert told == {"온전함": "exceed", "보류": held, "다른 날의 행": ""}
 
 
 async def test_a_released_symbol_counts_before_the_next_sync(
@@ -205,6 +206,38 @@ async def test_a_released_symbol_counts_before_the_next_sync(
         await _closed(own)
 
 
+async def test_no_buy_passes_during_the_poll_that_releases_a_hold(
+    tmp_path: Path, hands: Hands
+) -> None:
+    """보류가 풀리는 폴의 도중의 매수가 막힌다. 판정은 폴과 번갈아 쉬지 않고 돈다."""
+    own, at, exchange = await _opened(tmp_path / "during.db", hands)
+    try:
+        desk = at.desk
+        await _sync(at, exchange)
+        row = await place(at, "limit")
+        at.exchange.fill(4.0, 1000.0)
+        row["pdno"] = "000660"
+        await at.poll()
+        row["pdno"] = SYMBOL
+        await _sync(at, exchange, **{f"s{SYMBOL}": 4.0})
+        _limit(desk, "총 노출", 4_500.0)
+        told = [(await judge(desk)).reason]
+        poll = asyncio.create_task(at.poll())
+        try:
+            while not poll.done():
+                told.append((await judge(desk)).reason)
+        finally:
+            await within(poll)
+        told.append((await judge(desk)).reason)
+    finally:
+        await _closed(own)
+    reasons = [reason.partition(":")[0] for reason in told]
+    held, counted = "fills_unsettled", "Total exposure would exceed limit"
+    assert (reasons[0], reasons[-1]) == (held, counted)
+    assert reasons == sorted(reasons, reverse=True), "거부의 까닭이 한 번만 바뀐다"
+    assert set(reasons) == {held, counted}
+
+
 async def test_a_symbol_released_while_a_sync_waits_counts(
     tmp_path: Path, hands: Hands
 ) -> None:
@@ -229,7 +262,7 @@ async def test_a_symbol_released_while_a_sync_waits_counts(
         await at.poll()
         await _sync(at, exchange, **{f"s{SYMBOL}": 4.0})
         _limit(desk, "총 노출", 4_500.0)
-        assert (await judge(desk)).passed
+        assert (await judge(desk)).reason == "fills_unsettled: held_fill"
         broker.get_positions = releasing
         await _sync(at, exchange, **{f"s{SYMBOL}": 4.0})
         assert seen == [(4_000.0, False)]
@@ -238,10 +271,10 @@ async def test_a_symbol_released_while_a_sync_waits_counts(
 
 
 @pytest.mark.parametrize("down", [False, True])
-async def test_the_buys_during_a_blind_day_are_judged_by_the_old_holding(
+async def test_no_buy_leaves_during_a_blind_day(
     tmp_path: Path, hands: Hands, down: bool
 ) -> None:
-    """보류된 날의 조회가 실패하는 동안의 매수의 체결도 몰라, 다음 매수가 지나간다."""
+    """보류된 날의 조회가 실패하든 답하든, 총 노출을 켠 계좌의 매수는 나가지 않는다."""
     own, at, exchange = await _opened(tmp_path / "blind.db", hands)
     try:
         row = await place(at, "limit", symbol="000660")
@@ -267,7 +300,7 @@ async def test_the_buys_during_a_blind_day_are_judged_by_the_old_holding(
             hands.clock.advance(60)
             await polled(at)
             await _sync(at, exchange, s000660=4.0, s000200=1.0)
-        assert sent == [1, 1 if down else 0]
+        assert sent == [0, 0]
         assert HELD in at.desk.titles() or not down
     finally:
         await _closed(own)

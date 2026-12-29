@@ -403,9 +403,7 @@ def test_control_a_raw_comparison_is_found() -> None:
 
 RECONCILED = {
     (TRACKER, f"{TRACKED}.known_doubt"): [
-        "sent_symbol(h.record.symbol)",
         "sent_symbol(name.strip())",
-        "sent_symbol(symbol)",
         "sent_symbol(symbol)",
     ],
     (TRACKER, f"{TRACKED}._may_fill"): ["sent_symbol(o.symbol)", "sent_symbol(symbol)"],
@@ -442,7 +440,7 @@ def reconciled(sources: _Sources) -> dict[_Site, list[str]]:
 def test_the_reconcile_compares_symbols_as_they_are_sent() -> None:
     assert reconciled(_sources()) == RECONCILED
     for path, old, new in (
-        (TRACKER, "sent_symbol(h.record.symbol)", "h.record.symbol"),
+        (TRACKER, "sent_symbol(name.strip())", "name.strip()"),
         ("broker/models.py", 'sent_symbol(r["symbol"])', 'r["symbol"]'),
     ):
         assert reconciled(_changed(path, old, new)) != RECONCILED

@@ -320,8 +320,9 @@ class FillReconcileScheduler:
         candidate_dates.extend(e.submitted_date for e in self._fallback_verify.values())
         fresh = [h for h in held if h.unfit.date >= today]
         candidate_dates.extend(h.unfit.date for h in fresh)
+        apart_days = {h.unfit.date for h in held}
         if not candidate_dates:
-            self._tracker.history_applied(self._account_id)
+            self._tracker.history_applied(self._account_id, apart_days)
             self._tracker.expiry_done(self._account_id)
             await self._tell_stop_limits()
             self._unfit.unasked()
@@ -350,7 +351,8 @@ class FillReconcileScheduler:
         history_complete = incomplete is None and not undated
 
         if incomplete is None:
-            self._tracker.history_applied(self._account_id)
+            older = {day for day in apart_days if day < from_date}
+            self._tracker.history_applied(self._account_id, older)
             try:
                 applied += await self._apply_position_fallback()
             except IncompleteListError as exc:
@@ -400,6 +402,7 @@ class FillReconcileScheduler:
         try:
             history = await self._broker.get_order_history(from_date=start, to_date=end)
         except IncompleteListError as exc:
+            self._tracker.saw_nameless(self._account_id, start, exc.nameless)
             return read_rows(exc.received, start, end, zone), exc
         return read_rows(history, start, end, zone), None
 
@@ -572,6 +575,7 @@ class FillReconcileScheduler:
             if incomplete is not None:
                 logger.warning("보류된 날의 체결 내역이 끝까지 안 옴: %s", incomplete)
             else:
+                self._tracker.drop_nameless(self._account_id, day)
                 for left_over in self._tracker.held_fills(self._account_id):
                     if (left_over.unfit.key, left_over.unfit.date) == ("", day):
                         self._tracker.release_fill(left_over.record.order_id, "")

@@ -17,6 +17,12 @@ from ante.account.gate import account_status_block_reason, build_not_ready_notif
 from ante.account.presets import account_market
 from ante.account.timezone import day_zone
 from ante.broker.order_types import account_order_types
+from ante.broker.unfit_fills import (
+    FillScope,
+    MissingFill,
+    missing_fill,
+    missing_notice,
+)
 from ante.core import clock
 from ante.core.market_data_vocab import quantity_fits, symbol_fits, symbol_shape
 from ante.core.notice_interval import NOTICE_INTERVAL_HOURS, NoticeInterval
@@ -60,7 +66,7 @@ if TYPE_CHECKING:
     from ante.eventbus.events import OrderModifyEvent, OrderRequestEvent
     from ante.instrument.service import InstrumentService
     from ante.trade.models import PositionSnapshot
-    from ante.trade.order_tracker import OrderTracker
+    from ante.trade.order_tracker import Doubt, OrderTracker
     from ante.trade.service import TradeService
     from ante.treasury.treasury import Treasury
 
@@ -72,6 +78,7 @@ _MARKET_PRICE_TIMEOUT_SECONDS = 10.0
 _TRADE_FREQUENCY_WINDOW = timedelta(minutes=60)
 
 HOLDING_QUOTE_UNAVAILABLE_REASON = "holding_quote_unavailable"
+FILLS_UNSETTLED_REASON = "fills_unsettled"
 
 STORED_APPLIED_ON_RESTART = "저장됐고 재기동 때 적용된다"
 
@@ -1059,11 +1066,47 @@ class RuleEngine:
             lambda: _stop_limit_price_notification(self._account_id, event, reason),
         )
 
+    def _doubts(self, side: str) -> list[Doubt]:
+        """매수면 장부에 빠진 체결이 있는 까닭들. 매도면 보지 않는다."""
+        if side != "buy" or self._order_tracker is None:
+            return []
+        return self._order_tracker.doubts(self._account_id)
+
+    def _missing_fill(
+        self, context: RuleContext, tier: RuleContext | None, before: list[Doubt]
+    ) -> MissingFill | None:
+        """앞서 본 것과 지금 가운데, 적용되는 룰의 값에서 빠진 체결이 있는 상태."""
+        rules = [r for r in self._account_rules if r.is_applicable(context)]
+        others = self._strategy_rules.get(context.strategy_id, [])
+        rules += [r for r in others if r.is_applicable(tier or context)]
+        scope = max((r.FILL_SCOPE for r in rules), default=FillScope.NONE)
+        seen = before + self._doubts(context.side)
+        return missing_fill(seen, scope, context.bot_id, context.symbol)
+
+    async def _refuse_missing_fill(
+        self, event: OrderRequestEvent, missing: MissingFill
+    ) -> None:
+        """빠진 체결이 있는 매수의 거부를 내고 봇마다 간격을 두고 알린다."""
+        reason = f"{FILLS_UNSETTLED_REASON}: {missing.detail}"
+        await self._eventbus.publish(
+            _build_safe_rejected_event(
+                account_id=self._account_id, event=event, reason=reason
+            )
+        )
+        await self._tell_refusal(
+            event,
+            lambda: missing_notice(event, missing),
+            (FILLS_UNSETTLED_REASON, event.bot_id),
+        )
+
     async def _tell_refusal(
-        self, event: OrderRequestEvent, build: Callable[[], NotificationEvent]
+        self,
+        event: OrderRequestEvent,
+        build: Callable[[], NotificationEvent],
+        key: tuple[str, ...] = (),
     ) -> None:
         """거부를 알린다. 같은 주문은 간격이 지나야 다시, 실패하면 다음 거부에서."""
-        key = tuple(
+        key = key or tuple(
             _safe_str(part)
             for part in (
                 event.bot_id,
@@ -1357,6 +1400,7 @@ class RuleEngine:
             )
             return
 
+        before = self._doubts(event.side)
         account = await self._read_account()
         zone = day_zone(account)
         currency = account_market(account).currency
@@ -1484,6 +1528,10 @@ class RuleEngine:
             else dataclasses.replace(context, metadata=dict(strategy_meta))
         )
 
+        missing = self._missing_fill(context, strategy_context, before)
+        if missing is not None:
+            await self._refuse_missing_fill(event, missing)
+            return
         result = self.evaluate(context, strategy_context)
 
         if not refuses(result.overall_result):

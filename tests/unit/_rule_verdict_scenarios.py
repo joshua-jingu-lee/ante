@@ -168,6 +168,11 @@ def _changed_holding(made: Bench) -> None:
     made.inputs.updated_at = "2026-12-29 00:30:00"
 
 
+def _missing_fill(made: Bench) -> None:
+    """주문번호 없는 체결을 본 계좌."""
+    made.desk.tracker.saw_nameless(ACCOUNT, "20261229", frozenset({""}))
+
+
 class _Explodes(Rule):
     def evaluate(self, context: RuleContext) -> RuleEvaluation:
         raise RuntimeError("룰의 가짜 실패")
@@ -264,6 +269,7 @@ NEW_SCENARIOS = [
     Scenario(NEW, "empty-snapshot", _with(_empty_snapshot)),
     Scenario(NEW, "changed-holding", _with(_changed_holding)),
     Scenario(NEW, "unpriced-holding", _with(_unpriced_holding)),
+    Scenario(NEW, "missing-fill", _with(_missing_fill)),
     Scenario(NEW, "guarded", _with(nothing_held), _left_open(HOUR_AGO)),
     Scenario(NEW, "guarded-held", _order("buy"), _left_open(HOUR_AGO)),
     Scenario(NEW, "guarded-ahead", _with(nothing_held), _left_open(HOUR_AHEAD)),

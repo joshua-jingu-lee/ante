@@ -102,9 +102,7 @@ async def test_symbols_are_compared_as_they_are_sent(
     hands: Hands, said: str, asked: str, doubted: bool
 ) -> None:
     ready = await bench(hands)
-    error = IncompleteListError("fake", query="q", received=[])
-    error.nameless = frozenset({said})
-    ready.desk.tracker.list_cut(ACCOUNT, error)
+    ready.desk.tracker.saw_nameless(ACCOUNT, "20261229", frozenset({said}))
     found = await ready.desk.tracker.fill_doubt(ACCOUNT, asked)
     assert found is (FillDoubt.NAMELESS if doubted else None)
 
