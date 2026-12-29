@@ -177,6 +177,11 @@ async def test_a_page_that_repeats_to_the_limit_is_read_once(hands: Hands) -> No
         return original(url, headers, {**params, FK100: "", NK100: ""})
 
     exchange.get = get  # type: ignore[method-assign]
+    exchange.cut = {HOLDINGS: LAST_PAGE}
+    with pytest.raises(IncompleteListError) as caught:
+        await ready.desk.broker.get_account_positions()
+    assert [row["symbol"] for row in caught.value.received].count(SYMBOL) == 100
+    pages = 0
     told = said(await ready.reconcile(LAST_PAGE))
     assert pages == 100
     assert await ready.book() == (7.0, 1000.0)
@@ -241,3 +246,23 @@ async def test_the_balance_sync_of_a_split_symbol_keeps_the_values(
     exchange.cut = {}
     await desk.treasury._do_sync(desk.broker, desk.positions)
     assert desk.treasury._external_purchase_amount == 3000.0
+
+
+async def test_a_zero_row_overlaps_only_in_the_reconcile_of_a_cut_list(
+    hands: Hands,
+) -> None:
+    """온전한 목록의 대사와 동기화는 수량 0의 행을 버린 뒤에 견준다."""
+    ready = await bench(hands)
+    desk = ready.desk
+    _split(ready.exchange, SYMBOL, (7.0, 1000.0), CLOSED)
+    assert await ready.reconcile(NO_KEYS) == []
+    assert await ready.book() == (HELD, 1000.0)
+    desk.treasury._sync_interval_seconds = 300
+    ready.exchange.cut = {HOLDINGS: NO_KEYS}
+    with pytest.raises(IncompleteListError):
+        await desk.treasury._do_sync(desk.broker, desk.positions)
+    ready.exchange.cut = {}
+    await desk.treasury._do_sync(desk.broker, desk.positions)
+    assert desk.treasury.get_synced_price(SYMBOL) == (1000.0, None)
+    assert await ready.reconcile(WHOLE) != []
+    assert await ready.book() == (7.0, 1000.0)

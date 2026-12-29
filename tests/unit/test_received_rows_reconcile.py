@@ -424,3 +424,65 @@ async def test_a_poll_between_the_question_and_the_correction(
     await ready.poll()
     await ready.reconcile(NO_KEYS)
     assert (await ready.book())[0] == held - 7
+
+
+async def test_a_book_that_fell_to_zero_stays_and_is_only_told(hands: Hands) -> None:
+    """보정한 뒤 같은 매도가 한 번 더 들어 장부가 0이면 다음 대사들이 고치지 않는다."""
+    ready = await bench(hands)
+    odno = await ready.order("sell")
+    await ready.poll()
+    ready.exchange.fill(4.0, odno=odno)
+    ready.exchange.positions = {SYMBOL: HELD - 4 - 2}
+    await ready.reconcile(NO_KEYS)
+    assert (await ready.book())[0] == HELD - 6
+    await ready.poll()
+    assert (await ready.book())[0] == 0.0
+    for shape in (NO_KEYS, WHOLE, NO_KEYS, WHOLE):
+        told = await ready.reconcile(shape)
+        notices = [e for e in told if isinstance(e, NotificationEvent)]
+        assert [e.level for e in notices] == ["critical"]
+        assert "사유: 미귀속 보유" in notices[0].message
+        assert (await ready.book())[0] == 0.0
+        await ready.poll()
+
+
+async def test_a_past_sell_explains_until_it_expires(hands: Hands) -> None:
+    ready = await world(hands, "sell_past", "cut")
+    ready.exchange.positions = {SYMBOL: HELD - 3}
+    for _ in range(2):
+        told = said(await ready.reconcile(NO_KEYS))
+        assert "ante 미반영 체결" in str(told)
+        assert (await ready.book())[0] == HELD
+    await ready.poll()
+    await ready.reconcile(NO_KEYS)
+    assert (await ready.book())[0] == HELD - 3
+
+
+async def test_a_past_buy_that_fills_after_the_correction_counts_twice(
+    hands: Hands,
+) -> None:
+    """날이 바뀌고 폴이 답을 받기 전의 대사는 증권사의 수량으로 고친다."""
+    ready = await bench(hands)
+    odno = await ready.order("buy")
+    await ready.poll(cut=NO_KEYS)
+    hands.clock.advance(DAY)
+    ready.exchange.fill(4.0, odno=odno)
+    ready.exchange.positions = {SYMBOL: HELD + 4}
+    await ready.reconcile(NO_KEYS)
+    assert (await ready.book())[0] == HELD + 4
+    await ready.poll()
+    assert (await ready.book())[0] == HELD + 8
+    await ready.reconcile(NO_KEYS)
+    assert (await ready.book())[0] == HELD + 4
+
+
+async def test_a_past_buy_still_explains_when_the_key_is_broken(hands: Hands) -> None:
+    """연속 키를 읽을 수 없는 응답으로 만료가 쉬면 대사는 지난 날의 매수를 센다."""
+    ready = await world(hands, "buy_past", "broken")
+    ready.exchange.positions = {SYMBOL: HELD + 2}
+    for shape in (NO_KEYS, WHOLE):
+        assert "ante 미반영 체결" in str(said(await ready.reconcile(shape)))
+        assert (await ready.book())[0] == HELD
+    await ready.poll(cut=NO_KEYS)
+    await ready.reconcile(WHOLE)
+    assert (await ready.book())[0] == HELD + 2
