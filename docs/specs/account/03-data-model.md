@@ -89,7 +89,7 @@
 | `mock` | `TEST` | `KRW` | `Asia/Seoul` | 00:00–23:59 | 0 | `mock` | `모의` | 없음(`[]`) | 없음 |
 | `kis-overseas` | `US` | `USD` | `America/New_York` | 04:00–18:00 | 0.5% | `us-stock` | `미국 주식` | `app_key`, `app_secret`, `account_no` | `trading_hours` |
 
-프리셋에는 수수료율이 없다. 새 계좌의 두 수수료율은 0이다. 가상 체결의 수수료도 계좌의 수수료율로 셈한다([broker-adapter/06-broker-presets.md](../broker-adapter/06-broker-presets.md)).
+새 계좌의 두 수수료율은 0이다. 가상 체결의 수수료도 계좌의 수수료율로 셈한다([broker-adapter/06-broker-presets.md](../broker-adapter/06-broker-presets.md)).
 
 ### BROKER_REGISTRY
 

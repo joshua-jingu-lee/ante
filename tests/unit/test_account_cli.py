@@ -1778,7 +1778,12 @@ _ACCOUNT_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '  "data": {}\n'
         "}\n"
     ),
-    ("create", "text"): ('계좌 "test2" 생성 완료 (TEST / KRW / test)\n'),
+    ("create", "text"): (
+        '계좌 "test2" 생성 완료 (TEST / KRW / test)\n'
+        "  매수 수수료: 0.015%\n"
+        "  매도 수수료: 0.195%\n"
+        "  수수료율은 서버를 멈춘 때 ante account set-commission으로 고친다\n"
+    ),
     ("create", "json"): (
         "{\n"
         '  "status": "ok",\n'
@@ -1788,7 +1793,9 @@ _ACCOUNT_OUTPUT_BYTES: dict[tuple[str, str], str] = {
         '    "account_id": "test2",\n'
         '    "exchange": "TEST",\n'
         '    "currency": "KRW",\n'
-        '    "broker_type": "test"\n'
+        '    "broker_type": "test",\n'
+        '    "buy_commission_rate": "0.00015",\n'
+        '    "sell_commission_rate": "0.00195"\n'
         "  }\n"
         "}\n"
     ),

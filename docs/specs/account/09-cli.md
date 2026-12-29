@@ -95,16 +95,7 @@ runtime이 살아 있으면 `ACCOUNT_STRUCTURAL_CHANGE_REQUIRES_STOPPED_SERVER` 
 
 ### CLI 출력 예시
 
-```
-$ ante account create --broker-type mock --account-id paper --name "모의" --trading-mode virtual
-
-계좌 "paper" 생성 완료 (TEST / KRW / mock)
-  매수 수수료: 0%
-  매도 수수료: 0%
-  수수료율은 서버를 멈춘 때 ante account set-commission으로 고친다
-```
-
-JSON에는 두 요율이 `account info`의 JSON과 같은 글로 들어간다.
+`ante account create`는 저장된 두 요율과 그것을 고치는 명령의 이름을 보인다.
 
 ```
 $ ante account list
