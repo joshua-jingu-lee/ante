@@ -189,6 +189,10 @@ self.ctx.cancel_order(order_id="ORD-001", reason="전략 조건 변경")
 
 봇의 주문이 닫힌 뒤(정지, 계좌 정지, 실행 오류, 삭제, 서비스 종료) `on_fill`과 `on_order_update`에서 넣은 정정은 버려집니다. 삭제 중인 봇에서는 취소도 버려지고 그 주문은 삭제의 정리가 취소합니다.
 
+한 스텝에서 낸 스톱지정가의 취소와 다른 유형의 취소는 나란히 나가므로 그 `on_order_update`의 차례는 정해지지 않습니다.
+
+`cancel_failed`의 `reason`이 `Circuit breaker OPEN`으로 시작하면 증권사에 닿지 못해 취소가 나가지 않은 것입니다. 시스템이 다시 내지 않으므로, 아직 취소하려면 다음 스텝에서 `cancel_order()`를 다시 부릅니다.
+
 > **주문 정정(`modify_order`)은 v1=가격 정정만 지원합니다(price-only, #2391).** `self.ctx.modify_order(order_id, price=신규가격, reason=...)`로 **미체결(`open`) 지정가 주문의 가격을 정정**할 수 있습니다(매수는 신규가 ≤ 원주문가, 매도는 가격 정정). 성공하면 `on_order_update` 알림에 `status="modified"`로 통보됩니다. **다음 경우는 거부되며**(`on_order_update`의 `reason` 필드로 사유 전달), 이때는 **`cancel_order()`로 취소한 뒤 새 주문을 다시 제출**하세요: 수량 변경(`modify_qty_change_unsupported`), 매수 가격 인상(`modify_budget_increase_unsupported`), 부분체결/종료 주문(`modify_partial_or_terminal_unsupported`), 다른 봇의 주문(`modify_not_owner`), 비지정가(시장가) 주문(`modify_unsupported_order_type`), 무효 가격(`modify_invalid_args`). 계좌가 정지됐거나 계좌 상태를 조회할 수 없으면 새 주문처럼 정정도 거부됩니다(`account_suspended`, `account_status_unavailable`). 사유 `modify_interrupted`는 정정됐을 수 있으니 열린 주문을 다시 읽으세요. 수량 변경 등 고급 정정과 실전 KIS 정정 검증은 후속 작업(#2393, oracle)으로 분리되어 있습니다.
 
 **기술 지표:** `get_indicator()`로 기술 지표를 사용할 수 있습니다. 내부적으로 [pandas-ta](https://github.com/twopirllc/pandas-ta)를 사용하며, **아래 15종**을 지원합니다. 파라미터 키는 pandas-ta 규약(`length` 등)을 따르며, 등록되지 않은 지표 이름은 `ValueError: Unknown indicator`로 거부됩니다.
