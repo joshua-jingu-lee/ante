@@ -41,10 +41,24 @@ SLOT = 1.15 + 0.1
 "요청 창의 한 자리와 반올림."
 OPENED = "Circuit breaker OPEN"
 RECOVERY = 60.0
-BLOCKED = {"stop": 37, "delete": 15, "account": 41, "kill": 41, STRATEGY: 37}
-"길마다 새로 막힌 취소의 수. 늘면 붉다."
-MUCH_LATER = {"stop": 27, "delete": 15, "account": 41, "kill": 41, STRATEGY: 0}
-"그 때문에 전보다 60초 넘게 늦게 거둔 주문의 수."
+THREE, ONE, MANY = "three", "one", "many"
+"주문 셋의 격자와, 봇 하나와 여럿의 나머지. 나누는 것은 한 테스트의 시간 때문이다."
+BLOCKED = {
+    ("stop", ONE): (10, 6),
+    ("delete", ONE): (2, 2),
+    ("account", ONE): (10, 10),
+    (STRATEGY, ONE): (10, 0),
+    ("stop", THREE): (13, 11),
+    ("delete", THREE): (12, 12),
+    ("account", THREE): (13, 13),
+    ("kill", THREE): (13, 13),
+    (STRATEGY, THREE): (13, 0),
+    ("stop", MANY): (14, 10),
+    ("delete", MANY): (1, 1),
+    ("account", MANY): (18, 18),
+    (STRATEGY, MANY): (14, 0),
+}
+"새로 막힌 취소와, 그 때문에 전보다 60초 넘게 늦게 거둔 주문의 수. 늘면 붉다."
 STRATEGY_BLOCKED = {
     "0.0 | S0:silent S0:silent L0:ok",
     "40.0 | L0:cut S0:silent L0:ok",
@@ -68,17 +82,28 @@ def test_the_baseline_has_every_cell() -> None:
     assert sorted(BEFORE) == sorted(grid.name for grid in grids())
 
 
+def _part(grid: Grid, small: set[str]) -> str:
+    if grid.name in small:
+        return THREE
+    return MANY if any(bot for *_, bot in grid.orders) else ONE
+
+
 def _ago(grid: Grid) -> float:
     """차단기가 그 앞에 열린 초."""
     return RECOVERY if grid.breaker == HALF else float(grid.breaker or 0.0)
 
 
 @LATE
-@pytest.mark.parametrize("how", WAYS)
+@pytest.mark.parametrize(("how", "part"), BLOCKED)
 async def test_no_cancel_is_lost_or_late_but_the_named(
-    tmp_path: Path, how: str
+    tmp_path: Path, how: str, part: str
 ) -> None:
-    cells = {g.name: g for g in grids() if g.how == how and g.shut_at is None}
+    small = {g.name for g in three()}
+    cells = {
+        g.name: g
+        for g in grids()
+        if g.how == how and g.shut_at is None and _part(g, small) == part
+    }
     blocked: list[str] = []
     much_later = 0
     for name, seen in (await measure(tmp_path, list(cells.values()))).items():
@@ -112,11 +137,9 @@ async def test_no_cancel_is_lost_or_late_but_the_named(
                 assert seen.done[index] is None, name
                 [reason] = seen.told[index]
                 assert reason.startswith(OPENED), (name, reason)
-    assert len(blocked) == BLOCKED[how], blocked
-    assert much_later == MUCH_LATER[how]
-    if how == STRATEGY:
-        small = {g.name for g in three()}
-        names = {n.partition(" | ")[2] for n in blocked if n in small}
+    assert (len(blocked), much_later) == BLOCKED[how, part], blocked
+    if (how, part) == (STRATEGY, THREE):
+        names = {n.partition(" | ")[2] for n in blocked}
         assert names == STRATEGY_BLOCKED
 
 
@@ -171,6 +194,30 @@ async def test_a_blocked_cancel_goes_out_when_the_broker_is_back(
         assert None not in seen.done
         last = max(at for at in seen.done if at is not None)
         assert back <= last <= back + 2 * INTERVAL_SECONDS + SLOT * len(orders)
+
+
+@LATE
+async def test_the_bound_is_two_rounds_and_a_silent_order_makes_them_longer(
+    tmp_path: Path,
+) -> None:
+    """답 없는 주문이 앞에 있으면 초로는 늦어져도 둘째 회차에는 나간다."""
+    taken = []
+    for silent in (1, 8):
+        seen = await halted(
+            tmp_path / f"{silent}.db",
+            "account",
+            [*[("S", SILENT, 0)] * silent, ("L", OK, 0)],
+            breaker=40.0,
+            back=float("inf"),
+            horizon=900.0,
+        )
+        assert seen.first[-1] is None
+        done = seen.done[-1]
+        assert done is not None
+        end = max(seen.ended, *(at + RECOVERY for at in seen.opened), 20.0)
+        assert 1 <= sum(end < at <= done for at in seen.rounds) <= 2
+        taken.append(done - end)
+    assert taken[0] < 2 * INTERVAL_SECONDS < taken[1]
 
 
 @pytest.mark.parametrize("breaker", [0.0, 40.0, 55.0, HALF])

@@ -46,6 +46,8 @@ HALTS = ("stop", "delete", "account", "kill")
 "``kill`` 은 실제 계좌 서비스의 전체 정지다."
 STRATEGY = "strategy"
 WAYS = (*HALTS, STRATEGY)
+FULL = ("stop", "delete", "account", STRATEGY)
+"모든 격자를 도는 길. 전체 정지는 계좌의 정지와 같은 정리라 주문 셋의 격자만 돈다."
 OK, REFUSED, COLD, CUT, SILENT = "ok", "refused", "cold", "cut", "silent"
 """그 주문의 취소가 받는 답. 거부는 등록되지 않은 코드이고 ``cold`` 는 HTTP 500에
 붙은 것이다. 답이 없으면 10초가 간다."""
@@ -91,6 +93,8 @@ class Seen:
     "정리의 알림에 적힌 실패의 수를 더한 것."
     ended: float = 0.0
     "정지의 부름이 돌아온 때."
+    rounds: list[float] = field(default_factory=list)
+    "남은 주문의 회차가 시작한 때."
     left: int = 0
     "끝난 뒤 남은 줄의 태스크."
 
@@ -221,6 +225,13 @@ class _Cell:
         desk.gateway._default_rate_config = RateLimitConfig(3, 1)
         desk.gateway._rate_limiters.clear()
         self.works = leftovers(desk)
+        sweep = self.works._sweep
+
+        async def counted(account_id: str, number: int) -> None:
+            self.seen.rounds.append(self.now())
+            await sweep(account_id, number)
+
+        self.works._sweep = counted  # type: ignore[method-assign]
         self.timed = [self.works, manager]
         self.timed += [*manager._executors.values(), *manager._supervisors.values()]
         for connection in (desk.db._writer, desk.db._reader):
@@ -390,7 +401,7 @@ def dead(
     """봇마다 이미 끝난 주문 몇과 살아 있는 주문 하나. 그 자리는 앞, 가운데, 뒤다."""
     made: dict[str, Grid] = {}
     for how, many, count, gone, alive, place, breaker in product(
-        WAYS,
+        FULL,
         bots,
         counts,
         (("L", REFUSED), ("L", COLD), ("L", SILENT), ("S", REFUSED), ("S", SILENT)),
@@ -410,7 +421,7 @@ def between() -> list[Grid]:
     """닿지 못하는 지정가 사이에 받아들여지는 스톱지정가가 낀 칸."""
     cut, held = ("L", CUT, 0), ("S", OK, 0)
     rows = [(cut, held) * many + (("L", OK, 0),) for many in (2, 3)]
-    return [Grid(how, row, CLOSED) for how in WAYS for row in rows]
+    return [Grid(how, row, CLOSED) for how in FULL for row in rows]
 
 
 def shut() -> list[Grid]:
