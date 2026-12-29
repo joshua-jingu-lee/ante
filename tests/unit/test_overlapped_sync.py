@@ -6,8 +6,13 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
+from ante.account.models import TradingMode
+from ante.trade.position import PositionHistory
+from ante.treasury.treasury import Treasury
 from tests.unit._overlapped_sync_table import CELLS, FREED, OUT, Cell, seen
 
 NEAR = 1e-6
@@ -58,3 +63,17 @@ def test_the_excess_is_the_doubtful_outside_holding() -> None:
             assert grown == pytest.approx(0.0), cell
         else:
             assert 0.0 < grown <= now.outside + NEAR, cell
+
+
+def test_two_spellings_with_different_values_are_doubtful_too() -> None:
+    """한 목록에 두 표기로 다르게 온 외부 종목도 총 노출에서 외부로 빼지 않는다."""
+    made: Any = Treasury(
+        None,  # type: ignore[arg-type]
+        None,  # type: ignore[arg-type]
+        account_id="acc",
+        trading_mode=TradingMode.LIVE,
+    )
+    ledger = PositionHistory(None)  # type: ignore[arg-type]
+    made._eval_amount, made._external_eval_amount = 20_000.0, 9_000.0
+    made._outside = (ledger, [("660", 5_000.0), ("000660", 3_000.0), ("X", 1_000.0)])
+    assert made.get_exposure_inputs().total_exposure == 19_000.0
