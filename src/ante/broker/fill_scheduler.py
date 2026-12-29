@@ -6,7 +6,7 @@ import asyncio
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, timedelta, tzinfo
 from typing import TYPE_CHECKING
 
@@ -18,7 +18,7 @@ from ante.broker.stop_limit_watch import (
     WatchedPoll,
     notification,
 )
-from ante.broker.unfinished_lists import uncounted
+from ante.broker.unfinished_lists import NAMELESS_FILLS, uncounted
 from ante.broker.unfit_fills import UnfitFills
 from ante.core import clock
 from ante.core.account_id import require_account_id
@@ -32,6 +32,7 @@ from ante.core.fill_report import (
 )
 from ante.core.time import business_date, day_bounds
 from ante.core.time import business_date_kst as business_date_kst
+from ante.core.uncancelled import cancel_requested
 from ante.eventbus.events import NotificationEvent
 
 if TYPE_CHECKING:
@@ -157,6 +158,7 @@ class FillReconcileScheduler:
             lambda bot_id: self._tracker.is_refunded(bot_id),
         )
         self._strays: set[tuple[str, str]] = set()
+        self._undated: dict[tuple[str, str], set[object]] = {}
         self._asked_day = ""
 
     @property
@@ -294,7 +296,8 @@ class FillReconcileScheduler:
         try:
             return await self._poll()
         finally:
-            await self._unfit.tell()
+            if not cancel_requested():
+                await self._unfit.tell()
 
     async def _poll(self) -> int:
         """open·감시(만료 전) → history 1콜 → fallback → 만료 → 감시 → 보류된 날."""
@@ -318,27 +321,21 @@ class FillReconcileScheduler:
         candidate_dates.extend(h.unfit.date for h in held if h.unfit.date >= today)
         if not candidate_dates:
             await self._tell_stop_limits()
-            applied = await self._ask_held_day(held, "", zone)
+            self._unfit.unasked()
+            applied = await self._ask_held_day(held, "", today, zone)
+            self._end(held, {})
             self._unfit.looked(self._tracker.held_fills(self._account_id))
             return applied
         from_date = min(candidate_dates)
 
         await self._ask_numbers(open_orders)
-        incomplete: IncompleteListError | None = None
         try:
-            history = await self._broker.get_order_history(
-                from_date=from_date, to_date=today
-            )
-            rows = read_rows(history, from_date, today, zone)
-        except IncompleteListError as exc:
-            incomplete = exc
-            rows = read_rows(exc.received, from_date, today, zone)
+            rows, incomplete = await self._ask(from_date, today, zone)
         except ValueError:
             self._unfit.unreadable()
             raise
-        else:
+        if incomplete is None:
             self._unfit.readable()
-
         watched = {o.order_id for o in watch}
         applied, filled, undated = await self._take(rows, watched)
         history_complete = incomplete is None and not undated
@@ -363,12 +360,34 @@ class FillReconcileScheduler:
         )
         if incomplete is None:
             applied += await self._ask_held_day(
-                held, today if from_date == today else "", zone
+                held, today if from_date == today else "", today, zone
             )
+            self._end(held, {})
+        elif incomplete.query == NAMELESS_FILLS:
+            reason = "그 날의 내역에 번호 없는 체결이 있다"
+            past = [o.order_id for o in open_orders if o.submitted_date < today]
+            self._end(held, dict.fromkeys(past, reason))
         self._unfit.looked(self._tracker.held_fills(self._account_id))
         if incomplete is not None:
             raise incomplete
         return applied
+
+    async def _ask(
+        self, start: str, end: str, zone: tzinfo
+    ) -> tuple[list[SeenRow], IncompleteListError | None]:
+        """그 기간의 이력의 행과, 온전하지 않은 목록이면 그 오류."""
+        try:
+            history = await self._broker.get_order_history(from_date=start, to_date=end)
+        except IncompleteListError as exc:
+            return read_rows(exc.received, start, end, zone), exc
+        return read_rows(history, start, end, zone), None
+
+    def _end(self, held: list[HeldFill], stuck: dict[str, str]) -> None:
+        """본 이력을 추적기에 알린다. 이 폴에 풀린 주문은 봇의 삭제가 닫아도 된다."""
+        left = {h.record.order_id for h in self._tracker.held_fills(self._account_id)}
+        freed = {h.record.order_id for h in held if h.record.is_open} - left
+        reason = "만료를 기다리는 지난 날의 주문이다"
+        self._tracker.looked(self._account_id, dict.fromkeys(freed, reason) | stuck)
 
     async def _take(
         self, rows: list[SeenRow], watched: set[str]
@@ -384,7 +403,7 @@ class FillReconcileScheduler:
         for record, unfit in found.unfit:
             if record.order_id not in whole and await self._hold(record, unfit):
                 blocked.add((record.order_id, unfit.key))
-        self._let_go(rows, found, whole, blocked)
+        self._let_go(rows, blocked)
         for row in rows:
             if row.filled:
                 await self._verify_fallback_against_ccld(
@@ -395,8 +414,9 @@ class FillReconcileScheduler:
         filled = []
         for owner, report in found.fit:
             try:
+                key = (owner.record.order_id, order_number_key(report.number))
                 delta = await self._applier.apply_cumulative(
-                    account_id=self._account_id, report=report
+                    account_id=self._account_id, report=report, frees=key not in blocked
                 )
             except FillMismatchError as exc:
                 unfit = UnfitFill(report.number, report.date, exc.reason, filled=True)
@@ -417,27 +437,24 @@ class FillReconcileScheduler:
         for row in rows:
             if row.filled == 0:
                 continue
-            owners = await self._tracker.orders_by_number(self._account_id, row.number)
+            own, owners = await self._owners(row)
             if not row.date:
                 found.undated = True
                 found.unfit += [
                     (o.record, UnfitFill(row.number, o.date, "날짜를 모른다", False))
                     for o in owners
-                    if o.record.is_open or o.record.order_id in watched
+                    if (o.record.is_open or o.record.order_id in watched)
+                    and not self._answered(o.record, row)
                 ]
                 continue
             owner = next((o for o in owners if o.date == row.date), None)
-            if owner is None:
-                owner, _ = await self._applier.trace(
-                    self._account_id, row.chain, row.date, row.symbol, row.side
-                )
             if owner is not None:
                 answer = read_fill(row, owner)
                 if isinstance(answer, FillReport):
                     found.fit.append((owner, answer))
                 else:
                     found.unfit.append((owner.record, answer))
-            elif stray := astray(row, owners, given):
+            elif stray := astray(row, own, given):
                 reason = "번호의 날짜와 다른 날의 행이다"
                 unfit = UnfitFill(row.number, stray.date, reason, filled=False)
                 found.unfit.append((stray.record, unfit))
@@ -450,6 +467,37 @@ class FillReconcileScheduler:
                     row.date,
                 )
         return found
+
+    async def _owners(
+        self, row: SeenRow
+    ) -> tuple[list[NumberedOrder], list[NumberedOrder]]:
+        """그 번호를 쓴 우리 주문들과, 원주문번호를 따라간 것(지정가)까지 더한 것."""
+        found: list[NumberedOrder] = []
+        own: list[NumberedOrder] = []
+        for at, number in enumerate(row.chain):
+            orders = await self._tracker.orders_by_number(self._account_id, number)
+            if at:
+                orders = [
+                    replace(o, revised=True)
+                    for o in orders
+                    if o.record.order_type == "limit"
+                ]
+            else:
+                own = orders
+            found += orders
+            if any(o.date == row.date for o in orders):
+                break
+        return own, found
+
+    def _answered(self, record: OrderTrackerRecord, row: SeenRow) -> bool:
+        """같은 날짜 없는 행을 보류했다가 풀었는지. 그 날의 조회가 답을 정한 것이다."""
+        key = (record.order_id, row.key)
+        seen = self._undated.setdefault(key, set())
+        content = (row.filled, row.amount("price"))
+        same = content in seen
+        seen.add(content)
+        held = self._tracker.held_fills(self._account_id)
+        return same and key not in {(h.record.order_id, h.unfit.key) for h in held}
 
     async def _hold(self, record: OrderTrackerRecord, unfit: UnfitFill) -> bool:
         """통보를 보류한다. 전량 체결된 주문과 지운 봇의 주문에는 걸지 않는다."""
@@ -468,26 +516,17 @@ class FillReconcileScheduler:
         )
         return True
 
-    def _let_go(
-        self,
-        rows: list[SeenRow],
-        found: _Sorted,
-        whole: set[str],
-        blocked: set[tuple[str, str]],
-    ) -> None:
-        """이 조회의 행이 푸는 보류를 푼다. 행이 사라진 것으로는 풀지 않는다."""
-        fit = {(o.record.order_id, order_number_key(r.number)) for o, r in found.fit}
+    def _let_go(self, rows: list[SeenRow], blocked: set[tuple[str, str]]) -> None:
+        """체결 0의 행이 푸는 보류를 푼다. 체결이 있는 행의 것은 반영의 커밋이 푼다."""
         empty = {(row.key, row.date) for row in rows if row.filled == 0}
         for held in self._tracker.held_fills(self._account_id):
-            order_id, key = held.record.order_id, held.unfit.key
-            answered = (order_id, key) in fit or (
-                not held.unfit.filled and (key, held.unfit.date) in empty
-            )
-            if order_id in whole or (answered and (order_id, key) not in blocked):
-                self._tracker.release_fill(order_id, key)
+            key = (held.record.order_id, held.unfit.key)
+            seen = (held.unfit.key, held.unfit.date) in empty
+            if seen and not held.unfit.filled and key not in blocked:
+                self._tracker.release_fill(*key)
 
     async def _ask_held_day(
-        self, held: list[HeldFill], since: str, zone: tzinfo
+        self, held: list[HeldFill], since: str, today: str, zone: tzinfo
     ) -> int:
         """폴의 앞부터 보류된 날 하나를 따로 묻는다. 본 조회가 하루로 물은 날은 뺀다."""
         left = self._tracker.held_fills(self._account_id)
@@ -498,15 +537,13 @@ class FillReconcileScheduler:
         day = next((d for d in days if d > self._asked_day), days[0])
         self._asked_day = day
         with self._logging_watch_failure("보류된 날의 체결 내역의 조회 실패"):
-            try:
-                with uncounted():
-                    history = await self._broker.get_order_history(
-                        from_date=day, to_date=day
-                    )
-            except IncompleteListError as exc:
-                logger.warning("보류된 날의 체결 내역이 끝까지 오지 않음: %s", exc)
-                history = exc.received
-            applied, _, _ = await self._take(read_rows(history, day, day, zone), set())
+            with uncounted():
+                rows, incomplete = await self._ask(day, day, zone)
+            applied, _, _ = await self._take(rows, set())
+            if incomplete is not None:
+                logger.warning("보류된 날의 체결 내역이 끝까지 안 옴: %s", incomplete)
+            else:
+                await self._tracker.expire_stale(self._account_id, before_date=today)
             return applied
         return 0
 

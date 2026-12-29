@@ -63,6 +63,11 @@ class UnfitFills:
         """끝까지 읽은 이력이다. 해석 오류의 셈을 지운다."""
         self._clear(_HISTORY)
 
+    def unasked(self) -> None:
+        """이력을 묻지 않은 폴. 해석 오류가 이어지는지 모르므로 셈과 기억을 지운다."""
+        self._clear(_HISTORY)
+        self._told.discard(_HISTORY)
+
     def doubted(self, record: OrderTrackerRecord, reasons: list[str]) -> None:
         """모르는 것이 있는 채 반영한 주문. 주문마다 한 번만 알린다."""
         if reasons and record.order_id not in self._doubted:

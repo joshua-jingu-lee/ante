@@ -6,7 +6,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, tzinfo
+from datetime import UTC, datetime, timedelta, tzinfo
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
@@ -32,9 +32,13 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def _utc_now_text() -> str:
-    """시계의 현재 UTC 시각을 ``YYYY-MM-DD HH:MM:SS`` 로."""
-    return clock.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
+_LATE_FILL_WINDOW = timedelta(days=2)
+"기동한 뒤의 첫 폴이 다시 볼 수 있는 취소의 때(감시의 창을 덮는다)."
+
+
+def _utc_text(ago: timedelta = timedelta(0)) -> str:
+    """시계의 현재(``ago`` 앞의) UTC 시각을 ``YYYY-MM-DD HH:MM:SS`` 로."""
+    return (clock.now(UTC) - ago).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _submitted_moment(event: OrderSubmittedEvent) -> datetime:
@@ -311,6 +315,8 @@ class OrderTracker:
         self._unknown_since: dict[str, float] = {}
         self._old_answers: dict[str, str] = {}
         self._held: dict[str, dict[str, HeldFill]] = {}
+        self._unlooked: dict[str, str] = {}
+        self._stuck: dict[str, dict[str, str]] = {}
 
     def day_zone(self, account_id: str) -> tzinfo:
         """그 계좌의 하루의 시간대. 제출일과 체결의 폴이 함께 쓴다."""
@@ -353,6 +359,13 @@ class OrderTracker:
         )
         if last is not None:
             self._last = (last["row"], last["order_id"])
+        rows = await self._db.fetch_all(
+            """SELECT order_id, account_id FROM order_tracker
+                WHERE status = ? AND recorded_filled_qty < ordered_qty
+                  AND terminal_at >= ?""",
+            (OrderStatus.CANCELLED, _utc_text(_LATE_FILL_WINDOW)),
+        )
+        self._unlooked = {row["order_id"]: row["account_id"] for row in rows}
         logger.info("OrderTracker 초기화 완료 (open 캐시 %d건)", len(self._open_cache))
 
     async def _records(
@@ -563,7 +576,7 @@ class OrderTracker:
             )
 
         prev_status = str(row["status"])
-        now = _utc_now_text()
+        now = _utc_text()
         keep_terminal = prev_status in TERMINAL_STATUSES
         terminal_at: str | None
         if keep_terminal:
@@ -688,7 +701,7 @@ class OrderTracker:
                        (order_id, seq, account_id, recorded_at, broker_order_id,
                         number_date, row_qty, filled_qty, filled_amount)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (record.order_id, seq, record.account_id, _utc_now_text(), *value),
+                (record.order_id, seq, record.account_id, _utc_text(), *value),
             )
 
     async def begin_modify(self, order_id: str) -> str | None:
@@ -779,7 +792,7 @@ class OrderTracker:
                       SET broker_order_id = ?, number_date = ?, recorded_at = ?,
                           seq = ?
                     WHERE order_id = ? AND seq = ?""",
-                (number, date, _utc_now_text(), last + 1, order_id, unknown),
+                (number, date, _utc_text(), last + 1, order_id, unknown),
             )
         await self._db.execute(
             "UPDATE order_tracker SET broker_order_id = ? WHERE order_id = ?",
@@ -967,7 +980,7 @@ class OrderTracker:
                 WHERE order_id = ? AND status IN (?, ?)""",
             (
                 status,
-                _utc_now_text(),
+                _utc_text(),
                 order_id,
                 OrderStatus.OPEN,
                 OrderStatus.PARTIALLY_FILLED,
@@ -1121,17 +1134,21 @@ class OrderTracker:
         return frozenset(r["order_id"] for r in rows if r["status"] in OPEN_STATUSES)
 
     async def awaiting_settlement(self) -> frozenset[str]:
-        """체결 이벤트의 발행이 끝나지 않았거나 체결의 통보가 보류된 주문."""
+        """체결 이벤트의 발행이 끝나지 않았거나 체결의 통보가 보류된 주문.
+
+        기동한 뒤 아직 이력을 보지 못한 취소된 주문도 든다(보류는 메모리에 있다).
+        """
+        unsure = self._held.keys() | self._unlooked.keys()
         if self._outbox is None:
-            return frozenset(self._held)
-        return frozenset(await self._outbox.unpublished_order_ids()) | self._held.keys()
+            return frozenset(unsure)
+        return frozenset(await self._outbox.unpublished_order_ids()) | unsure
 
     async def awaiting_fills(self, order_id: str) -> list[OrderFilledEvent]:
         """그 주문의 발행이 끝나지 않은 체결. 보류된 주문이면 ``HeldFillError`` 다."""
         fills: list[OrderFilledEvent] = []
         if self._outbox is not None:
             fills = await self._outbox.unpublished_fills(order_id)
-        if order_id in self._held:
+        if order_id in self._held or order_id in self._unlooked:
             raise HeldFillError(order_id, fills)
         return fills
 
@@ -1162,6 +1179,25 @@ class OrderTracker:
         numbers.pop(key, None)
         if not numbers:
             self._held.pop(order_id, None)
+
+    def looked(self, account_id: str, stuck: dict[str, str]) -> None:
+        """이력의 행을 모두 본 폴이 끝났다. 끝난 주문의 보류를 이제 안다.
+
+        ``stuck`` 은 지난 날의 것인데 열려 있어 봇의 삭제가 보류하고 닫을 주문의
+        ID와 까닭이다.
+        """
+        self._unlooked = {o: a for o, a in self._unlooked.items() if a != account_id}
+        self._stuck[account_id] = stuck
+
+    async def closable(self, account_id: str, bot_id: str) -> set[str]:
+        """봇의 삭제를 막지 않는 지난 날의 주문. 보류되지 않은 것은 여기서 보류한다."""
+        for order_id, reason in self._stuck.get(account_id, {}).items():
+            record = await self.get(order_id)
+            if record is not None and record.bot_id == bot_id and record.is_open:
+                unfit = UnfitFill("", record.submitted_date, reason, filled=False)
+                self.hold_fill(record, unfit)
+        held = self.held_fills(account_id, bot_id)
+        return {h.record.order_id for h in held if self.is_past_day(h.record)}
 
     async def is_refunded(self, bot_id: str) -> bool:
         """삭제가 예산을 환수한 봇인지. 그런 봇의 주문에는 보류를 걸지 않는다."""
@@ -1210,7 +1246,7 @@ class OrderTracker:
             RETURNING order_id""",
                 (
                     OrderStatus.EXPIRED,
-                    _utc_now_text(),
+                    _utc_text(),
                     validated,
                     before_date,
                     OrderStatus.OPEN,

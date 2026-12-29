@@ -80,8 +80,8 @@ class FakeTracker:
     async def get_open_orders(self, account_id: str) -> list[Order]:
         return [dataclasses.replace(r) for r in self.rows.values() if r.status in OPEN]
 
-    def held_fills(self, account_id: str, bot_id: str) -> list[Any]:
-        return []
+    async def closable(self, account_id: str, bot_id: str) -> set[str]:
+        return set()
 
     async def close_held(self, account_id: str, bot_id: str) -> None:
         """보류된 주문이 없다."""

@@ -13,6 +13,7 @@ import pytest
 from ante.trade.order_tracker import OrderStatus
 from tests.unit._kis_wire import Wire, adapter
 from tests.unit._stop_limit_bench import (
+    ACCT,
     ENDED,
     MISSING,
     PRICE,
@@ -27,6 +28,7 @@ from tests.unit._stop_limit_bench import (
     seconds_to,
     stranger,
 )
+from tests.unit._unfit_rig import HELD
 
 __all__ = ["bench"]
 
@@ -401,8 +403,13 @@ async def test_d1_other_types_are_not_watched(
     bad = own(rjct_qty="4", cncl_yn="Y", stpm_cndt_pric="901")
     unread = own("0000000002", rjct_qty="", cncl_cfrm_qty="")
     for rows in ([bad, stranger(**LINKED)], [bad, stranger()], [unread], [], [], []):
-        assert await bench.poll(*rows) == NONE
+        alerts = await bench.poll(*rows)
+        assert [alert for alert in alerts if alert[0] != HELD] == NONE
     assert UNREAD not in caplog.text
+    # 원주문번호가 우리 지정가를 가리키는데 내용이 다른 체결은 감시가 아니라 보류가
+    # 알린다(#3903). 시장가는 정정할 수 없어 잇지 않는다.
+    held = bench.tracker.held_fills(ACCT)
+    assert len(held) == (kind == "limit")
 
 
 # ── 칸을 읽지 못한다 ──

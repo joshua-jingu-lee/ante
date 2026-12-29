@@ -19,6 +19,7 @@ from ante.core.fill_report import (
     known_amount,
     order_number_key,
     sent_quantity,
+    sent_symbol,
 )
 from ante.core.time import business_date
 
@@ -99,7 +100,9 @@ def read_rows(
         date = day or (end if start == end else "")
         row = SeenRow(item, number, date, _filled(item), dated=bool(day))
         original = str(item.get("original_order_id") or "")
-        originals.setdefault(date, {})[row.key] = original
+        numbers = originals.setdefault(date, {})
+        if order_number_key(original):
+            numbers.setdefault(row.key, original)
         rows.append(row)
     return [
         replace(row, chain=traced_numbers(row.number, originals[row.date]))
@@ -147,8 +150,8 @@ def astray(
     """
     for owner in owners:
         order = owner.record
-        same = (row.symbol, row.side, row.amount("quantity")) == (
-            order.symbol,
+        same = (sent_symbol(row.symbol or ""), row.side, row.amount("quantity")) == (
+            sent_symbol(order.symbol),
             order.side,
             float(sent_quantity(order.ordered_qty)),
         )

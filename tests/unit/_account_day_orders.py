@@ -350,6 +350,16 @@ def submitted(
     )
 
 
+class AnyDay(str):
+    """어느 날과도 같은 날."""
+
+    def __eq__(self, other: object) -> bool:
+        return other != ""
+
+    def __hash__(self) -> int:
+        return 0
+
+
 class NoRows(OrderTracker):
     """DB 없이 넘겨받은 날짜만 적는 추적기. 열린 스톱지정가 하나를 늘 답한다."""
 
@@ -380,7 +390,17 @@ class NoRows(OrderTracker):
         return []
 
     async def orders_by_number(self, account_id: str, number: str) -> Any:
-        return []
+        """모르는 번호의 행이 모두 그 날의 지정가 주문에 닿는다."""
+        order: Any = SimpleNamespace(
+            order_id="any",
+            symbol="000001",
+            side="buy",
+            order_type="limit",
+            ordered_qty=10.0,
+            is_open=False,
+            is_whole=lambda _: False,
+        )
+        return [NumberedOrder(order, AnyDay(), True)]
 
     async def expire_stale(self, account_id: str, before_date: str) -> int:
         self.before.append(before_date)
@@ -414,18 +434,6 @@ class Polled:
     async def get_order_history(self, from_date: str, to_date: str) -> Any:
         self.asked.append((from_date, to_date))
         return self.rows
-
-    async def trace(self, account: str, chain: Any, date: str, *_: Any) -> Any:
-        """모르는 번호의 행이 모두 그 날의 지정가 주문에 닿는다."""
-        order: Any = SimpleNamespace(
-            order_id="o",
-            symbol="000001",
-            side="buy",
-            order_type="limit",
-            ordered_qty=10.0,
-            is_whole=lambda _: False,
-        )
-        return NumberedOrder(order, date, True), []
 
     async def apply_cumulative(self, *, report: FillReport, **_: Any) -> float:
         self.applied.append(report.date)

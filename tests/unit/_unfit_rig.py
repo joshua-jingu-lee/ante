@@ -255,3 +255,25 @@ async def shown(
     change(row)
     error = await polled(at)
     return {**await seen(at), "error": error}
+
+
+async def shown_revised(at: Revised, change: Change) -> None:
+    """Ante가 정정한 지정가 매수의 새 번호의 행을 바꿔 폴 하나를 돈다."""
+    await place(at, "limit")
+    await at.modify()
+    at.desk.forget()
+    row = list(at.exchange.orders.values())[-1].row
+    at.exchange.fill(FILLED, PRICE)
+    change(row)
+    await polled(at)
+
+
+async def settle(at: Revised, hands: Hands) -> None:
+    """세 폴과 장의 끝과 다음 날의 네 폴과 만료의 회수까지 돈다."""
+    for _ in range(3):
+        await polled(at)
+    at.exchange.close()
+    hands.clock.advance(DAY)
+    for _ in range(4):
+        await polled(at)
+    await at.desk.treasury._release_expired_reservations()

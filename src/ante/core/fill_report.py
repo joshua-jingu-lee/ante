@@ -80,15 +80,16 @@ class FillReport:
     def misfit(
         self, symbol: str, side: str, ordered: float, *, revised: bool
     ) -> str | None:
-        """그 주문의 체결이 아닌 까닭. 정정한 주문이면 수량을 보지 않는다."""
+        """그 주문의 체결이 아닌 까닭. 정정한 주문이면 행의 주문 수량을 보지 않는다."""
         if self.symbol is not None and sent_symbol(self.symbol) != sent_symbol(symbol):
             return "종목이 주문과 다르다"
         if self.side is not None and self.side != side:
             return "방향이 주문과 다르다"
+        if self.cumulative > (ordered or math.inf):
+            return "체결이 낸 수량보다 많다"
         if revised:
             return None
-        most = min(self.quantity or math.inf, ordered or math.inf)
-        if self.cumulative > most:
+        if self.cumulative > (self.quantity or math.inf):
             return "체결이 주문 수량보다 많다"
         if self.quantity is not None and 0 < ordered < self.quantity:
             return "주문 수량이 낸 수량보다 많다"

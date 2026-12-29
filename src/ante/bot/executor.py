@@ -529,12 +529,11 @@ class BotEffects:
             return
         account_id = self._bot.config.account_id
         records = await tracker.get_open_orders(account_id)
-        held = {h.record.order_id for h in tracker.held_fills(account_id, bot_id)}
+        closable = await tracker.closable(account_id, bot_id)
         left = [
             r.order_id
             for r in records
-            if r.bot_id == bot_id
-            and not (r.order_id in held and tracker.is_past_day(r))
+            if r.bot_id == bot_id and r.order_id not in closable
         ]
         if left:
             raise RuntimeError(

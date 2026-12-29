@@ -16,7 +16,7 @@ from uuid import uuid4
 from ante.account.presets import Market, account_market
 from ante.account.scoping import require_account_id
 from ante.core import clock
-from ante.core.fill_report import FillMismatchError, FillReport
+from ante.core.fill_report import FillMismatchError, FillReport, order_number_key
 from ante.core.uncancelled import run_to_end
 from ante.eventbus.events import NotificationEvent
 from ante.trade.fill_outbox import make_fill_dedup_key
@@ -84,13 +84,16 @@ class FillApplier:
         self._lock = asyncio.Lock()
         self._told_overlaps: set[str] = set()
 
-    async def apply_cumulative(self, *, account_id: str, report: FillReport) -> float:
+    async def apply_cumulative(
+        self, *, account_id: str, report: FillReport, frees: bool = False
+    ) -> float:
         """관측 누적 체결량을 멱등 적용. 적용된 delta 를 반환 (no-op이면 0).
 
         1. 번호와 날짜로 추적 주문 확인 — 없으면 원주문번호로 찾고, 그래도 없으면
            무시(self/external 경계). 주문과 다른 통보는 ``FillMismatchError`` 다.
         2. 단일 트랜잭션: CAS advance → delta>0 이면 TradeRecord + position 적용 +
-           OrderFilledEvent payload 를 outbox 에 INSERT(동일 원자 커밋).
+           OrderFilledEvent payload 를 outbox 에 INSERT(동일 원자 커밋). ``frees`` 면
+           커밋한 뒤 그 번호의 보류를 푼다. 실패하면 보류가 남는다.
         3. commit 이후 publisher 워커가 outbox 미발행분을 at-least-once 발행한다
            (outbox 미주입 fallback 경로는 commit 직후 직접 1회 발행).
         """
@@ -105,7 +108,7 @@ class FillApplier:
             seen = _Seen(report.date, report.quantity or 0.0)
             if found is None:
                 found, seen.adopted = await self.trace(
-                    validated, report.chain, report.date, report.symbol, report.side
+                    validated, report.chain, report.date
                 )
             if found is None:
                 logger.debug(
@@ -135,6 +138,7 @@ class FillApplier:
                     avg_price=report.price,
                     account_id=validated,
                     seen=seen,
+                    frees=order_number_key(report.number) if frees else None,
                 )
             )
             if seen.overlapping and order_id not in self._told_overlaps:
@@ -142,29 +146,29 @@ class FillApplier:
                 await self._eventbus.publish(_overlap_notice(record))
             return delta
 
-    async def _apply_whole(self, *, order_id: str, seen: _Seen, **given: Any) -> float:
-        """체결을 적고 메모리에 옮기는 한 덩어리."""
+    async def _apply_whole(
+        self, *, order_id: str, seen: _Seen, frees: str | None, **given: Any
+    ) -> float:
+        """체결을 적고 메모리에 옮기는 한 덩어리. 보류도 커밋한 뒤에 푼다."""
         delta = await self._apply_locked(order_id=order_id, seen=seen, **given)
         if seen.adopted:
             self._tracker.mirror_adopted(order_id)
+        if frees is not None:
+            self._tracker.release_fill(order_id, frees)
         return delta
 
     async def trace(
-        self,
-        account_id: str,
-        chain: Sequence[str],
-        date: str,
-        symbol: str | None,
-        side: str | None,
+        self, account_id: str, chain: Sequence[str], date: str
     ) -> tuple[NumberedOrder | None, list[str]]:
-        """원주문번호를 따라가 닿은 우리 지정가 주문과, 붙일 번호(앞의 것부터)."""
+        """원주문번호를 따라가 닿은 우리 지정가 주문과, 붙일 번호(앞의 것부터).
+
+        종목과 방향은 견주지 않는다. 부르는 쪽이 ``FillReport.misfit`` 으로 견준다.
+        """
         for at, number in enumerate(chain[1:], 1):
             found = await self._tracker.order_by_number(account_id, number, date)
             if found is None:
                 continue
-            record = found.record
-            same = (record.symbol, record.side, record.submitted_date)
-            if record.order_type != "limit" or same != (symbol, side, date):
+            if found.record.order_type != "limit":
                 return None, []
             return replace(found, revised=True), list(reversed(chain[:at]))
         return None, []

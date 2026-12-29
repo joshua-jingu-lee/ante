@@ -241,9 +241,10 @@ ORIGINS = Counter(
         (POLLER, "_poll", f"zone = {ASKED}"): 1,
         (POLLER, "_poll", "business_date <- zone"): 1,
         (POLLER, "_poll", "_late_fill_watch_since <- zone"): 1,
-        (POLLER, "_poll", "read_rows <- zone"): 2,
+        (POLLER, "_poll", "_ask <- zone"): 1,
         (POLLER, "_poll", "_ask_held_day <- zone"): 2,
-        (POLLER, "_ask_held_day", "read_rows <- zone"): 1,
+        (POLLER, "_ask_held_day", "_ask <- zone"): 1,
+        (POLLER, "_ask", "read_rows <- zone"): 2,
         (ROWS, "read_rows", "_normalize_history_date <- zone"): 1,
         (ROWS, "_normalize_history_date", "business_date <- zone"): 1,
         (POLLER, "_late_fill_watch_since", "day_bounds <- zone"): 1,
@@ -400,7 +401,7 @@ BY_KEYWORD = {
     "OrderTracker": "day_zone",
 }
 "시간대를 받는 이름 있는 인자."
-BY_LAST = {"read_rows", "_ask_held_day"}
+BY_LAST = {"read_rows", "_ask", "_ask_held_day"}
 "마지막 인자가 시간대인 함수."
 
 
@@ -511,7 +512,7 @@ def test_the_orders_use_the_functions_of_the_day() -> None:
         FAKE: {"_expire_stop_limits": 2},
     }
     assert callers(sources, ROWS, "_normalize_history_date") == {"read_rows": 1}
-    assert callers(sources, POLLER, "read_rows") == {"_poll": 2, "_ask_held_day": 1}
+    assert callers(sources, POLLER, "read_rows") == {"_ask": 2}
     assert callers(sources, POLLER, "day_zone") == {"_poll": 1}
     assert callers(sources, POLLER, "account_zone") == {}
 

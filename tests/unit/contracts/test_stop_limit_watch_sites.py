@@ -32,7 +32,7 @@ from tests.unit.contracts.test_order_type_definitions import (
 WATCH, POLLER = "broker/stop_limit_watch.py", "broker/fill_scheduler.py"
 FOUR = {"original_order_id", "stop_price", "rejected_quantity", "cancelled"}
 POLL = (POLLER, "FillReconcileScheduler._poll")
-HELD_DAY = (POLLER, "FillReconcileScheduler._ask_held_day")
+ASK = (POLLER, "FillReconcileScheduler._ask")
 STEP = (POLLER, "FillReconcileScheduler._watch_stop_limits")
 TELL = (POLLER, "FillReconcileScheduler._tell_stop_limits")
 JOINED = (POLLER, "FillReconcileScheduler._filled_since_start")
@@ -220,7 +220,7 @@ def test_the_four_titles_are_written_in_the_watch() -> None:
 
 def test_the_history_leaves_only_through_the_public_columns() -> None:
     sites = {site for site, _ in calls(_sources(), "get_order_history")}
-    assert sites == {CLI, IPC, POLL, HELD_DAY}
+    assert sites == {CLI, IPC, ASK}
     assert [site for site, _ in calls(_sources(), "public_order_history")] == [CLI, IPC]
     assert imported(_sources(), "contracts/order_history.py") == set()
 

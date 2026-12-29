@@ -1120,10 +1120,13 @@ async def test_reclaim_keeps_reservation_not_expired_here(
 async def test_reclaim_frees_the_reservation_left_on_a_cancelled_order(
     db: Database,
 ) -> None:
-    """취소의 해제가 남긴 예약도 회수가 푼다(#3903 — 보류가 체결 0으로 풀린 주문)."""
+    """취소의 해제가 남긴 예약은 기동한 뒤 이력을 한 번 본 다음의 회수가 푼다(#3903)."""
     node = await funded(db)
     await _arrange_control(node, "cancelled")
     node = await boot(db)
+    await sync_rounds(node, SyncBroker())
+    assert node.treasury.get_reservations(BOT) == {ORDER: RESERVED}
+    node.tracker.looked(ACCOUNT_ID, {})
     await sync_rounds(node, SyncBroker())
     assert node.treasury.get_reservations(BOT) == {}
     assert await stored(db) == {}
