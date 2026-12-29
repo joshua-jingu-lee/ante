@@ -88,6 +88,32 @@ async def test_limit_a_sell_explains_one_of_two_short_spellings(hands: Hands) ->
     assert [(await ready.book(s))[0] for s in ("5930", "05930")] == [0.0, 1.0]
 
 
+async def test_limit_a_sell_keeps_the_line_that_should_go(hands: Hands) -> None:
+    """지워야 할 줄이 자기 매도로 설명되면 그 매도가 끝날 때까지 남는다."""
+    ready = await bench(hands)
+    await ready.put(2.0)
+    await ready.put(5.0, "5930")
+    await ready.put(3.0, "05930")
+    odno = await ready.order("sell", symbol="5930")
+    ready.exchange.orders[odno].row["pdno"] = SYMBOL
+    await ready.poll()
+    ready.exchange.fill(FILLED, odno=odno)
+    ready.exchange.positions = {SYMBOL: 7.0}
+
+    async def lines() -> list[float]:
+        return [(await ready.book(s))[0] for s in ("5930", "05930", SYMBOL)]
+
+    await ready.reconcile(WHOLE)
+    assert await lines() == [5.0, 0.0, 7.0]
+    await ready.poll()
+    for _ in range(2):
+        await ready.reconcile(WHOLE)
+        assert await lines() == [2.0, 0.0, 7.0]
+    await ready.desk.tracker.mark_terminal(odno, "cancelled")
+    await ready.reconcile(WHOLE)
+    assert await lines() == [0.0, 0.0, 7.0]
+
+
 async def test_limit_a_book_already_wiped_does_not_come_back(hands: Hands) -> None:
     """앞의 버전이 0으로 지운 종목은 미귀속 보유로 알리기만 한다."""
     ready = await bench(hands)
