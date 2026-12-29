@@ -18,7 +18,7 @@ import re
 import sqlite3
 import subprocess
 import sys
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Coroutine, Iterator
 from contextlib import asynccontextmanager, closing, contextmanager
 from decimal import Decimal
 from pathlib import Path
@@ -35,6 +35,7 @@ from ante.account.errors import AccountError
 from ante.account.models import Account, AccountStatus, TradingMode
 from ante.account.service import AccountService
 from ante.audit import AuditLogger
+from ante.bot.exceptions import BotNotFoundError
 from ante.cli import cold_path
 from ante.cli.commands import account as account_cli
 from ante.cli.main import cli
@@ -43,7 +44,7 @@ from ante.core import clock
 from ante.core.database import Database, OperationalError
 from ante.db.migrations import run_migrations
 from ante.eventbus import EventBus
-from ante.eventbus.events import OrderApprovedEvent
+from ante.eventbus.events import AccountActivatedEvent, OrderApprovedEvent
 from ante.member.models import Member, MemberRole, MemberType
 from ante.trade.order_tracker import ORDER_TRACKER_SCHEMA
 from ante.treasury.treasury import TREASURY_SCHEMA
@@ -699,14 +700,20 @@ def test_the_command_says_which_bots_hold_the_money(env: Env) -> None:
     message = json.loads(result.stdout)["message"]
     assert "2개" in message and "bot-1" in message
     assert re.findall(r"ante (\w+ \w+)", message) == GUIDE
-    assert f"ante account suspend {ACC} " in message
+    for step in ("suspend", "activate"):
+        assert re.search(rf"ante account {step} {ACC}\b", message)
     assert env.row() == before
     assert env.set("--sell-rate", "0").exit_code == 0
     assert env.rates() == {**STORED, SELL: 0.0}
 
 
-GUIDE = ["system start", "bot start", "bot stop", "account suspend", "system stop"]
-"오류의 글이 이르는 명령의 차례. 넷째는 봇이 목록에 없을 때의 길이다."
+FIRST = ["account suspend"]
+SECOND = ["account activate", "bot start", "bot stop"]
+GUIDE = [
+    *("system start", *FIRST, "system stop"),
+    *("system start", *SECOND, "system stop"),
+]
+"오류의 글이 이르는 명령의 차례. 둘째 줄은 또 거부될 때의 것이다."
 
 
 async def _left_by_a_shutdown(hands: Hands, left: str) -> None:
@@ -721,58 +728,99 @@ async def _left_by_a_shutdown(hands: Hands, left: str) -> None:
     if left == "unsettled":
         hands.exchange.fill(10.0)
         await within(desk.poller._poll_and_apply())
-        await desk.db.execute("DELETE FROM fill_outbox")
-    if left == "untracked":
-        await desk.db.execute("DELETE FROM order_tracker")
-    await desk.shut()
 
 
-async def _released(path: Path, left: str, steps: list[str], listed: bool) -> int:
-    """서버를 다시 띄워 ``steps`` 를 밟고 끈다. 증권사에 나간 취소의 수."""
-    hands = Hands(path)
-    with clock.use_clock(hands.clock):
-        try:
-            await _left_by_a_shutdown(hands, left)
-            desk = await (relisted if listed else restored)(hands)
-            await within(desk.publisher.catch_up_once())
-            manager = desk.manager
-            assert manager is not None and (DESK_BOT in manager._bots) is listed
-            for step in steps:
-                if step == "bot start":
-                    await within(manager.start_bot(DESK_BOT))
-                elif step == "bot stop":
-                    await within(manager.stop_bot(DESK_BOT))
-                else:
-                    assert step == "account suspend"
-                    await desk.suspend()
-        finally:
-            for desk in reversed(hands.opened):
-                if desk.db._writer is not None:
-                    await desk.shut()
-    return len(hands.exchange.cancel_bodies)
+async def _served(hands: Hands, steps: list[str], listed: bool) -> None:
+    """서버를 다시 띄워 ``steps`` 를 밟는다."""
+    desk = await (relisted if listed else restored)(hands)
+    await within(desk.publisher.catch_up_once())
+    manager = desk.manager
+    assert manager is not None and (DESK_BOT in manager._bots) is listed
+    if "account activate" in steps:
+        desk.account.status = AccountStatus.SUSPENDED
+    for step in steps:
+        if step == "account suspend":
+            await desk.suspend()
+        elif step == "account activate":
+            desk.account.status = AccountStatus.ACTIVE
+            await desk.bus.publish(
+                AccountActivatedEvent(account_id=DESK, activated_by="t")
+            )
+        elif listed:
+            act = manager.start_bot if step == "bot start" else manager.stop_bot
+            await within(act(DESK_BOT))
+        else:
+            with pytest.raises(BotNotFoundError):
+                await manager.stop_bot(DESK_BOT)
+
+
+def _until_off(hands: Hands, work: Coroutine[Any, Any, None]) -> None:
+    """서버가 도는 동안의 일을 하고, 실패해도 서버를 끈다."""
+
+    async def run() -> None:
+        with clock.use_clock(hands.clock):
+            try:
+                await work
+            finally:
+                for desk in reversed(hands.opened):
+                    if desk.db._writer is not None:
+                        await desk.shut()
+
+    asyncio.run(run())
 
 
 @pytest.mark.parametrize(
-    ("left", "listed", "steps", "cancels", "rows"),
+    ("left", "listed", "rounds", "rows", "cancels"),
     [
-        ("open", True, GUIDE[1:3], 1, 0),
-        ("partial", True, GUIDE[1:3], 1, 0),
-        ("untracked", True, GUIDE[1:3], 0, 0),
-        ("unsettled", True, GUIDE[1:3], 0, 0),
-        ("open", False, GUIDE[3:4], 1, 0),
-        ("open", True, ["bot stop"], 0, 1),
+        ("open", True, [FIRST], [0], 1),
+        ("partial", True, [FIRST], [0], 1),
+        ("untracked", True, [FIRST, SECOND], [1, 0], 0),
+        ("unsettled", True, [FIRST, SECOND], [1, 0], 0),
+        ("open", False, [FIRST], [0], 1),
+        ("partial", False, [FIRST], [0], 1),
+        ("untracked", False, [FIRST, SECOND], [1, 1], 0),
+        ("unsettled", False, [FIRST, SECOND], [1, 1], 0),
+        ("open", True, [SECOND], [0], 1),
+        ("open", True, [["bot stop"]], [1], 0),
+        ("untracked", True, [["bot stop"]], [1], 0),
+        ("unsettled", True, [["bot stop"]], [1], 0),
     ],
-    ids=["open", "partial", "untracked", "unsettled", "unlisted", "idle-stop-only"],
 )
 def test_the_told_steps_release_the_money_of_a_restored_bot(
-    env: Env, left: str, listed: bool, steps: list[str], cancels: int, rows: int
+    env: Env,
+    left: str,
+    listed: bool,
+    rounds: list[list[str]],
+    rows: list[int],
+    cancels: int,
 ) -> None:
-    """글의 차례를 다시 띄운 서버에서 밟는다. 쉬는 봇의 정지만으로는 풀리지 않는다."""
-    assert asyncio.run(_released(env.db_path, left, steps, listed)) == cancels
-    assert len(env.sql("SELECT * FROM treasury_reservations")) == rows
-    result = env.set("--buy-rate", "0.0004", account=DESK)
-    if rows:
+    """글의 차례를 다시 띄운 서버에서 밟고, 서버를 끌 때마다 명령을 다시 낸다.
+
+    목록에 없는 봇의 열린 주문이 없는 예약은 끝까지 남는다. 그때도 매도는 된다.
+    """
+    hands = Hands(env.db_path)
+    _until_off(hands, _left_by_a_shutdown(hands, left))
+    if left == "untracked":
+        env.sql("DELETE FROM order_tracker")
+    if left == "unsettled":
+        env.sql("DELETE FROM fill_outbox")
+
+    def held() -> int:
+        return len(env.sql("SELECT * FROM treasury_reservations"))
+
+    assert held() == 1
+    for steps, expected in zip(rounds, rows, strict=True):
+        result = env.set("--buy-rate", "0.0004", account=DESK)
         assert (result.exit_code, _code(result)) == (1, RESERVED)
+        _until_off(hands, _served(hands, steps, listed))
+        assert held() == expected
+    assert len(hands.exchange.cancel_bodies) == cancels
+
+    result = env.set("--buy-rate", "0.0004", account=DESK)
+    if rows[-1]:
+        assert (result.exit_code, _code(result)) == (1, RESERVED)
+        assert env.set("--sell-rate", "0.002", account=DESK).exit_code == 0
+        assert (env.row(DESK)[BUY], env.row(DESK)[SELL]) == (STORED[BUY], 0.002)
     else:
         assert result.exit_code == 0, result.stdout
         assert env.row(DESK)[BUY] == 0.0004
