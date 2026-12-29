@@ -59,6 +59,14 @@ def changed(name: str, what: str) -> str:
     return UNCOUNTED if cold and code == MODEL else ""
 
 
+@pytest.mark.parametrize("status", [300, 399])
+async def test_every_3xx_is_an_unknown_answer(status: int) -> None:
+    for what in ORDERS:
+        with pytest.raises(APIError) as caught:
+            await CALLS[what](ready(AnyWire(_status(status))))
+        assert caught.value.error_code == ORDER_OUTCOME_UNKNOWN, what
+
+
 async def test_only_the_named_answers_end_differently_from_before() -> None:
     """응답의 꼴과 부름의 곱에서, 까닭이 있는 칸만 고치기 전과 다르다."""
     before = unpack(BEFORE.read_text(encoding="utf-8"))
@@ -85,7 +93,7 @@ async def test_only_the_named_answers_end_differently_from_before() -> None:
             else:
                 assert after == was, cell
     del counted[""]
-    assert counted == {UNCOUNTED: 28, NO_RESEND: 136, REDIRECT: 516}
+    assert counted == {UNCOUNTED: 28, NO_RESEND: 136, REDIRECT: 548}
 
 
 REFUSALS = {

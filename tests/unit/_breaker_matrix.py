@@ -39,7 +39,8 @@ RESULTS: dict[str, Any] = {
     "object": {},
     "array": ["1"],
 }
-GATEWAY = ("EGW00002", "EGW00202", "EGW00300", "OPSQ0008")
+GATEWAY = ("EGW00002", "EGW00202", "EGW00300", "OPSQ0008", "IGW00099")
+"게이트웨이의 계열의 등록되지 않은 코드. ``IGW00099`` 는 지어낸 번호다."
 CODES: dict[str, Any] = {
     ABSENT: ABSENT,
     "empty": "",

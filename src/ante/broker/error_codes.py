@@ -33,7 +33,7 @@ TRANSIENT_MSG_CODES: frozenset[str] = frozenset(
 
 TOKEN_RATE_LIMIT_MSG_CODE = "EGW00133"
 
-GATEWAY_MSG_CODE_PREFIXES = ("EGW", "OPSQ")
+GATEWAY_MSG_CODE_PREFIXES = ("EGW", "IGW", "OPSQ")
 
 UNSURE_MSG_CODES: frozenset[str] = frozenset({"EGW00301", "EGW00302"})
 """증권사가 직전 거래를 확인하라고 적은 시간 초과의 코드."""
