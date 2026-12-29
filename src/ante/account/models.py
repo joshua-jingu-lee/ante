@@ -117,6 +117,11 @@ def is_usable_rate(value: object) -> bool:
     return math.isfinite(number) and number >= 0
 
 
+def is_storable_rate(value: object) -> bool:
+    """저장할 수 있는 수수료율인가: 유한한 0 이상 1 미만의 수."""
+    return is_usable_rate(value) and float(value) < 1  # type: ignore[arg-type]
+
+
 def is_blank_credential(value: Any) -> bool:
     """인증정보 값이 없거나 거짓 값이거나 공백만인 문자열이면 참."""
     return not value or (isinstance(value, str) and not value.strip())

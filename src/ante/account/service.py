@@ -17,6 +17,7 @@ from ante.account.errors import (
     AccountBrokerMismatchError,
     AccountDeletedException,
     AccountHasActiveBotsError,
+    AccountHasOpenReservationsError,
     AccountImmutableFieldError,
     AccountNotFoundError,
     AccountReconcileNotApplicableError,
@@ -35,6 +36,7 @@ from ante.account.models import (
     Account,
     AccountStatus,
     TradingMode,
+    is_storable_rate,
     is_usable_rate,
     missing_required_credentials,
 )
@@ -187,9 +189,7 @@ def _warn_stored_mismatch(account: Account) -> None:
 def _reject_invalid_rates(rates: Mapping[str, Any]) -> None:
     """유한한 0 이상 1 미만의 수가 아닌 수수료율을 저장하지 않는다."""
     invalid = {
-        name: value
-        for name, value in rates.items()
-        if not is_usable_rate(value) or float(value) >= 1
+        name: value for name, value in rates.items() if not is_storable_rate(value)
     }
     if invalid:
         raise ValueError(f"수수료율은 0 이상 1 미만의 유한한 수여야 합니다: {invalid}")
@@ -600,7 +600,8 @@ class AccountService:
         하나라도 키로 등장하면(값이 ``None``이어도) cold-path 위반으로 판단,
         ``AccountStructuralChangeRequiresStoppedServerError``를 raise한다 — DB
         조회를 수행하지 않으므로 nonexistent/DELETED 계좌도 cold-path 응답이
-        우선이다 (invariant S2).
+        우선이다 (invariant S2). 예약이 남은 매수가 있는데 매수 요율이 달라지면
+        ``AccountHasOpenReservationsError`` 다.
         """
         if self._runtime_started:
             structural_hits = sorted(set(fields) & STRUCTURAL_FIELDS)
@@ -656,49 +657,74 @@ class AccountService:
         }
         invalidate_broker = bool(set(fields.keys()) & broker_invalidating)
         timezone_explicit_update = "timezone" in fields and timezone_update is not None
-        for key, value in fields.items():
-            if key not in updatable:
-                continue
-            setattr(account, key, value)
-        if timezone_explicit_update:
-            account.timezone_invalid = False
+        async with self._db.transaction():
+            if "buy_commission_rate" in fields:
+                await self._reject_open_reservations(
+                    account, fields["buy_commission_rate"]
+                )
+            for key, value in fields.items():
+                if key not in updatable:
+                    continue
+                setattr(account, key, value)
+            if timezone_explicit_update:
+                account.timezone_invalid = False
 
-        now = clock.now(UTC)
-        account.updated_at = now
+            now = clock.now(UTC)
+            account.updated_at = now
 
-        await self._db.execute(
-            """UPDATE accounts SET
-               name=?, exchange=?, currency=?, timezone=?,
-               trading_hours_start=?, trading_hours_end=?, trading_mode=?,
-               broker_type=?, credentials=?, broker_config=?,
-               buy_commission_rate=?, sell_commission_rate=?,
-               market_order_reserve_buffer_rate=?,
-               updated_at=?
-               WHERE account_id=?""",
-            (
-                account.name,
-                account.exchange,
-                account.currency,
-                account.timezone,
-                account.trading_hours_start,
-                account.trading_hours_end,
-                account.trading_mode.value,
-                account.broker_type,
-                encrypt_credentials(account.credentials),
-                json.dumps(account.broker_config),
-                float(account.buy_commission_rate),
-                float(account.sell_commission_rate),
-                float(account.market_order_reserve_buffer_rate),
-                now.isoformat(),
-                account_id,
-            ),
-        )
+            await self._db.execute(
+                """UPDATE accounts SET
+                   name=?, exchange=?, currency=?, timezone=?,
+                   trading_hours_start=?, trading_hours_end=?, trading_mode=?,
+                   broker_type=?, credentials=?, broker_config=?,
+                   buy_commission_rate=?, sell_commission_rate=?,
+                   market_order_reserve_buffer_rate=?,
+                   updated_at=?
+                   WHERE account_id=?""",
+                (
+                    account.name,
+                    account.exchange,
+                    account.currency,
+                    account.timezone,
+                    account.trading_hours_start,
+                    account.trading_hours_end,
+                    account.trading_mode.value,
+                    account.broker_type,
+                    encrypt_credentials(account.credentials),
+                    json.dumps(account.broker_config),
+                    float(account.buy_commission_rate),
+                    float(account.sell_commission_rate),
+                    float(account.market_order_reserve_buffer_rate),
+                    now.isoformat(),
+                    account_id,
+                ),
+            )
 
         self._accounts[account_id] = account
         if invalidate_broker:
             await self._reconnect_broker(account_id)
         logger.info("계좌 수정: %s", account_id)
         return account
+
+    async def _reject_open_reservations(self, account: Account, rate: Any) -> None:
+        """예약이 남은 매수가 있는 계좌의 쓸 수 있는 매수 요율을 바꾸지 않는다."""
+        stored = account.buy_commission_rate
+        if not is_usable_rate(stored) or float(stored) == float(rate):
+            return
+        try:
+            rows = await self._db.execute_fetch_all(
+                "SELECT bot_id, COUNT(*) AS cnt FROM treasury_reservations "
+                "WHERE account_id = ? GROUP BY bot_id ORDER BY bot_id",
+                (account.account_id,),
+            )
+        except OperationalError as exc:
+            if is_missing_table(exc):
+                return
+            raise
+        if rows:
+            raise AccountHasOpenReservationsError(
+                account.account_id, {row["bot_id"]: row["cnt"] for row in rows}
+            )
 
     async def repair_timezone(self, account_id: str, new_timezone: str) -> Account:
         """legacy invalid IANA timezone row 를 valid 값으로 복구 (**cold-path**).

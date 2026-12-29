@@ -1,5 +1,7 @@
 """Account 모듈 예외."""
 
+from collections.abc import Mapping
+
 from ante.core.account_id import AccountError as AccountError
 from ante.core.account_id import InvalidAccountIdError as InvalidAccountIdError
 
@@ -178,6 +180,29 @@ class AccountHasActiveBotsError(AccountError):
             f"(각 봇에 대해 반복, 서버 정지 중에 접수한 삭제는 "
             f"서버를 한 번 띄워 끝낸다)\n"
             f"  2) ante account delete {account_id}"
+        )
+
+
+class AccountHasOpenReservationsError(AccountError):
+    """예약이 남은 매수가 있는데 매수 요율을 다른 값으로 바꾸려 함.
+
+    예약은 잡을 때의 요율로 셈했다. 바꾸면 그 매수의 뒤의 체결과 어긋난다.
+    """
+
+    code: str = "ACCOUNT_HAS_OPEN_RESERVATIONS"
+
+    def __init__(self, account_id: str, reservations: Mapping[str, int]) -> None:
+        self.account_id = account_id
+        self.reservations = dict(reservations)
+        super().__init__(
+            f"계좌 '{account_id}'에 예약이 남은 매수가 {sum(reservations.values())}개 "
+            f"있어 매수 요율을 바꿀 수 없습니다. 봇: {', '.join(reservations)}. "
+            "다음 순서로 진행하세요:\n"
+            "  1) ante system start\n"
+            "  2) ante bot stop <bot_id>  "
+            "(각 봇에 대해 반복, 주문을 취소하고 예약을 푼다)\n"
+            "  3) ante system stop\n"
+            "  4) 같은 명령을 다시 실행"
         )
 
 

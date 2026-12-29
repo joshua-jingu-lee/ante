@@ -2,7 +2,8 @@
 
 - 가상 실행기의 소스에는 0이 아닌 실수가 없고, 받는 율은 미끄러짐뿐이다. 수수료의 두
   율은 계좌의 두 칸이다.
-- 자금 관리를 만드는 자리는 모두 두 율을 계좌에서 넘기고, 뒤에 바꾸는 자리는 없다.
+- 자금 관리를 만드는 자리는 모두 두 율을 계좌에서 넘기고, 뒤에 바꾸는 자리는
+  요율을 고치는 명령 하나다.
 - 계좌의 두 율을 정하는 자리는 프리셋을 넘기는 둘과 저장된 행을 읽는 하나뿐이고, DB에
   쓰는 문장은 계좌 서비스와 마이그레이션의 것뿐이다.
 - 율을 DB에 쓰는 계좌 서비스의 두 메서드는 율의 범위를 검사한다.
@@ -57,6 +58,7 @@ WRITES = Counter(
 DOMESTIC = ("DOMESTIC_BUY_COMMISSION_RATE", "DOMESTIC_SELL_COMMISSION_RATE")
 OVERSEAS = ("OVERSEAS_BUY_COMMISSION_RATE", "OVERSEAS_SELL_COMMISSION_RATE")
 PRESET_RATES = Counter({(PRESETS, DOMESTIC): 3, (PRESETS, OVERSEAS): 1})
+CHANGES = [(ACCOUNT_CLI, "update")]
 
 CHECK = "_reject_invalid_rates"
 WRITE = re.compile(r"\b(INSERT|UPDATE)\s+(?:INTO\s+)?accounts\b")
@@ -163,7 +165,7 @@ def test_the_executor_has_no_rate_of_its_own(sources: Sources) -> None:
 
 def test_the_treasury_takes_both_rates_from_the_account(sources: Sources) -> None:
     assert made(sources, "Treasury") == TREASURIES
-    assert later_changes(sources) == []
+    assert later_changes(sources) == CHANGES
 
 
 def test_only_the_presets_decide_the_stored_rates(sources: Sources) -> None:
@@ -251,7 +253,7 @@ def test_a_treasury_without_the_account_rate_is_seen(sources: Sources) -> None:
 )
 def test_a_later_change_is_seen(sources: Sources, line: str) -> None:
     changed = {**sources, SERVICE: f"{sources[SERVICE]}\n{line}\n"}
-    assert len(later_changes(changed)) == 1
+    assert len(later_changes(changed)) == len(CHANGES) + 1
 
 
 def test_a_literal_or_unset_account_rate_is_seen(sources: Sources) -> None:
