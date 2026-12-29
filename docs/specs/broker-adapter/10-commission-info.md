@@ -11,7 +11,7 @@
 - `buy_commission_rate`: 매수 수수료율 (예: 0.015%)
 - `sell_commission_rate`: 매도 수수료율 (세금 포함, 예: 0.195%)
 
-기본값: `buy_commission_rate` = `0.00015`, `sell_commission_rate` = `0.00195`.
+기본값: `buy_commission_rate` = `0.00015`, `sell_commission_rate` = `0.00195`. 계좌의 기본이 아니라 생성자의 기본값이다. 새 계좌의 두 요율은 0이다([프리셋](06-broker-presets.md)).
 
 > **변경 이유**: 기존 `commission_rate + sell_tax_rate` 분리 방식은 국내주식 전용이었다. 해외주식은 매도 세금 구조가 다르므로, 매수/매도 총비용을 각각 단일 필드로 표현하여 시장에 무관하게 동일한 인터페이스를 제공한다.
 

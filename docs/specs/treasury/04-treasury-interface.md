@@ -8,7 +8,7 @@
 
 정의: `ante.treasury.treasury.Treasury` (코드가 정본이다).
 
-기본값: `currency` = `"KRW"`, `buy_commission_rate` = `0.00015`, `sell_commission_rate` = `0.00195`.
+기본값: `currency` = `"KRW"`, `buy_commission_rate` = `0.00015`, `sell_commission_rate` = `0.00195`. 두 요율은 계좌의 기본이 아니라 생성자의 기본값이다. 새 계좌의 두 요율은 0이다([프리셋](../broker-adapter/06-broker-presets.md)).
 
 - `account_id`: 이 Treasury가 관리하는 계좌의 ID. 이벤트 필터링 및 DB 데이터 격리에 사용된다.
 - `currency`: 계좌의 시장의 통화([금액의 표시](../core/core.md#금액의-표시)).

@@ -96,6 +96,17 @@ runtime이 살아 있으면 `ACCOUNT_STRUCTURAL_CHANGE_REQUIRES_STOPPED_SERVER` 
 ### CLI 출력 예시
 
 ```
+$ ante account create --broker-type mock --account-id paper --name "모의" --trading-mode virtual
+
+계좌 "paper" 생성 완료 (TEST / KRW / mock)
+  매수 수수료: 0%
+  매도 수수료: 0%
+  수수료율은 서버를 멈춘 때 ante account set-commission으로 고친다
+```
+
+JSON에는 두 요율이 `account info`의 JSON과 같은 글로 들어간다.
+
+```
 $ ante account list
 
  ID          이름        거래소   통화   브로커          상태
@@ -114,8 +125,8 @@ $ ante account info domestic
   거래소        : KRX
   통화          : KRW
   브로커        : kis-domestic
-  매수 수수료   : 0.015%
-  매도 수수료   : 0.195%
+  매수 수수료   : 0.000%
+  매도 수수료   : 0.000%
   거래 모드     : live
   상태          : active
   소속 봇       : 2개 (실행 중 1개)
