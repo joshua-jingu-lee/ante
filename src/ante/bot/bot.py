@@ -163,6 +163,7 @@ class Bot:
         if self.strategy is None:
             args = (work.hook, self.bot_id, work.order_id)
             logger.warning("전략 없음 — %s 버림: %s (%s)", *args)
+            self._fill_dedup_guard.forget(getattr(told, "fill_dedup_key", ""))
             return
         work.begun = True
         await self._owned(hook, told, work)

@@ -51,3 +51,9 @@ class FillDedupGuard:
         self._order.append(key)
         self._seen.add(key)
         return False
+
+    def forget(self, key: str) -> None:
+        """처리하지 못하고 버린 키를 지운다. 다시 오면 처음 보는 키다."""
+        if key in self._seen:
+            self._order.remove(key)
+            self._seen.discard(key)

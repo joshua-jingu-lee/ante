@@ -840,6 +840,15 @@ class BotManager:
         """
         await self._stop_all_supervised()
 
+    async def close_hooks(self) -> None:
+        """모든 봇의 훅의 줄을 닫고 도는 훅을 끊은 뒤 잠시만 기다린다(출구의 것)."""
+        effects = (*self._executors.values(), *self._retired)
+        tasks = {task for one in effects for task in one._bot.close_hooks()}
+        for task in tasks:
+            task.cancel()
+        if tasks and (left := (await asyncio.wait(tasks, timeout=1.0))[1]):
+            logger.warning("출구 — 끊어도 끝나지 않은 훅 %d개", len(left))
+
     def list_bots(self) -> list[dict[str, Any]]:
         """봇 목록 조회."""
         return [bot.get_info() for bot in self._bots.values()]

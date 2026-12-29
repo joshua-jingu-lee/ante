@@ -7,10 +7,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
+import itertools
 import json
 import logging
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -24,10 +28,10 @@ from ante.eventbus.events import (
     OrderRejectedEvent,
     OrderRequestEvent,
 )
-from ante.main import _shutdown
+from ante.main import _close_db_on_exit, _shutdown
 from tests.unit._async_test_utils import hooks_done, until
 from tests.unit._bot_supervisor_fakes import ParkedClock
-from tests.unit._budget_overlap_rig import LIVE, count
+from tests.unit._budget_overlap_rig import LIVE, Stack, count
 from tests.unit._hook_line_rig import (
     HOOKS,
     SHAPES,
@@ -538,6 +542,60 @@ async def test_a_failed_start_leaves_the_line_as_it_was(pair: Pair) -> None:
     await until(lambda: pair.mine.updates, "새 실행의 갱신", seconds=SECONDS)
 
 
+TURN = ("start", "stop", "swap", "fill")
+
+
+def _turns(longest: int) -> list[tuple[str, ...]]:
+    """시작, 정지, 전략의 교체, 같은 체결의 발행(둘이나 셋)의 할 수 있는 차례 전부."""
+    found = []
+    for turn in itertools.chain.from_iterable(
+        itertools.product(TURN, repeat=n) for n in range(2, longest + 1)
+    ):
+        running, possible = False, turn.count("fill") in (2, 3)
+        for act in turn:
+            possible &= {"start": not running, "stop": running}.get(act, True)
+            possible &= act != "swap" or not running
+            running = {"start": True, "stop": False}.get(act, running)
+        if possible:
+            found.append(turn)
+    return found
+
+
+async def test_a_fill_told_again_reaches_the_first_instance_there_is_once(
+    pair: Pair,
+) -> None:
+    """전략이 없어 버린 체결은 다시 발행되면 닿는다. 두 번 닿는 차례는 없다."""
+    desk, bot, player = pair.desk, pair.desk.bot, Player()
+    manager = desk.manager
+    assert manager is not None
+    wrong = []
+    turns = _turns(5)
+    for number, turn in enumerate(turns):
+        if bot.status.value == "running":
+            await manager.stop_bot(BOT)
+        bot.rebind_strategy("s1", player.strategy())
+        player.fills.clear()
+        there = wanted = False
+        for act in turn:
+            if act == "start":
+                await manager.start_bot(BOT)
+                there = True
+            elif act == "stop":
+                await manager.stop_bot(BOT)
+            elif act == "swap":
+                bot.rebind_strategy("s1", player.strategy())
+                there = False
+            else:
+                wanted |= there
+                fill = replace(desk.a_fill(), fill_dedup_key=f"k{number}")
+                await within(desk.bus.publish(fill))
+                await hooks_done(bot)
+        if len(player.fills) != wanted:
+            wrong.append((turn, player.fills))
+    assert len(turns) > 80
+    assert wrong == []
+
+
 # ── 삭제 ──
 
 
@@ -653,6 +711,98 @@ async def test_a_shutdown_takes_what_a_restart_left(pair: Pair) -> None:
     [left] = desk.bot._update_line._works.values()
     await desk.shut()
     assert left.cancelled()
+
+
+async def _past_the_deadline(path: Path, shape: str, seen: dict[str, Any]) -> None:
+    """종료의 기한이 봇의 정지의 앞에서 닿고, 실제의 출구를 지나 끝난다."""
+    stack = await Stack(path, LIVE).open(fund=True)
+    manager = await stack.manage()
+    player = Player()
+    player.put_on(manager.get_bot(BOT))
+    inside = asyncio.Event()
+
+    async def on_fill() -> None:
+        if shape != "sending":
+            inside.set()
+        if len(player.fills) == 1 and shape != "sending":
+            await (LATES[shape]() if shape in LATES else Hook(shape).run())
+
+    async def never() -> None:
+        await asyncio.Event().wait()
+
+    player.on_fill = on_fill
+    player.every = [signal("limit", "sell", 1.0)]
+    await stack.publisher.start()
+    for _ in range(3):
+        await stack.order("buy", LIMIT)
+    if shape == "sending":
+        inside.clear()
+        place = stack.broker.place_order
+
+        async def placing(**asked: Any) -> str:
+            await place(**asked)
+            inside.set()
+            await never()
+            return ""
+
+        stack.broker.place_order = placing  # type: ignore[method-assign]
+    await stack.fill_open()
+    await within(inside.wait())
+    await until(lambda: len(manager.get_bot(BOT)._fill_line._waiting) == 2, "기다림")
+    services = stack.services()
+    services.telegram_receiver = SimpleNamespace(stop=never)  # type: ignore[assignment]
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(_shutdown(services), 0.05)
+    assert stack.run_task().done() is False, "기한이 봇의 정지의 뒤에서 닿았다"
+    await _close_db_on_exit(services)
+    seen["told"] = len(player.fills)
+    get = stack.db._get_writer
+
+    def late() -> Any:
+        task = asyncio.current_task()
+        seen["late"].append("" if task is None else task.get_name())
+        return get()
+
+    stack.db._get_writer = late  # type: ignore[method-assign]
+    seen["player"], seen["placed"] = player, stack.broker.placed
+
+
+@pytest.mark.parametrize("shape", [*LATES, "never", "sending"])
+def test_the_exit_past_the_deadline_leaves_no_hook_behind(
+    tmp_path: Path, shape: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """루프가 닫히는 사이에 다음 훅이 돌지 않고, 버려진 태스크의 로그가 없다."""
+    seen: dict[str, Any] = {"late": []}
+    asyncio.run(_past_the_deadline(tmp_path / "exit.db", shape, seen))
+    gc.collect()
+    assert [r.getMessage() for r in caplog.records if r.name == "asyncio"] == []
+    assert (seen["told"], len(seen["player"].fills)) == (1, 1)
+    assert len(seen["placed"]) == 3 + (shape == "sending")
+    assert [name for name in seen["late"] if name.startswith("on_")] == []
+
+
+async def test_the_exit_waits_only_a_moment_for_a_hook_that_ignores_it(
+    boot: Boot, caplog: pytest.LogCaptureFixture
+) -> None:
+    stack = await boot(LIVE, fund=True)
+    manager = await stack.manage()
+    player, held = Player(), Hook("ignores")
+    player.put_on(manager.get_bot(BOT))
+    player.on_fill = held.run
+    await stack.order("buy", LIMIT)
+    await stack.fill_open()
+    await stack.publisher.catch_up_once()
+    await until(held.entered.is_set, "훅의 시작", seconds=SECONDS)
+    line = manager.get_bot(BOT)._fill_line
+    began = asyncio.get_running_loop().time()
+    try:
+        await _close_db_on_exit(stack.services())
+        assert asyncio.get_running_loop().time() - began < 3
+        assert stack.db._writer is None and not held.ended
+        assert [r for r in caplog.records if "훅 1개" in r.getMessage()]
+    finally:
+        held.go.set()
+        await until(lambda: not line._works, "훅의 끝", seconds=SECONDS)
 
 
 # ── 받아들인 한계 ──

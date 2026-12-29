@@ -2258,6 +2258,8 @@ async def _close_db_on_exit(s: Services) -> None:
         return
     if s.fill_outbox_publisher:
         await s.fill_outbox_publisher.stop()
+    if s.bot_manager:
+        await s.bot_manager.close_hooks()
     await _stop_retention_cleanups(s)
     try:
         await s.db.close()
