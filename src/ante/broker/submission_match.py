@@ -1,12 +1,19 @@
-"""보낸 주문과 증권사의 이력의 행을 견주는 순수한 함수.
+"""접수 여부를 모르는 주문과 증권사의 이력의 행의 짝을 정하는 순수한 함수.
 
-규칙의 정본: ``docs/specs/broker-adapter/18-fill-recovery.md`` 6.4절."""
+규칙의 정본: ``docs/specs/broker-adapter/18-fill-recovery.md`` 4.6절."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass, replace
+from enum import Enum, auto
+from math import inf
+from typing import TYPE_CHECKING
 
-from ante.core.fill_report import sent_quantity, sent_symbol
+from ante.core.fill_report import order_number_key, sent_quantity, sent_symbol
+
+if TYPE_CHECKING:
+    from ante.broker.fill_rows import SeenRow
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,3 +52,136 @@ def same_terms(seen: Terms, sent: Terms) -> bool | None:
     )
     unread = None in (seen.date, symbol, seen.side, quantity, price)
     return None if same and unread else same
+
+
+@dataclass(frozen=True, slots=True)
+class Unanswered:
+    """접수 여부를 모르는 주문. ``terms`` 는 증권사로 보낸 값이다."""
+
+    order_id: str
+    bot_id: str
+    order_type: str
+    terms: Terms
+
+
+class NoticeKind(Enum):
+    """알릴 일의 종류. 차례로 찾지 못해 끝냄, 가를 수 없음, 행이나 봇이 여럿이다."""
+
+    NOT_FOUND = auto()
+    UNCLEAR = auto()
+    SEVERAL = auto()
+
+
+@dataclass(slots=True)
+class Matches:
+    """붙일 짝, 끝낼 주문, 알릴 일(종류, 주문, 근거가 되거나 남은 행)."""
+
+    attached: list[tuple[Unanswered, SeenRow]]
+    ended: list[Unanswered]
+    notices: list[tuple[NoticeKind, list[Unanswered], list[SeenRow]]]
+
+
+def _terms(row: SeenRow) -> Terms:
+    """행의 조건."""
+    quantity, price = row.amount("quantity"), row.amount("order_price")
+    stop = row.item.get("stop_price")
+    return Terms(row.date or None, row.symbol, row.side, quantity, price, stop)
+
+
+def _unknown(
+    rows: Sequence[SeenRow], known: Collection[tuple[str, str]]
+) -> list[tuple[SeenRow, bool]]:
+    """추적이 모르고 원주문번호가 없는 번호의 행과, 그 번호의 답이 하나인지."""
+    numbers: dict[tuple[str, str], list[SeenRow]] = {}
+    for row in rows:
+        numbers.setdefault((row.key, row.date), []).append(row)
+    found = []
+    for number in sorted(numbers.keys() - set(known)):
+        same = numbers[number]
+        if any(order_number_key(r.item.get("original_order_id") or "") for r in same):
+            continue
+        paid = [r for r in same if r.amount("price") and r.filled]
+        full = [r for r in paid if (r.filled or 0) >= (r.amount("quantity") or inf)]
+        same = full if len(full) == 1 else same
+        found += [(row, len(same) == 1) for row in same]
+    return found
+
+
+def _alike(others: Collection[Terms], terms: Terms) -> bool:
+    """날짜, 종목, 방향, 수량이 같은 다른 주문이 있는지."""
+    bare = replace(terms, price=None)
+    return any(same_terms(replace(o, stop_price=None), bare) for o in others)
+
+
+def _claim(row: SeenRow, only: bool, order: Terms, touched: bool) -> bool | None:
+    """행이 그 주문의 후보인지. 가를 수 없으면 ``None`` 이다."""
+    same = same_terms(_terms(row), order)
+    rejected, cancelled = row.item.get("rejected_quantity"), row.item.get("cancelled")
+    refused = (rejected or 0) >= (row.amount("quantity") or inf)
+    if same is False or (row.filled == 0 and (cancelled or refused)):
+        return False
+    marked = row.filled == 0 and None not in (rejected, cancelled) and not touched
+    clear = not refused if row.filled else marked
+    return True if same and only and clear else None
+
+
+def match_submissions(
+    orders: Sequence[Unanswered],
+    rows: Sequence[SeenRow],
+    *,
+    whole: bool,
+    nameless: Collection[str | None],
+    known: Collection[tuple[str, str]],
+    sending: Collection[Terms],
+    changed: Collection[Terms],
+    today: str,
+) -> Matches:
+    """보낸 차례의 주문들과 이력의 행의 짝을 정한다.
+
+    ``nameless`` 는 번호 없는 체결의 종목, ``known`` 은 추적이 아는 (견주는 번호, 날짜),
+    ``sending`` 과 ``changed`` 는 보내는 중인 주문과 취소하거나 정정한 주문이다."""
+    found, seen = Matches([], [], []), _unknown(rows, known)
+    groups: dict[Terms, list[Unanswered]] = {}
+    for order in orders if whole and all(row.dated for row in rows) else ():
+        market = order.order_type == "market"
+        if market or order.terms.price is not None:
+            terms = replace(order.terms, price=None) if market else order.terms
+            groups.setdefault(terms, []).append(order)
+    for terms, group in groups.items():
+        names = {name and sent_symbol(name) for name in nameless}
+        lost = names & {None, "", sent_symbol(terms.symbol or "")}
+        if lost or _alike(sending, terms):
+            continue
+        over, touched = today > (terms.date or ""), _alike(changed, terms)
+        counted = [(r, only) for r, only in seen if r.filled != 0 or not over]
+        claims = [(r, _claim(r, only, terms, touched)) for r, only in counted]
+        picked = [row for row, claim in claims if claim]
+        others = groups.keys() - {terms}
+        unclear = [row for row, claim in claims if claim is None]
+        unclear += [r for r in picked if any(same_terms(_terms(r), o) for o in others)]
+        several = len(picked) > len(group) or len({o.bot_id for o in group}) > 1
+        paid = [(row.filled or 0) * (row.amount("price") or 0) for row in picked]
+        if over and several and len(picked) > 1 and 0 in paid:
+            unclear = picked
+        if unclear or (picked and several):
+            kind = NoticeKind.UNCLEAR if unclear else NoticeKind.SEVERAL
+            if over or not unclear:
+                found.notices.append((kind, group, unclear or picked))
+            if unclear or not over:
+                continue
+        ranked = sorted(
+            zip(paid, picked), key=lambda p: p[0], reverse=terms.side == "buy"
+        )
+        found.attached += [(o, row) for o, (_, row) in zip(group, ranked)]
+        found.ended += group[len(picked) :] if over else []
+    taken = [row for _, row in found.attached]
+    for order in found.ended:
+        left = [
+            row
+            for row, _ in seen
+            if row not in taken
+            and same_terms(Terms(row.date, row.symbol, row.side, None), order.terms)
+            is None
+        ]
+        found.notices.append((NoticeKind.NOT_FOUND, [order], left))
+    return found

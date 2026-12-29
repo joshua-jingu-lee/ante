@@ -189,8 +189,8 @@ COMPARED: dict[_Site, str] = {
         "번호마다의 주문 수량과 낸 수량. 빈 수량은 겹친 것인지 모르는 것이다"
     ),
     ("broker/submission_match.py", "same_terms"): (
-        "종목(sent_symbol), 방향, 주문 수량(sent_quantity), 조건 가격. "
-        "``None`` 은 모름이고 빈 글은 다르다"
+        "종목(sent_symbol), 방향, 주문 수량(sent_quantity), 지정가, "
+        "조건 가격. ``None`` 은 모름이고 빈 글은 다르다"
     ),
 }
 "이력의 행의 칸을 추적한 주문의 값과 견주는 자리 전부와, 견주는 꼴과 빈 값의 뜻."
