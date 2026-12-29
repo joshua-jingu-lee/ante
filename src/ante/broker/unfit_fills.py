@@ -6,9 +6,12 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator
+from contextlib import contextmanager
+from enum import StrEnum
 from typing import TYPE_CHECKING
 
+from ante.broker.exceptions import BrokerError
 from ante.broker.unfinished_lists import logged
 from ante.core.notice_interval import NoticeInterval
 from ante.eventbus.events import NotificationEvent
@@ -24,6 +27,34 @@ UNSEEN = "다시 띄운 뒤 그 날의 내역을 보지 못했다"
 "보류의 까닭. 온전하지 않은 행이 아니라 아직 묻지 못한 날이다."
 _HISTORY = ("", "")
 "해석 오류를 세는 열쇠. 보류의 열쇠는 (주문, 견주는 번호)다."
+
+
+class Excuse(StrEnum):
+    """이력의 조회의 실패를 차단기에 적지 않는 까닭. 묻는 주문이 모두 가져야 한다."""
+
+    HELD = "보류가 걸려 있다"
+    UNSEEN = "다시 띄운 뒤 못 본 날이다"
+    NAMELESS = "번호 없는 체결로 만료가 멈췄다"
+
+
+def excuse(
+    record: OrderTrackerRecord,
+    date: str,
+    held: Iterable[HeldFill],
+    halted: Collection[str],
+    today: str,
+) -> Excuse | None:
+    """``date`` 를 묻는 그 주문의 지금의 까닭. ``today`` 와 같은 날이면 없다.
+
+    ``held`` 는 지금 걸려 있는 보류이고 ``halted`` 는 만료가 멈춘 주문의 ID다.
+    """
+    if date == today:
+        return None
+    for hold in held:
+        if (hold.record.order_id, hold.unfit.date) == (record.order_id, date):
+            return Excuse.UNSEEN if hold.unfit.reason == UNSEEN else Excuse.HELD
+    stopped = record.is_open and record.order_id in halted
+    return Excuse.NAMELESS if stopped else None
 
 
 class UnfitFills:
@@ -61,9 +92,15 @@ class UnfitFills:
         kept = {k: h for k, h in self._held.items() if k in self._told}
         self._held = kept | left
 
-    def unreadable(self) -> None:
-        """해석 오류로 끝난 이력의 조회를 센다."""
-        self._polls[_HISTORY] += 1
+    @contextmanager
+    def reading(self, excused: bool) -> Iterator[None]:
+        """해석 오류로 끝난 본 조회를 센다. ``excused`` 면 요청의 실패도 센다."""
+        try:
+            yield
+        except (ValueError, BrokerError) as exc:
+            if excused or isinstance(exc, ValueError):
+                self._polls[_HISTORY] += 1
+            raise
 
     def readable(self, *, whole: bool) -> None:
         """해석한 이력이다. 끝까지 온 것이면 해석 오류의 셈을 지운다."""

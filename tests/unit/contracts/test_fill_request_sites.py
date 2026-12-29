@@ -21,11 +21,11 @@ from tests.unit.contracts.test_order_type_definitions import (
 POLLER = "broker/fill_scheduler.py"
 OWNER = "FillReconcileScheduler"
 ALWAYS = "실패를 적는다"
-STUCK = "unrecorded(self._asks_only_stuck([*open_orders, *watch], fresh))"
+EXCUSED = "self._unfit.reading(excused), unrecorded(excused)"
 
 REQUESTS: dict[tuple[str, str], str] = {
-    ("_poll", "self._ask"): STUCK,
-    ("_ask_held_day", "self._ask"): "uncounted(), unrecorded()",
+    ("_poll", "self._ask"): EXCUSED,
+    ("_ask_held_day", "self._ask"): "uncounted(), unrecorded(self._excused(asked))",
     ("_ask", "self._broker.get_order_history"): "부르는 두 자리가 정한다",
     ("_apply_position_fallback", "self._broker.get_positions"): ALWAYS,
     ("_ask_numbers", "self._broker.ask_living_orders"): "어댑터가 적지 않는다(#3946)",
@@ -107,6 +107,16 @@ def test_the_failures_are_recorded_in_one_place() -> None:
     ]
 
 
+def test_the_excuse_is_judged_in_one_function() -> None:
+    """두 조회가 같은 판정만 부르고, 판정은 까닭의 함수 하나로 답한다."""
+    sources = _sources()
+    assert callers(sources, "_excused") == [
+        (POLLER, f"{OWNER}._poll"),
+        (POLLER, f"{OWNER}._ask_held_day"),
+    ]
+    assert callers(sources, "excuse") == [(POLLER, f"{OWNER}._excused")]
+
+
 @pytest.mark.parametrize(
     "more",
     [
@@ -122,8 +132,8 @@ def test_control_a_new_request_is_found(more: str) -> None:
 
 
 def test_control_a_recorded_request_is_found() -> None:
-    held = "            with uncounted(), unrecorded():\n"
+    held = "            with uncounted(), unrecorded(self._excused(asked)):\n"
     recorded = _changed(POLLER, held, "            with uncounted():\n")
     assert requests(recorded) != _expected()
-    main = f"            with {STUCK}:\n"
-    assert requests(_changed(POLLER, main, "            if True:\n")) != _expected()
+    main = f"        with {EXCUSED}:\n"
+    assert requests(_changed(POLLER, main, "        if True:\n")) != _expected()
