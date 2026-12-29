@@ -136,11 +136,13 @@ class Bot:
     async def _owned(self, work: Callable[..., Awaitable[_T]], *args: Any) -> _T:
         """지금의 태스크를 제 태스크로 적고 돌린다. 거기서 낸 이벤트의 훅은 제자리다."""
         task = asyncio.current_task()
+        fresh = task not in self._own_tasks
         self._own_tasks.add(task)
         try:
             return await work(*args)
         finally:
-            self._own_tasks.discard(task)
+            if fresh:
+                self._own_tasks.discard(task)
 
     async def _call_hook(
         self, line: HookLine, hook: _Hook, told: Any, order: str
@@ -710,7 +712,9 @@ class Bot:
 
         async def batch(part: list[Any]) -> None:
             past = self._past_breaker(part)
-            await in_lanes(part, lambda a: a.order_id in past, lane)
+            await in_lanes(
+                part, lambda a: a.order_id in past, lambda own: self._owned(lane, own)
+            )
 
         try:
             for _, group in groupby(actions, lambda a: a.action == "cancel"):

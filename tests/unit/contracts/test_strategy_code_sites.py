@@ -82,7 +82,9 @@ OWNED = {
     (BOT, "Bot.begin_run"): 1,
     (BOT, "Bot.on_external_signal"): 1,
     (BOT, "Bot._in_line"): 1,
+    (BOT, "Bot._publish_actions.batch"): 1,
 }
+"넷째는 전략의 취소의 줄마다의 태스크다(#3951). 스텝의 태스크의 표지는 지우지 않는다."
 
 
 def _loads(sources: _Sources) -> Counter[_Site]:
@@ -161,7 +163,7 @@ def test_a_handler_waits_only_for_its_own_task() -> None:
     assert _waits_for_others(sources) == []
 
 
-def test_three_sites_mark_a_task_as_the_bots_own() -> None:
+def test_four_sites_mark_a_task_as_the_bots_own() -> None:
     sources = _sources()
     assert calls(sources, "_owned") == OWNED
     adds = [

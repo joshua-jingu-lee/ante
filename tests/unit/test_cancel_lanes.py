@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
 from typing import Any
@@ -16,6 +17,17 @@ from ante.bot.cancel_lanes import in_lanes
 from ante.bot.outbound import Phase
 from ante.eventbus.events import OrderCancelEvent
 from tests.unit._async_test_utils import until
+from tests.unit._mixed_cancel_tape import (
+    BEFORE,
+    ENDS,
+    HOOKS,
+    KINDS,
+    by_order,
+    record,
+)
+from tests.unit._stop_limit_rig import Hands, hands
+
+__all__ = ["hands"]
 
 
 def _slow(item: str) -> bool:
@@ -118,6 +130,26 @@ async def test_a_cancel_from_outside_ends_both_lanes_at_any_moment() -> None:
     assert ran >= 9
 
 
+# ── 실제 봇의 훅의 차례 ──
+
+
+@pytest.mark.parametrize("hook", HOOKS)
+@pytest.mark.parametrize("end", ENDS)
+@pytest.mark.parametrize("kinds", KINDS)
+async def test_the_hooks_of_own_cancels_end_before_what_follows(
+    hands: Hands, kinds: str, end: str, hook: str
+) -> None:
+    """취소의 훅이 모두 끝난 뒤에 정정과 스텝의 끝과 다음 스텝이 온다. 전과 같다.
+
+    한 유형뿐이면 글자까지 같고, 섞이면 두 유형의 겹침만 다르다.
+    """
+    was = json.loads(BEFORE.read_text(encoding="utf-8"))[f"{kinds}-{end}-{hook}"]
+    now = await record(hands, kinds, end, hook)
+    if len(set(kinds)) == 1:
+        assert now == was
+    assert by_order(now) == by_order(was)
+
+
 # ── 전략의 액션 ──
 
 
@@ -135,6 +167,7 @@ class Actions:
         self.bot.bot_id = "b"
         self.bot.config = SimpleNamespace(account_id="acct-1", strategy_id="s")
         self.bot._ctx = SimpleNamespace(get_open_orders=orders)
+        self.bot._own_tasks = set()
         self.bot._phase = lambda _: phase()
         self.bot._eventbus = SimpleNamespace(publish=self.publish)
         self.ticks = ticks

@@ -166,7 +166,10 @@ def test_an_order_request_does_not_follow_a_redirect() -> None:
         ),
         (
             "bot/bot.py",
-            "await in_lanes(part, lambda a: a.order_id in past, lane)",
+            "await in_lanes(\n"
+            "                part, lambda a: a.order_id in past, "
+            "lambda own: self._owned(lane, own)\n"
+            "            )",
             "await lane(part)",
             test_the_cancels_go_through_the_lanes,
         ),
