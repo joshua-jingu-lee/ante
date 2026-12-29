@@ -285,7 +285,7 @@ async def test_a_day_never_seen_is_asked_until_it_is_answered(hands: Hands) -> N
         await polled(at)
     await at.desk.treasury._release_expired_reservations()
     assert at.desk.reserved() == {at.order_id: RESERVED}
-    assert HELD in at.desk.titles()
+    assert at.desk.titles() == [UNREAD]
     at.desk.broker.get_order_history = real
     row["tot_ccld_qty"] = "4"
     await at.poll()

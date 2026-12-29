@@ -10,6 +10,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, timedelta, tzinfo
 from typing import TYPE_CHECKING
 
+from ante.broker.circuit_breaker import unrecorded
 from ante.broker.exceptions import APIError, CircuitOpenError, IncompleteListError
 from ante.broker.fill_rows import SeenRow, astray, read_fill, read_rows
 from ante.broker.stop_limit_watch import (
@@ -19,7 +20,7 @@ from ante.broker.stop_limit_watch import (
     notification,
 )
 from ante.broker.unfinished_lists import NAMELESS_FILLS, uncounted
-from ante.broker.unfit_fills import UnfitFills
+from ante.broker.unfit_fills import UNSEEN, UnfitFills
 from ante.core import clock
 from ante.core.account_id import require_account_id
 from ante.core.fill_report import (
@@ -322,13 +323,15 @@ class FillReconcileScheduler:
             self._unfit.unasked()
             applied = await self._ask_held_day(held, "", today, zone)
             self._end(held, {})
-            self._unfit.looked(self._tracker.held_fills(self._account_id))
+            left = self._tracker.held_fills(self._account_id)
+            self._unfit.looked(left, self._asked_day)
             return applied
         from_date = min(candidate_dates)
 
         await self._ask_numbers(open_orders)
         try:
-            rows, incomplete = await self._ask(from_date, today, zone)
+            with unrecorded(max(candidate_dates) < today):
+                rows, incomplete = await self._ask(from_date, today, zone)
         except ValueError:
             self._unfit.unreadable()
             raise
@@ -356,16 +359,18 @@ class FillReconcileScheduler:
             from_date=from_date,
             complete=history_complete,
         )
+        asked = ""
         if incomplete is None:
             applied += await self._ask_held_day(
                 held, today if from_date == today else "", today, zone
             )
             self._end(held, {})
+            asked = self._asked_day
         elif incomplete.query == NAMELESS_FILLS:
             reason = "그 날의 내역에 번호 없는 체결이 있다"
             past = [o.order_id for o in open_orders if o.submitted_date < today]
             self._end(held, dict.fromkeys(past, reason))
-        self._unfit.looked(self._tracker.held_fills(self._account_id))
+        self._unfit.looked(self._tracker.held_fills(self._account_id), asked)
         if incomplete is not None:
             raise incomplete
         return applied
@@ -391,10 +396,8 @@ class FillReconcileScheduler:
         """다시 띄운 뒤 못 본 채 감시의 창을 지난 주문을 그 날의 답까지 보류한다."""
         for record in self._tracker.unlooked(self._account_id):
             if record.order_id not in watched:
-                reason = "다시 띄운 뒤 그 날의 내역을 보지 못했다"
-                await self._hold(
-                    record, UnfitFill("", record.submitted_date, reason, False)
-                )
+                unfit = UnfitFill("", record.submitted_date, UNSEEN, filled=False)
+                await self._hold(record, unfit)
 
     async def _take(
         self, rows: list[SeenRow], watched: set[str]
@@ -544,7 +547,7 @@ class FillReconcileScheduler:
         day = next((d for d in days if d > self._asked_day), days[0])
         self._asked_day = day
         with self._logging_watch_failure("보류된 날의 체결 내역의 조회 실패"):
-            with uncounted():
+            with uncounted(), unrecorded():
                 rows, incomplete = await self._ask(day, day, zone)
             applied, _, _ = await self._take(rows, set())
             if incomplete is not None:

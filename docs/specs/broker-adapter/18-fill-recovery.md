@@ -437,7 +437,8 @@ broker-wide 로 차단된다(cross-concern 결합). 이를 끊기 위해 두 nor
 스키마/종류는 무변경 — [16-eventbus-integration.md](16-eventbus-integration.md)·
 [17-notification-events.md](17-notification-events.md) unchanged). 회계 제외는
 **late-ccld `TimeoutError` 에 한정**되며, HTTP 5xx/`APIError` 등 다른 실패는
-기존대로 차단기에 기록된다(실제 KIS 서버 장애 보호 유지). 차단기 `check()` 통과는
+차단기에 기록된다(실제 KIS 서버 장애 보호 유지). 다만 지난 날만 묻는 조회(지난 날의 보류의 조회와, 오늘의 주문도
+감시 대상도 없는 본 조회)는 어떤 실패도 기록하지 않는다(#3903). 차단기 `check()` 통과는
 그대로라 다른 concern 이 연 차단기에는 종속한다(주문 경로 보호 무변경). 어댑터 측
 계약은 [10-commission-info.md](10-commission-info.md)·[07-kis-base-adapter.md](07-kis-base-adapter.md)
 참조.
