@@ -774,23 +774,22 @@ async def test_limit_a_hook_that_only_computes_holds_the_whole_loop(
     """기다림 없이 계산만 하는 훅의 사이에는 다른 태스크가 한 번도 돌지 못한다."""
     desk, ticks, seen = pair.desk, [0], []
 
-    async def tick() -> None:
-        while True:
-            ticks[0] += 1
-            await asyncio.sleep(0)
+    def tick() -> None:
+        ticks[0] += 1
+        ticking[0] = asyncio.get_running_loop().call_later(0, tick)
 
     async def compute() -> None:
         began = ticks[0]
         sum(range(100_000))
         seen.append(ticks[0] - began)
 
-    ticking = asyncio.ensure_future(tick())
+    ticking = [asyncio.get_running_loop().call_later(0, tick)]
     try:
         pair.mine.on_fill = compute
         await within(desk.bus.publish(desk.a_fill()))
         await hooks_done(desk.bot)
     finally:
-        ticking.cancel()
+        ticking[0].cancel()
     assert seen == [0] and ticks[0] > 0
 
 
