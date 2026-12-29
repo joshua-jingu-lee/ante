@@ -149,9 +149,9 @@ class ReconcileScheduler:
         try:
             broker_positions = await self._broker.get_account_positions()
         except IncompleteListError as exc:
-            if exc.cursor_broken:
+            if exc.cursor_broken or not exc.whole_rows:
                 logger.exception(
-                    "대사 쉼 — 보유의 연속 키를 읽지 못함 (account=%s)", account_id
+                    "대사 쉼 — 받은 보유를 쓸 수 없음 (account=%s)", account_id
                 )
                 return all_corrections
             logger.warning(

@@ -49,7 +49,7 @@ ReconcileScheduler는 `PositionReconciler`(Trade 모듈), `BrokerAdapter`(실제
 
 `start()`는 시작 즉시 1회 대사(`run_once(skip_external_buy=self._skip_initial_external_buy)`)를 수행한 뒤 `interval_seconds` 주기로 대사 루프를 돈다. 불일치 감지 시 로그 경고와 함께 `NotificationEvent`를 발행한다.
 
-보유를 끝까지 받지 못한 회(`IncompleteListError`, [07 「연속 조회」](07-kis-base-adapter.md#연속-조회))는 받은 행으로 대사한다. 받은 행에 있는 종목은 온전한 목록에서와 같게 대사하고, 받은 행에 없는 종목에는 판정도 보정도 알림도 없다. 줄이는 보정의 예외와 받아들이는 대가는 [trade/03-07 「끝까지 오지 않은 보유」](../trade/03-07-position-reconciler.md#끝까지-오지-않은-보유-3958)가 정한다. 다음 쪽이 있다고 밝혔는데 연속 키를 읽을 수 없는 응답이면 그 회를 쉰다.
+`kis-domestic`의 보유를 끝까지 받지 못한 회(`IncompleteListError`, [07 「연속 조회」](07-kis-base-adapter.md#연속-조회))는 받은 행으로 대사한다. 받은 행에 있는 종목은 온전한 목록에서와 같게 대사하고, 받은 행에 없는 종목에는 판정도 보정도 알림도 없다. 줄이는 보정의 예외와 받아들이는 대가는 [trade/03-07 「끝까지 오지 않은 보유」](../trade/03-07-position-reconciler.md#끝까지-오지-않은-보유-3958)가 정한다. 다음 쪽이 있다고 밝혔는데 연속 키를 읽을 수 없는 응답이면 그 회를 쉰다.
 
 한 종목이 두 번 나온 목록은 끝까지 왔든 아니든 같게 본다. 종목, 수량, 평단이 모두 같은 행은 되풀이로 보고 하나로 센다. 하나라도 다르면 그 회의 대사를 쉬고 경고 로그를 남긴다.
 

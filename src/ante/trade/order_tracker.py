@@ -959,6 +959,8 @@ class OrderTracker:
         bot_id: str,
         symbol: str,
         side: str,
+        *,
+        without_past_buys: bool = False,
     ) -> list[OrderTrackerRecord]:
         """``(account_id, bot_id, symbol, side)`` 의 non-terminal 주문.
 
@@ -968,17 +970,21 @@ class OrderTracker:
         이 범위에 든다. terminal(filled/expired/cancelled/...) 주문은 제외되어,
         주문 해소 후 잔여 broker 초과분이 외부 거래로 재검출되게 한다(R2-1 bounded
         known-limitation). 상세: ``docs/specs/trade/03-07-position-reconciler.md``.
+        ``without_past_buys`` 면 끊긴 목록으로 만료가 쉬는 동안 지난 날의 매수를 뺀다.
         """
         validated = require_account_id(
             account_id, context="order_tracker.get_open_orders_for"
         )
         placeholders = ", ".join("?" for _ in OPEN_STATUSES)
-        return await self._records(
+        found = await self._records(
             f"""WHERE account_id = ? AND bot_id = ? AND symbol = ? AND side = ?
                    AND status IN ({placeholders})
                  ORDER BY submitted_at""",
             (validated, bot_id, symbol, side, *sorted(OPEN_STATUSES)),
         )
+        if side != "buy" or not without_past_buys or validated not in self._list_cut:
+            return found
+        return [order for order in found if not self.is_past_day(order)]
 
     def asking_history(self, account_id: str, since: str) -> None:
         """``since`` 부터의 이력을 묻는다. 모두 반영할 때까지 온전하지 않은 것이다."""
@@ -997,14 +1003,6 @@ class OrderTracker:
     def expiry_done(self, account_id: str) -> None:
         """만료까지 마친 폴. 끊긴 목록의 기억을 지운다."""
         self._list_cut.discard(account_id)
-
-    def without_past_buys(
-        self, account_id: str, orders: list[OrderTrackerRecord]
-    ) -> list[OrderTrackerRecord]:
-        """끊긴 목록으로 만료가 쉬는 동안은 지난 날의 매수를 뺀 주문."""
-        if account_id not in self._list_cut:
-            return orders
-        return [o for o in orders if o.side != "buy" or not self.is_past_day(o)]
 
     async def sell_may_fill(self, account_id: str, bot_id: str, symbol: str) -> bool:
         """그 봇의 그 종목에 체결이 더 올 수 있는 매도가 있는지(trade/03-07).

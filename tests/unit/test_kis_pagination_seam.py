@@ -930,6 +930,7 @@ def test_the_defaults_are_the_domestic_behavior_and_live_in_one_place() -> None:
         assert read[name].kind is inspect.Parameter.KEYWORD_ONLY
 
 
+_HOLDINGS_DEF = "    async def _holdings(self, *, closed: bool = False)"
 _HOLDINGS_CALL = (
     '                self._balance_params() | {"INQR_DVSN": "02"},\n'
     '                row_key="output1"'
@@ -949,21 +950,20 @@ _CONTROLS: dict[str, tuple[str, str, str]] = {
     "인자를 풀어 넘긴다": (KIS, _HOLDINGS_CALL, f"{_HOLDINGS_CALL}, **options"),
     "부르지 않고 가리킨다": (
         KIS,
-        "    async def _holdings(self)",
-        "    fetch = KISBaseAdapter._request_paginated\n\n"
-        "    async def _holdings(self)",
+        _HOLDINGS_DEF,
+        f"    fetch = KISBaseAdapter._request_paginated\n\n{_HOLDINGS_DEF}",
     ),
     "글자로 가리킨다": (
         KIS,
-        "    async def _holdings(self)",
-        '    fetch = "_request_paginated"\n\n    async def _holdings(self)',
+        _HOLDINGS_DEF,
+        f'    fetch = "_request_paginated"\n\n{_HOLDINGS_DEF}',
     ),
     "새 자리가 부른다": (
         KIS,
-        "    async def _holdings(self)",
+        _HOLDINGS_DEF,
         "    async def _more(self) -> object:\n"
         '        return await self._request_paginated("", "", "", {}, row_key="")\n\n'
-        "    async def _holdings(self)",
+        f"{_HOLDINGS_DEF}",
     ),
     "요청의 이름을 박는다": (
         KIS,

@@ -1,8 +1,9 @@
 """끝까지 오지 않은 목록이 조용히 값이 되는 길이 없는지 소스에서 본다 (#3933).
 
 - 연속 조회에 느슨한 선택(``strict``)도, 경고만 남기고 끝나는 갈래도 없다.
-- 오류가 나르는 받은 행을 읽는 자리는 여섯이다. 어댑터의 넷은 옮겨 담기만 하고
-  돌려주지 않는다. 해외의 미체결은 읽지 않고 비우기만 한다.
+- 오류가 나르는 받은 행을 읽는 자리는 일곱이다. 어댑터의 넷은 옮겨 담기만 하고
+  돌려주지 않는다. 주기 대사는 「받은 종목만」의 표시와 함께 넘긴다(#3958). 해외의
+  미체결은 읽지 않고 비우기만 한다.
   자금의 동기화는 평가의 입력에만 쓴다 — 부르는 함수를 닫는다.
 - 따라잡기의 결과의 두 칸을 읽는 자리는 폴러를 등록하는 함수 하나다.
 - 어댑터를 만드는 자리가 계좌와 버스를 묶는다.
@@ -36,6 +37,10 @@ POLL = (POLLER, "FillReconcileScheduler._poll_and_apply")
 CATCH_UP = (POLLER, "FillReconcileScheduler.catch_up_once")
 SYNC = ("treasury/treasury.py", "Treasury._do_sync")
 LOOP = (POLLER, "FillReconcileScheduler._loop")
+RECONCILE = ("bot/reconcile_scheduler.py", "ReconcileScheduler.run_once")
+MANUAL = ("ipc/registry.py", "_handle_broker_reconcile")
+OFFLINE = ("cli/commands/broker.py", "reconcile._run_reconcile")
+TRACKER = "trade/order_tracker.py"
 REGISTER = ("main.py", "_register_fill_scheduler_for_account")
 BUILD = ("account/service.py", "AccountService._build_broker_adapter")
 ERROR = "IncompleteListError"
@@ -125,7 +130,7 @@ def test_a_query_that_pages_has_no_quiet_way_out() -> None:
     assert loose(_sources()) == []
 
 
-def test_the_received_rows_are_read_in_six_places_and_never_returned() -> None:
+def test_the_received_rows_are_read_in_seven_places_and_never_returned() -> None:
     assert readers(_sources(), "received") == {
         HOLDINGS,
         HISTORY,
@@ -133,6 +138,7 @@ def test_the_received_rows_are_read_in_six_places_and_never_returned() -> None:
         OVERSEAS_HISTORY,
         POLL,
         SYNC,
+        RECONCILE,
     }
     assert catchers(_sources()) == sorted(
         [
@@ -146,6 +152,7 @@ def test_the_received_rows_are_read_in_six_places_and_never_returned() -> None:
             POLL,
             POLL,
             SYNC,
+            RECONCILE,
         ]
     )
     assert returned_after_reading(_sources()) == []
@@ -181,6 +188,7 @@ VALUED = {
     "frozenset",
     "handled_symbols.add",
     "logger.info",
+    "one_row_each",
     "pos.get",
     "position_history.get_all_positions",
     "self._eventbus.publish",
@@ -220,6 +228,93 @@ def test_control_a_sync_that_corrects_is_found() -> None:
     assert called_by_the_sync(changed) - VALUED == {"self.reclaim_bot_reservations"}
 
 
+def called(sources: _Sources, *names: str) -> list[_Site]:
+    """그 이름의 메서드나 함수를 부르는 자리."""
+    return sorted(
+        site
+        for site, node in _nodes(sources)
+        if isinstance(node, ast.Call)
+        and ast.unparse(node.func).rpartition(".")[2] in names
+    )
+
+
+def judged_as_received(sources: _Sources) -> list[str]:
+    """주기 대사가 받은 행을 담는 대입과, 두 대사에 넘기는 표시."""
+    inside = [n for s, n in _nodes({RECONCILE[0]: sources[RECONCILE[0]]})]
+    kept = [
+        ast.unparse(node)
+        for node in inside
+        if isinstance(node, ast.Assign)
+        and any("received_only" in ast.unparse(target) for target in node.targets)
+    ]
+    given = [
+        f"{ast.unparse(node.func)}: {ast.unparse(keyword.value)}"
+        for node in inside
+        if isinstance(node, ast.Call)
+        for keyword in node.keywords
+        if keyword.arg == "received_only"
+    ]
+    return kept + sorted(given)
+
+
+JUDGED = [
+    "received_only = False",
+    "broker_positions, received_only = (exc.received, True)",
+    "self._reconciler.detect_account_level: received_only",
+    "self._reconciler.reconcile: received_only",
+]
+
+
+def test_the_reconcile_hands_the_received_rows_over_as_received() -> None:
+    assert judged_as_received(_sources()) == JUDGED
+    path = RECONCILE[0]
+    call = "dry_run=not is_running,\n"
+    flag = "                    received_only=received_only,\n"
+    for old, new in (
+        ("received_only = exc.received, True", "received_only = exc.received, False"),
+        (call + flag, call),
+    ):
+        assert judged_as_received(_changed(path, old, new)) != JUDGED
+
+
+def test_a_symbol_that_comes_twice_is_judged_wherever_the_books_are_corrected() -> None:
+    """대사용의 보유를 묻는 자리와 겹친 행을 판정하는 자리. 서버 없는 CLI는 더해서
+    견주기만 하고 고치지 않는다(``test_broker_rows_summed_per_symbol``)."""
+    assert called(_sources(), "get_account_positions") == sorted(
+        [RECONCILE, MANUAL, OFFLINE]
+    )
+    assert called(_sources(), "one_row_each") == sorted([RECONCILE, MANUAL, SYNC])
+
+
+WRITERS = {
+    "asking_history": 1,
+    "history_applied": 2,
+    "list_cut": 2,
+    "expiry_done": 2,
+}
+"온전함과 끊긴 목록을 적는 함수와, 폴이 그것을 부르는 수."
+FACTS = {
+    "_history_since": {"asking_history", "sell_may_fill"},
+    "_history_whole": {"asking_history", "history_applied", "sell_may_fill"},
+    "_list_cut": {"list_cut", "expiry_done", "get_open_orders_for"},
+}
+
+
+def test_the_two_facts_are_written_by_the_poll_and_answered_by_the_tracker() -> None:
+    for name, count in WRITERS.items():
+        assert called(_sources(), name) == [POLL] * count, name
+    for name, methods in FACTS.items():
+        sites = {(TRACKER, f"OrderTracker.{method}") for method in methods}
+        assert readers(_sources(), name) == sites, name
+
+
+def test_control_another_writer_is_found() -> None:
+    line = "        self._running = False\n        if self._task and"
+    extra = "        self._tracker.history_applied(self._account_id)\n"
+    changed = _changed(POLLER, line, extra + line)
+    assert called(changed, "history_applied") != [POLL] * 2
+
+
 def test_the_result_of_the_catch_up_is_read_in_one_place() -> None:
     assert readers(_sources(), "list_incomplete") == {REGISTER}
     assert readers(_sources(), "succeeded") == {REGISTER}
@@ -232,7 +327,7 @@ def test_the_adapter_is_bound_where_it_is_built() -> None:
 # ── 대조군 ──
 
 _REASON = "            if reason := _why_stuck(page, cursors):\n"
-_HOLD = "for h in received]\n            raise\n"
+_HOLD = "if ended is not None\n                ]\n            raise\n"
 _BIND = "        broker.bind_account(account_id, self._eventbus)\n"
 _READY = "    if result.succeeded or result.list_incomplete:\n"
 

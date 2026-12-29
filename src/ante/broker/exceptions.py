@@ -98,7 +98,8 @@ class IncompleteListError(APIError):
     ``query``는 이 목록을 세는 이름이다(따로 정하지 않으면 조회의 경로의 끝 이름).
     ``received``는 그때까지 받은 행이고 온전한 목록이 아니다 — 행이 없다는 사실에
     기대는 판정에 쓰지 않는다. ``cursor_broken``은 다음 쪽이 있다고 밝힌 응답의 연속
-    키가 문자열이 아니어서 이어 받지 못했는지다.
+    키가 문자열이 아니어서 이어 받지 못했는지다. ``whole_rows``는 받은 행 하나가 그
+    종목의 보유의 전부라고 볼 수 있는지다(대사가 받은 행을 쓰는 조건).
     """
 
     code: str = "BROKER_API_ERROR"
@@ -115,6 +116,7 @@ class IncompleteListError(APIError):
         self.query = query
         self.cursor_broken = cursor_broken
         self.received = received
+        self.whole_rows = False
 
 
 class OrderNotFoundError(BrokerError):

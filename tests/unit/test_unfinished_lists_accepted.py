@@ -37,7 +37,13 @@ from tests.unit._unfinished_rig import (
     register,
     services,
 )
-from tests.unit.test_unfinished_lists_consumers import holding, reconciler, reconciling
+from tests.unit.test_unfinished_lists_consumers import (
+    MISMATCH,
+    OTHER,
+    holding,
+    reconciler,
+    reconciling,
+)
 
 __all__ = ["hands"]
 
@@ -161,8 +167,11 @@ async def test_5_the_first_reconcile_after_a_boot_puts_off_an_outside_buy(
         await scheduler.stop()
 
 
-async def test_6_holdings_that_do_not_come_stop_reconciling(hands: Hands) -> None:
-    """7은 없다. 평가의 입력은 전과 같다(``test_unfinished_holdings_verdicts``)."""
+async def test_6_a_symbol_that_does_not_come_is_not_reconciled(hands: Hands) -> None:
+    """받은 쪽의 미귀속 보유는 대사마다 알리고, 받지 못한 종목의 장부는 그대로다.
+
+    7은 없다. 평가의 입력은 전과 같다(``test_unfinished_holdings_verdicts``).
+    """
     desk, exchange = await holding(hands, 7.0)
     exchange.cut = {HOLDINGS: NO_KEYS}
     scheduler = reconciling(desk)
@@ -170,20 +179,19 @@ async def test_6_holdings_that_do_not_come_stop_reconciling(hands: Hands) -> Non
     for _ in range(3):
         assert await scheduler.run_once() == []
     assert await books(desk) == before
-    assert desk.titles() == [NOTICE]
+    assert desk.titles() == [MISMATCH, MISMATCH, NOTICE, MISMATCH]
+    told = [e for e in desk.seen[NotificationEvent] if e.title == MISMATCH]
+    assert all(OTHER in e.message and "미귀속 보유" in e.message for e in told)
 
     exchange.cut = {}
     assert await scheduler.run_once()
 
 
 @pytest.mark.parametrize("actual", [LOT + 5, LOT - 3])
-async def test_6_the_quantity_stays_what_it_was_even_for_a_received_row(
+async def test_6_the_quantity_of_a_received_row_is_corrected_at_once(
     hands: Hands, actual: float
 ) -> None:
-    """받은 행의 수량이 장부보다 많거나 적어도 고치지 않는다. 지금의 한계다.
-
-    받은 행으로 하는 대사를 들이는 뒤의 이슈가 이 단언을 뒤집는다.
-    """
+    """받은 행의 수량이 장부보다 많거나 적으면 첫 대사가 실제 수량으로 고친다."""
     desk, exchange = await holding(hands, actual)
     exchange.hidden = set()
     exchange.cut = {HOLDINGS: NO_KEYS}
@@ -193,14 +201,14 @@ async def test_6_the_quantity_stays_what_it_was_even_for_a_received_row(
         rows = (await books(desk))["positions"]
         return sum(row["quantity"] for row in rows)
 
-    for _ in range(3):
-        assert await scheduler.run_once() == []
+    for number in range(3):
+        assert len(await scheduler.run_once()) == (number == 0)
         with pytest.raises(APIError):
             await desk.treasury._do_sync(desk.broker, desk.positions)
-        assert await held() == LOT
+        assert await held() == actual
 
     exchange.cut = {}
-    await scheduler.run_once()
+    assert await scheduler.run_once() == []
     assert await held() == actual
 
 
@@ -377,5 +385,5 @@ def test_the_readers_of_open_orders_are_the_ones_listed_here() -> None:
         "rule/engine.py": 1,
         "strategy/context.py": 1,
         "trade/order_tracker.py": 1,
-        "trade/reconciler.py": 2,
+        "trade/reconciler.py": 1,
     }

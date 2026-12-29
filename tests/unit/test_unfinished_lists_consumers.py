@@ -113,6 +113,7 @@ async def _straight(
 async def test_a_reconcile_without_the_whole_holdings_corrects_nothing(
     tmp_path: Path, hands: Hands, shape: str, actual: float
 ) -> None:
+    """봇의 종목은 받지 못했고, 받은 쪽에는 미귀속 보유가 있다."""
     expected, mismatches = await _straight(tmp_path, hands, actual)
     assert MISMATCH in mismatches
     desk, exchange = await holding(hands, actual)
@@ -124,13 +125,15 @@ async def test_a_reconcile_without_the_whole_holdings_corrects_nothing(
     for _ in range(3):
         assert await scheduler.run_once() == []
     assert await books(desk) == before
-    assert desk.titles() == [NOTICE]
+    received = [] if shape == KEY_NOT_TEXT else [MISMATCH]
+    unfinished = [*received * 2, NOTICE, *received]
+    assert desk.titles() == unfinished
 
     exchange.cut = {}
     await scheduler.run_once()
     assert await books(desk) == expected
     assert (expected == before) is (actual == LOT)
-    assert desk.titles() == [NOTICE, RECOVERED, *mismatches]
+    assert desk.titles() == [*unfinished, RECOVERED, *mismatches]
 
 
 # ── 잔고의 동기화 ──

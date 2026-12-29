@@ -503,13 +503,16 @@ class PositionReconciler:
         if self._order_tracker is None:
             return None
         try:
-            orders = await self._order_tracker.get_open_orders_for(
-                account_id=account_id, bot_id=bot_id, symbol=symbol, side=side
+            return await self._order_tracker.get_open_orders_for(
+                account_id=account_id,
+                bot_id=bot_id,
+                symbol=symbol,
+                side=side,
+                without_past_buys=True,
             )
         except Exception:
             logger.exception("%s [%s] %s side=%s", on_failure, bot_id, symbol, side)
             return None
-        return self._order_tracker.without_past_buys(account_id, orders)
 
     async def _sell_may_fill(
         self, *, bot_id: str, account_id: str, symbol: str

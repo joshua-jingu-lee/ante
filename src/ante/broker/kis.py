@@ -1165,6 +1165,7 @@ class KISDomesticAdapter(KISBaseAdapter):
             rows = exc.received
             exc.received = [self._position_record(h) for h in self._read_holdings(rows)]
             if closed:
+                exc.whole_rows = True
                 exc.received += [
                     {"symbol": ended.symbol, "quantity": 0.0, "avg_price": 0.0}
                     for ended in map(KISClosedHolding.from_row, rows)
