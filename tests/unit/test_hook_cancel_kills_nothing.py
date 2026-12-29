@@ -270,7 +270,8 @@ async def test_a_cut_fill_arrives_after_the_next_one_and_the_sums_agree(
 ) -> None:
     """끊긴 체결은 같은 주문의 뒤 체결보다 늦게 닿고, 예산과 포지션의 끝값은 같다.
 
-    폴이 넘기는 가격은 누적의 평균이라 둘째 체결의 가격은 두 가격의 평균이다.
+    체결마다 그 체결분의 단가로 적힌다. 지출 1900은 증권사의 누적 금액(900과 1000의
+    1주씩)을 손으로 더한 값이다.
     """
     hooks = cut_first_fill(desk.bus, cut)
     hooks.put_on(desk.bot)
@@ -298,8 +299,8 @@ async def test_a_cut_fill_arrives_after_the_next_one_and_the_sums_agree(
     assert last == ([one, two] if cut in ("none", "hook") else [two, one])
     if cut == "before-settlement":
         assert settling == [two, one]
-    average = LIMIT - 50
-    spent = (LIMIT - 100) + average
+    spent = (LIMIT - 100) + LIMIT
+    assert spent == 1900.0
     budget = desk.treasury.get_budget(BOT)
     assert budget is not None
     assert (budget.spent, budget.reserved) == pytest.approx((spent, 0.0))
