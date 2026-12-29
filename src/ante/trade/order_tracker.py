@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, tzinfo
 from enum import StrEnum
@@ -277,6 +277,11 @@ class _Judged:
     used: bool = True
 
 
+async def _never(_: str) -> bool:
+    """환수를 물을 곳이 없으면 환수한 봇이 없는 것으로 본다."""
+    return False
+
+
 class OrderTracker:
     """추적 주문 영속 저장소 + 누적 체결 단조 advance.
 
@@ -294,10 +299,12 @@ class OrderTracker:
         db: Database,
         outbox: FillOutbox | None = None,
         day_zone: Callable[[str], tzinfo] = lambda _: day_zone(None),
+        refunded: Callable[[str], Awaitable[bool]] = _never,
     ) -> None:
         self._db = db
         self._outbox = outbox
         self._day_zone = day_zone
+        self._refunded = refunded
         self._open_cache: dict[tuple[str, str, str], OrderTrackerRecord] = {}
         self._last = (0, "")
         self._modifying: set[str] = set()
@@ -1156,10 +1163,9 @@ class OrderTracker:
         if not numbers:
             self._held.pop(order_id, None)
 
-    async def is_deleted_bot(self, bot_id: str) -> bool:
-        """지운 봇인지."""
-        sql = "SELECT 1 FROM bots WHERE bot_id = ? AND status = 'deleted'"
-        return await self._db.fetch_one(sql, (bot_id,)) is not None
+    async def is_refunded(self, bot_id: str) -> bool:
+        """삭제가 예산을 환수한 봇인지. 그런 봇의 주문에는 보류를 걸지 않는다."""
+        return await self._refunded(bot_id)
 
     async def close_held(self, account_id: str, bot_id: str) -> None:
         """환수한 봇의 통보가 보류된 주문을 만료로 닫고 보류를 지운다."""

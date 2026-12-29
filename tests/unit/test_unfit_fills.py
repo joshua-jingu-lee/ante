@@ -109,9 +109,6 @@ async def _check(
         given = answer(state, kind, name)
         want = expected(state, side, name, given)
         async with fresh(tmp_path / f"{state}{kind}{side}{name}.db", hands) as at:
-            days = at.desk.poller
-            if name in DAYLESS and state in MANY_DAYS:
-                _no_day_question(days)
             cell = await shown(at, hands, state, kind, side, change)
             told = [t for t in cell["titles"] if t in OURS]
             quiet = wrong(cell, want) or cell["error"] != ERRORS.get(given, "")
@@ -122,19 +119,12 @@ async def _check(
                 await polled(at)
             later = await seen(at)
             told = [t for t in later["titles"] if t in OURS]
+            if name in DAYLESS and given == HOLDS:
+                given, want = TELLS, expected(state, side, name, TELLS)
             repeated = {TELLS: [TOLD], HOLDS: [HELD], BROKE: [UNREAD]}.get(given, [])
-            if told != repeated or (given == HOLDS and wrong(later, want)):
+            if told != repeated or (given in (HOLDS, TELLS) and wrong(later, want)):
                 off.append(f"{name} ({given}), 세 번째 폴: {later}")
     return off
-
-
-def _no_day_question(poller: Any) -> None:
-    """지난 날의 보류를 따로 묻지 않게 한다(답이 정해지기 앞을 보려고)."""
-
-    async def nothing(*_: Any, **__: Any) -> int:
-        return 0
-
-    poller._ask_held_day = nothing
 
 
 @pytest.mark.parametrize("side", ["buy", "sell"])

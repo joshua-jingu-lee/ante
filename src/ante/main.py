@@ -21,6 +21,7 @@ from ante.account.readiness import (
     is_flag_exempt,
 )
 from ante.account.timezone import day_zone
+from ante.bot.desired_store import DesiredStore
 from ante.bot.manager import require_budget_target
 from ante.config import Config, DynamicConfigService
 from ante.core import Database, clock
@@ -644,6 +645,7 @@ async def _init_trading(s: Services) -> None:
         db=s.db,
         outbox=s.fill_outbox,
         day_zone=s.account_service.day_zone,
+        refunded=lambda bot_id: _is_refunded(s, bot_id),
     )
     await s.order_tracker.initialize()
     await s.fill_outbox.initialize()
@@ -741,6 +743,13 @@ async def _init_trading(s: Services) -> None:
     _wire_bot_status_checkers(s.treasury_manager, s.bot_manager)
 
     logger.info("BotManager 초기화 완료")
+
+
+async def _is_refunded(s: Any, bot_id: str) -> bool:
+    """삭제가 저장됐고 어느 계좌에도 예산이 없는 봇인지."""
+    if any(t.get_budget(bot_id) for t in s.treasury_manager.list_all()):
+        return False
+    return await DesiredStore(s.db).is_deleting(bot_id)
 
 
 def _wire_bot_status_checkers(treasury_manager: Any, bot_manager: Any) -> None:

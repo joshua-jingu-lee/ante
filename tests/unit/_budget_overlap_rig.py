@@ -32,7 +32,7 @@ from ante.core import Database, clock
 from ante.eventbus import EventBus
 from ante.eventbus.events import OrderRequestEvent, OrderValidatedEvent
 from ante.gateway import APIGateway
-from ante.main import Services, _subscribe_order_tracker
+from ante.main import Services, _is_refunded, _subscribe_order_tracker
 from ante.strategy import Signal, Strategy, StrategyContext, StrategyMeta
 from ante.trade.fill_applier import FillApplier
 from ante.trade.fill_outbox import FillOutbox, FillOutboxPublisher
@@ -323,7 +323,9 @@ class Stack:
         await self.recorder.initialize()
         self.recorder.subscribe(self.bus)
         self.outbox = FillOutbox(db)
-        self.tracker = OrderTracker(db, outbox=self.outbox)
+        self.tracker = OrderTracker(
+            db, outbox=self.outbox, refunded=lambda bot_id: _is_refunded(self, bot_id)
+        )
         await self.tracker.initialize()
         await self.outbox.initialize()
         self.publisher = FillOutboxPublisher(
@@ -393,6 +395,11 @@ class Stack:
             stop_price=price if self.kind == "stop_limit" else None,
             exchange="KRX",
         )
+
+    @property
+    def treasury_manager(self) -> TreasuryManager:
+        """``Services`` 의 이름."""
+        return self.treasuries
 
     # ── 실전의 체결 ──
 

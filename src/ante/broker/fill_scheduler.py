@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from ante.instrument.service import InstrumentService
     from ante.trade.fill_applier import FillApplier
     from ante.trade.order_tracker import (
+        HeldFill,
         NumberedOrder,
         OrderTracker,
         OrderTrackerRecord,
@@ -153,7 +154,7 @@ class FillReconcileScheduler:
             account_id,
             eventbus,
             self._symbol_label,
-            lambda bot_id: self._tracker.is_deleted_bot(bot_id),
+            lambda bot_id: self._tracker.is_refunded(bot_id),
         )
         self._strays: set[tuple[str, str]] = set()
         self._asked_day = ""
@@ -317,7 +318,7 @@ class FillReconcileScheduler:
         candidate_dates.extend(h.unfit.date for h in held if h.unfit.date >= today)
         if not candidate_dates:
             await self._tell_stop_limits()
-            applied = await self._ask_held_day(today, zone)
+            applied = await self._ask_held_day(held, "", zone)
             self._unfit.looked(self._tracker.held_fills(self._account_id))
             return applied
         from_date = min(candidate_dates)
@@ -361,7 +362,9 @@ class FillReconcileScheduler:
             complete=history_complete,
         )
         if incomplete is None:
-            applied += await self._ask_held_day(today, zone, whole=from_date == today)
+            applied += await self._ask_held_day(
+                held, today if from_date == today else "", zone
+            )
         self._unfit.looked(self._tracker.held_fills(self._account_id))
         if incomplete is not None:
             raise incomplete
@@ -452,7 +455,7 @@ class FillReconcileScheduler:
         """통보를 보류한다. 전량 체결된 주문과 지운 봇의 주문에는 걸지 않는다."""
         if record.status == "filled" or record.is_whole(record.recorded_filled_qty):
             return False
-        if await self._tracker.is_deleted_bot(record.bot_id):
+        if await self._tracker.is_refunded(record.bot_id):
             return False
         self._tracker.hold_fill(record, unfit)
         logger.warning(
@@ -484,11 +487,12 @@ class FillReconcileScheduler:
                 self._tracker.release_fill(order_id, key)
 
     async def _ask_held_day(
-        self, today: str, zone: tzinfo, *, whole: bool = True
+        self, held: list[HeldFill], since: str, zone: tzinfo
     ) -> int:
-        """보류된 날 하나를 따로 묻는다. ``whole`` 이면 오늘은 본 조회가 이미 물었다."""
-        held = self._tracker.held_fills(self._account_id)
-        days = sorted({h.unfit.date for h in held if not whole or h.unfit.date < today})
+        """폴의 앞부터 보류된 날 하나를 따로 묻는다. 본 조회가 하루로 물은 날은 뺀다."""
+        left = self._tracker.held_fills(self._account_id)
+        now = {h.unfit.date for h in left if h.unfit.date != since}
+        days = sorted(now & {h.unfit.date for h in held})
         if not days:
             return 0
         day = next((d for d in days if d > self._asked_day), days[0])

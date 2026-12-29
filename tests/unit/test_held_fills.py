@@ -13,9 +13,12 @@ from typing import Any
 
 import pytest
 
+from ante.bot.exceptions import BotStateConflict
 from ante.broker.exceptions import APIError
 from ante.broker.fill_scheduler import business_date_kst
 from ante.core import clock
+from tests.unit._async_test_utils import until
+from tests.unit._leftover_rig import listed, restored
 from tests.unit._revised_rig import Revised, fresh, revised
 from tests.unit._stop_limit_rig import (
     ACCOUNT,
@@ -288,3 +291,48 @@ async def test_an_open_order_of_today_still_stops_the_delete(hands: Hands) -> No
     with pytest.raises(Exception, match="삭제"):
         await _delete(at.desk)
     assert at.desk.reserved() == {at.order_id: RESERVED}
+
+
+# ── 삭제의 도중에 멈춘 서버 ──
+
+
+async def _cut_after_the_refund(hands: Hands) -> tuple[Revised, dict[str, Any]]:
+    """환수는 저장됐고 보류된 주문을 닫기 앞에서 서버가 멈춘 뒤 다시 띄운 자리."""
+    at, row = await _held(hands)
+    at.exchange.close()
+    hands.clock.advance(DAY)
+    await at.poll()
+
+    async def dead(*_: Any) -> None:
+        raise RuntimeError("멈춤")
+
+    at.desk.tracker.close_held = dead  # type: ignore[method-assign]
+    with pytest.raises(BotStateConflict):
+        await _delete(at.desk)
+    assert at.desk.treasury.get_budget(BOT) is None
+    assert at.desk.tracker.held_fills(ACCOUNT) != []
+    await at.desk.shut()
+    at.desk = await restored(hands)
+    return at, row
+
+
+async def test_a_stop_in_the_middle_of_a_delete_holds_nothing_again(
+    hands: Hands,
+) -> None:
+    """다시 띄운 첫 폴이 같은 행을 보아도 보류를 걸지 않고, 삭제는 스스로 이어진다."""
+    at, _ = await _cut_after_the_refund(hands)
+    money = at.desk.treasury.unallocated
+    await at.poll()
+    held = at.desk.tracker.held_fills(ACCOUNT)
+    assert held == []
+    assert (await at.record()).status == "expired"
+    await listed(at.desk)
+    manager = at.desk.manager
+    assert manager is not None
+    await until(lambda: BOT not in manager._bots, "이어진 삭제의 끝")
+    assert at.desk.treasury.unallocated == money
+    assert at.desk.treasury.get_budget(BOT) is None and at.desk.reserved() == {}
+    for _ in range(4):
+        await at.poll()
+    assert at.desk.tracker.held_fills(ACCOUNT) == []
+    assert HELD not in at.desk.titles()

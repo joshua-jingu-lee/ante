@@ -101,7 +101,11 @@ async def restored(hands: Hands) -> Desk:
 
 async def relisted(hands: Hands) -> Desk:
     """``restored`` 에 봇까지 저장된 행으로 올린다."""
-    desk = await restored(hands)
+    return await listed(await restored(hands))
+
+
+async def listed(desk: Desk) -> Desk:
+    """저장된 행으로 봇을 올리고 그 감독자가 가라앉기를 기다린다."""
     manager = desk.manager
     assert manager is not None
     row = await manager._desired.load(BOT)
