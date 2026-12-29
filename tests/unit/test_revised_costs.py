@@ -231,7 +231,7 @@ async def test_a_cancel_taken_before_a_refused_revision_stays_open(
                 async def __aexit__(self, *args: Any) -> None:
                     await self.answer.__aexit__(*args)
 
-            def late(url: str, headers: Any, json: Any) -> Any:
+            def late(url: str, headers: Any, json: Any, **_: Any) -> Any:
                 answer = post(url, headers, json)
                 return Late(answer) if json["RVSE_CNCL_DVSN_CD"] == "01" else answer
 

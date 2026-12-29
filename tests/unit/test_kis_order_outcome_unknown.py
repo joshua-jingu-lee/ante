@@ -85,7 +85,9 @@ class _Session:
         factory = self._script.pop(0) if len(self._script) > 1 else self._script[0]
         return _Ctx(factory())
 
-    def post(self, url: str, headers: dict[str, str], json: Any = None) -> _Ctx:
+    def post(
+        self, url: str, headers: dict[str, str], json: Any = None, **_: Any
+    ) -> _Ctx:
         return self._next(headers)
 
     def get(self, url: str, headers: dict[str, str], params: Any = None) -> _Ctx:

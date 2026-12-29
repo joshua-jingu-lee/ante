@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections import deque
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -11,6 +13,9 @@ from typing import TYPE_CHECKING
 
 from ante.broker.exceptions import CircuitOpenError
 from ante.core import clock
+from ante.core.notice_interval import NoticeInterval
+from ante.core.uncancelled import cancel_requested
+from ante.eventbus.events import CircuitBreakerEvent, NotificationEvent
 
 if TYPE_CHECKING:
     from ante.eventbus.bus import EventBus
@@ -69,6 +74,15 @@ class CircuitBreaker:
         self._state = CircuitState.CLOSED
         self._failure_count = 0
         self._last_failure_time: float = 0.0
+        self._account_id = ""
+        self._interval = NoticeInterval()
+        self._told = False
+        self._untold: deque[CircuitBreakerEvent] = deque()
+        self._teller: asyncio.Task[None] | None = None
+
+    def bind(self, account_id: str, eventbus: EventBus) -> None:
+        """알림에 적을 계좌와 알림을 낼 버스를 묶는다."""
+        self._account_id, self._eventbus = account_id, eventbus
 
     @property
     def state(self) -> CircuitState:
@@ -144,11 +158,11 @@ class CircuitBreaker:
         new_state: CircuitState,
         reason: str,
     ) -> None:
-        """CircuitBreakerEvent + NotificationEvent 발행 (fire-and-forget)."""
-        import asyncio
-
-        from ante.eventbus.events import CircuitBreakerEvent, NotificationEvent
-
+        """이벤트와 알림을 온 차례로 내는 태스크에 맡긴다. 부른 쪽은 기다리지 않는다."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
         event = CircuitBreakerEvent(
             broker=self._name,
             old_state=old_state.value,
@@ -156,32 +170,46 @@ class CircuitBreaker:
             failure_count=self._failure_count,
             reason=reason,
         )
+        self._untold.append(event)
+        if self._teller is None or self._teller.done():
+            self._teller = loop.create_task(self._tell(), name="circuit-breaker")
 
-        try:
-            loop = asyncio.get_running_loop()
-            loop.create_task(self._eventbus.publish(event))  # type: ignore[union-attr]
+    async def _tell(self) -> None:
+        """맡은 것을 차례로 낸다. 발행의 실패는 로그만 남기고 다음으로 간다."""
+        while self._untold:
+            event = self._untold.popleft()
+            for publish in (self._eventbus.publish, self._notify):  # type: ignore[union-attr]
+                try:
+                    await publish(event)
+                except (Exception, asyncio.CancelledError):
+                    if cancel_requested():
+                        raise
+                    logger.exception("차단기의 알림 발행 실패: %s", self._account_id)
 
-            if new_state == CircuitState.OPEN:
-                notification = NotificationEvent(
-                    level="error",
-                    title="서킷 브레이커 차단",
-                    message=(
-                        f"브로커 `{self._name}`\n"
-                        f"{old_state.value} → *{new_state.value}* ({reason})"
-                    ),
-                    category="broker",
-                )
-                loop.create_task(self._eventbus.publish(notification))  # type: ignore[union-attr]
-            elif new_state == CircuitState.CLOSED:
-                notification = NotificationEvent(
-                    level="info",
-                    title="서킷 브레이커 복구",
-                    message=(
-                        f"브로커 `{self._name}`\n"
-                        f"{old_state.value} → *{new_state.value}* ({reason})"
-                    ),
-                    category="broker",
-                )
-                loop.create_task(self._eventbus.publish(notification))  # type: ignore[union-attr]
-        except RuntimeError:
-            pass
+    async def _notify(self, event: CircuitBreakerEvent) -> None:
+        """열림은 간격을 두고, 닫힘은 알린 열림에만 한 번 알린다."""
+        account = f"계좌 `{self._account_id}` · " if self._account_id else ""
+        said = (
+            f"{account}브로커 `{event.broker}`\n"
+            f"{event.old_state} → *{event.new_state}* ({event.reason})"
+        )
+        if event.new_state == CircuitState.OPEN:
+            opened = NotificationEvent(
+                level="error",
+                title="서킷 브레이커 차단",
+                message=said,
+                category="broker",
+            )
+            with self._interval.claim((self._name,)) as due:
+                if due:
+                    await self._eventbus.publish(opened)  # type: ignore[union-attr]
+                    self._told = True
+        elif event.new_state == CircuitState.CLOSED and self._told:
+            self._interval, self._told = NoticeInterval(), False
+            closed = NotificationEvent(
+                level="info",
+                title="서킷 브레이커 복구",
+                message=said,
+                category="broker",
+            )
+            await self._eventbus.publish(closed)  # type: ignore[union-attr]

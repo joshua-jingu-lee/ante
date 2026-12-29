@@ -499,6 +499,20 @@ async def test_the_adapter_an_account_gets_reaches_the_notification_service(
     assert all("계좌 `acc-1`" in body for _, _, body in channel.sent)
 
 
+async def test_the_breaker_of_an_accounts_adapter_reaches_the_notification_service(
+    assembled: tuple[AccountService, _Channel, CutExchange],
+) -> None:
+    """계좌 서비스가 만든 어댑터의 차단기의 열림도 계좌의 이름으로 닿는다(#3951)."""
+    service, channel, _ = assembled
+    breaker = (await service.get_broker("acc-1")).circuit_breaker
+    for _ in range(5):
+        breaker.record_failure()
+    await _until_sent(channel, 1)
+    [(level, title, body)] = channel.sent
+    assert (level, title) == ("error", "서킷 브레이커 차단")
+    assert "계좌 `acc-1`" in body
+
+
 def test_the_interval_is_the_shared_one() -> None:
     from ante.core.notice_interval import NOTICE_INTERVAL
 

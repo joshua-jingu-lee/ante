@@ -21,6 +21,7 @@ from ante.broker.exceptions import (
     ModifyOrgnoUnavailableError,
 )
 from ante.broker.models import StopLimitTerms
+from ante.broker.order_types import cancels_past_breaker
 from ante.core.notice_interval import NOTICE_INTERVAL_HOURS, NoticeInterval
 from ante.core.uncancelled import run_to_end
 from ante.eventbus.ending import Ending, always_ends
@@ -676,7 +677,7 @@ class APIGateway:
         broker = await self._get_broker(account_id)
         record = self._order_tracker.current(record)
         terms: dict[str, Any] = {"once": True} if retry else {}
-        if record.order_type == "stop_limit":
+        if cancels_past_breaker(record.order_type):
             terms["stop_limit"] = StopLimitTerms(record.order_price, record.stop_price)
         unsure = self._unsure(record) and record.broker_order_id != alive
         done = await broker.cancel_order(record.broker_order_id, **terms)

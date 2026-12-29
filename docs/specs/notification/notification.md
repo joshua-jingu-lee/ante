@@ -136,7 +136,7 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 | 값이 빠진 체결을 반영함 — 직접 확인 필요 (주문마다 한 번) | broker (UnfitFills) | ERROR | trade |
 | 체결 내역을 읽지 못함 — 직접 확인 필요 (해석 오류가 세 번 이어서. 이어지는 동안 6시간마다 다시) | broker (UnfitFills) | ERROR | broker |
 | 체결 내역의 읽기 회복 (알린 뒤 처음 읽혔을 때 한 번) | broker (UnfitFills) | INFO | broker |
-| 서킷 브레이커 차단 | broker (CircuitBreaker) | ERROR | broker |
+| 서킷 브레이커 차단 (닫힌 차단기가 열릴 때. 다시 열리는 동안 6시간마다 다시) | broker (CircuitBreaker) | ERROR | broker |
 | 증권사의 목록 조회가 끝까지 오지 않음 — 직접 확인 필요 (같은 조회가 세 번 이어서, 기동 카치업이면 한 번에. 이어지는 동안 6시간마다 다시) | broker (UnfinishedLists) | ERROR | broker |
 | Broker 연결 실패 (기동 시) | core (main) | ERROR | system |
 | Treasury 잔고 동기화 실패 (기동이나 자가 회복에서 동기화를 시작하지 못할 때마다) | core (main) | ERROR | system |
@@ -147,7 +147,7 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 | 스톱지정가의 추적 기록이 없음 — 직접 확인 필요 (접수된 주문마다 한 번) | gateway (APIGateway) | ERROR | trade |
 | 받지 않는 주문 유형 — 주문을 내지 않음 (봇·전략·종목·방향·유형마다, 마지막 발행에서 6시간이 지나야 다시) | rule (RuleEngine) | 매도 ERROR, 매수 WARNING | trade |
 | 스톱지정가의 가격이 틀려 주문을 내지 않음 — 직접 확인 필요 (같은 간격) | rule (RuleEngine) | 매도 ERROR, 매수 WARNING | trade |
-| 서킷 브레이커 복구 | broker (CircuitBreaker) | INFO | broker |
+| 서킷 브레이커 복구 (알린 뒤 닫혔을 때 한 번) | broker (CircuitBreaker) | INFO | broker |
 | 증권사의 목록 조회 회복 (알린 뒤 처음 끝까지 왔을 때 한 번) | broker (UnfinishedLists) | INFO | broker |
 | 계좌 거래 준비 회복 (Broker 연결 실패나 Treasury 잔고 동기화 실패를 알린 계좌의 거래 준비가 돌아왔을 때 한 번) | core (main) | INFO | system |
 | 잔고 동기화 회복 (알린 뒤 온전한 동기화가 기한 안에 돌아왔을 때 한 번. 알린 기억은 메모리에만 있어 서버를 다시 띄우면 내지 않는다) | treasury (Treasury) | INFO | system |

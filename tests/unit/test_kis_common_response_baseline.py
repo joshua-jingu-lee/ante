@@ -2,7 +2,9 @@
 
 고정 자료(``tests/fixtures/kis_common_response_baseline.json``)는 고치기 전의 코드에서
 ``tests.unit.kis_response_matrix``로 한 번 뽑았다. 어긋나는 칸은 코드를 고친다 —
-고정 자료를 다시 뽑지 않는다. 세션은 모두 가짜라 외부 주소에 닿지 않는다.
+고정 자료를 다시 뽑지 않는다. #3951이 바꾼 칸은 차단기의 값만 다르고,
+그 칸은 응답의 꼴에서 고른다(``_uncounted``).
+세션은 모두 가짜라 외부 주소에 닿지 않는다.
 """
 
 from __future__ import annotations
@@ -37,11 +39,36 @@ def test_table_size_and_axes() -> None:
     assert {c.content_type for c in _CELLS} == {matrix.JSON_CT, matrix.HTML_CT}
 
 
+def _uncounted(cell: matrix.Cell, before: dict[str, Any]) -> bool:
+    """증권사가 답한 거부라 이제 차단기의 실패로 세지 않는 칸인지(#3951)."""
+    if not before["breaker"] or not isinstance(cell.body, bytes):
+        return False
+    try:
+        fields = json.loads(cell.body)
+    except (ValueError, RecursionError):
+        return False
+    if not isinstance(fields, dict) or fields.get("rt_cd") != "1":
+        return False
+    code = fields.get("msg_cd", "")
+    if cell.status == 200:
+        return code in ("", "FAKE3548")
+    query = cell.tr_id == matrix.QUERY_TR
+    return cell.status in (500, 503) and query and code == "FAKE3548"
+
+
+def test_only_the_answered_refusals_are_no_longer_counted(
+    _baseline: dict[str, dict[str, Any]],
+) -> None:
+    assert sum(_uncounted(c, _baseline[c.name]) for c in _CELLS) == 23
+
+
 @pytest.mark.parametrize("cell", _CELLS, ids=[c.name for c in _CELLS])
 async def test_cell_matches_the_fixture(
     cell: matrix.Cell, _baseline: dict[str, dict[str, Any]]
 ) -> None:
-    assert await matrix.run_cell(cell) == _baseline[cell.name]
+    before = _baseline[cell.name]
+    after = {**before, "breaker": 0} if _uncounted(cell, before) else before
+    assert await matrix.run_cell(cell) == after
 
 
 def test_write_refuses_to_overwrite_without_force(tmp_path: Path) -> None:

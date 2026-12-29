@@ -153,7 +153,7 @@ def _watch(at: Revised, sleeps: Sleeps, kind: str) -> dict[str, float]:
     post, get = exchange.post, exchange.get
     began, sent = clock.monotonic(), dict[str, float]()
 
-    def logged(url: str, headers: Mapping[str, str], json: Any) -> Any:
+    def logged(url: str, headers: Mapping[str, str], json: Any, **_: Any) -> Any:
         sent.setdefault(json["ORGN_ODNO"], round(clock.monotonic() - began, 2))
         return post(url, headers, json)
 

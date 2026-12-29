@@ -461,9 +461,9 @@ broker-wide 로 차단된다(cross-concern 결합). 이를 끊기 위해 두 nor
 발생하지 않는다**(`CircuitBreakerEvent`/`NotificationEvent`의 발생 조건을 좁힐 뿐
 스키마/종류는 무변경 — [16-eventbus-integration.md](16-eventbus-integration.md)·
 [17-notification-events.md](17-notification-events.md) unchanged). 회계 제외는
-**late-ccld `TimeoutError` 에 한정**되며, HTTP 5xx/`APIError` 등 다른 실패는
-차단기에 기록된다(실제 KIS 서버 장애 보호 유지). 다만 묻는 주문이 모두 지금 아래의 까닭 가운데 하나를
-가진 조회는 어떤 실패도 기록하지 않는다(#3903). 하나라도 까닭이 없으면 기록한다. 성공은 기록한다.
+**late-ccld `TimeoutError` 에 한정**되며, 다른 실패는
+[10](10-commission-info.md)의 「무엇을 세는가」의 표를 따른다. 다만 묻는 주문이 모두 지금 아래의 까닭 가운데 하나를
+가진 조회는 어떤 실패도 기록하지 않는다(#3903). 하나라도 까닭이 없으면 그 표를 따른다. 성공은 기록한다.
 
 - 그 날의 통보가 보류돼 있다(§5.4). 본 조회에서는 지난 날의 것만이다.
 - 다시 띄운 뒤 그 날을 아직 보지 못했다(§5.4).
