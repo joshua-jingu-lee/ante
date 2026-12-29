@@ -40,6 +40,8 @@ BrokerAdapter는 증권사 API 어댑터의 추상 기본 클래스다. 생성 �
 
 **`living_orders()` (#3946)**: 증권사에 살아 있는 주문의 행(번호, 원주문번호, 남은 가능 수량)이다. 가능 수량이 0보다 큰 행만 담는다. 답할 수 없으면 `None`(모름)이고 기반 클래스의 기본도 `None`이다. 부르는 쪽은 답을 나눠 쓰는 `ask_living_orders()`를 쓴다([10](10-commission-info.md#에러-처리-및-재시도)).
 
+**`cancel_ends()` (#3965)**: 제출일(`YYYYMMDD`)부터 계좌의 오늘까지의 주문마다 「취소로 끝났다」의 판정을 준다. 해외 어댑터의 답과 정의는 [09](09-kis-overseas-adapter.md#취소로-끝났다)에 있다. 기반 클래스의 기본은 `None`이다.
+
 **`place_order()`의 `side` 거부 (#3056)**: `side`가 `"buy"`·`"sell"`이 아니면 어댑터는 체결 시뮬레이션·증권사 요청 전에 `BrokerError`로 거부한다. 대소문자를 바꿔 받지 않는다. 게이트웨이는 다른 `place_order` 실패와 같이 `OrderFailedEvent`로 끝낸다. 정상 경로에서는 규칙 엔진 preflight가 먼저 거부한다(방어 보강).
 
 **시장가 주문과 reserve estimate 의 분리 (#1333)**: `place_order(order_type="market", price=None)` 은 가격을 지정하지 않는 시장가 주문을 의미하며, BrokerAdapter 는 broker 의 시장가 주문 계약을 그대로 사용한다. Treasury 가 시장가 매수 reserve estimate 를 위해 별도로 `get_current_price` 를 호출해 잠금 금액을 산정하지만, 그 quote 는 reserve 산정 입력이지 주문 가격이 아니다. BrokerAdapter 에 새 quote-estimate API 는 추가하지 않는다 — 기본 resolver 경로는 APIGateway / `BrokerAdapter.get_current_price` 다.
