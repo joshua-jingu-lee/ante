@@ -21,6 +21,7 @@ from ante.core.time import business_date
 from ante.eventbus.events import OrderCancelFailedEvent
 from ante.trade.order_tracker import OrderTracker, OrderTrackerRecord
 from tests.conftest import ManualClock
+from tests.unit._async_test_utils import hooks_done
 from tests.unit._stop_limit_rig import (
     BOT,
     Desk,
@@ -134,6 +135,7 @@ async def _cancelled_in_vain(
     else:
         await desk.suspend()
         result = desk.bot.status
+    await hooks_done(desk.bot)
     budget = desk.treasury.get_budget(BOT)
     assert budget is not None
     assert bool(exchange.cancel_bodies) is not past

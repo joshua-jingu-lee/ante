@@ -35,6 +35,7 @@ from ante.trade.performance import PerformanceTracker
 from ante.trade.position import PositionHistory
 from ante.trade.recorder import TradeRecorder
 from ante.treasury import Treasury
+from tests.unit._async_test_utils import hooks_done
 from tests.unit._fill_reports import apply_fill
 from tests.unit.test_bot_delete_pending_submit import FOLLOW, SIDES, SubmitRig
 from tests.unit.test_bot_delete_refund_stall import BALANCE, BUDGET
@@ -202,6 +203,7 @@ async def test_the_stop_cancels_the_open_buy_before_freeing_its_reservation(
     await rig.running(FOLLOW["buy"])
     async with overlapped(rig.db):
         await rig.bus.publish(fill())
+        await hooks_done(rig.manager)
         assert len(rig.treasury.get_reservations(BOT)) == 1
         cleanup = await asyncio.wait_for(rig.manager.stop_bot(BOT), WAIT)
     assert rig.treasury.get_reservations(BOT) == {}

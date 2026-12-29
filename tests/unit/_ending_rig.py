@@ -38,6 +38,7 @@ from ante.eventbus.events import (
     OrderSubmittedEvent,
 )
 from tests.conftest import ManualClock
+from tests.unit._async_test_utils import hooks_done
 from tests.unit._readiness_gate_helpers import not_ready_registry
 from tests.unit._rule_verdict_rig import (
     STRATEGY,
@@ -327,6 +328,7 @@ class Ends:
 
     async def seen(self, lane: str, event: Any, before: int, cancelled: bool) -> Seen:
         desk = self.desk
+        await hooks_done(desk.bot)
         record = await self._tracker.get(ORDER)
         rows = await desk.db.fetch_all(
             "SELECT status FROM trades WHERE order_id = ? ORDER BY rowid", (ORDER,)

@@ -22,6 +22,7 @@ from ante.bot.providers.live import LiveOrderView, LivePortfolioView
 from ante.core import clock
 from ante.eventbus.events import OrderCancelEvent
 from ante.strategy import StrategyContext
+from tests.unit._async_test_utils import hooks_done
 from tests.unit._stop_limit_rig import (
     ACCOUNT,
     BOT,
@@ -62,6 +63,7 @@ async def rounds(desk: Desk, hands: Hands, times: int = 1) -> None:
         hands.clock.advance(INTERVAL_SECONDS)
         for task in await launch(desk):
             await within(task)
+        await hooks_done(desk.manager)
 
 
 def retries(desk: Desk) -> list[OrderCancelEvent]:

@@ -48,10 +48,12 @@
 | `AccountSuspendedEvent` | 계좌 정지 시 해당 계좌의 봇만 중지 | — (BotManager가 그 계좌의 감독자마다 계좌 정지를 넣는다) |
 | `AccountActivatedEvent` | 계좌 재활성화 시 계좌 상태 변화 인지 | — (BotManager가 그 계좌의 감독자마다 계좌 재개를 넣는다; 자동 재시작은 수행하지 않음) |
 
+봇이 스스로 낸 이벤트의 `on_fill()`과 `on_order_update()`는 그 자리에서, 남이 낸 것은 봇마다의 줄에서 돈다([03](03-design-decisions.md) 「예외 격리」).
+
 ### 데몬-side SignalChannel 구독 (`signal.connect`, #2334)
 
 `ante signal connect`(데몬-위임 스트리밍, #2334)가 활성화되면, 위 `OrderFilledEvent` 및 7종 `order_update` 이벤트(`OrderSubmittedEvent`/`OrderRejectedEvent`/`OrderCancelledEvent`/`OrderFailedEvent`/`OrderCancelFailedEvent`/`OrderModifyExecutedEvent`/`OrderModifyRejectedEvent`)는 **데몬-resident `SignalChannel`이 동일한 `svc.eventbus` 인스턴스에서 추가로 구독**하여 connect된 외부 AI Agent에게 outbound 프레임(`fill`/`order_update`)으로 중계한다. 봇 본체의 전략 콜백(`on_fill()`/`on_order_update()`) 구독과 **같은 단일 데몬 EventBus** 위에서 병렬로 동작하며, 구독 위치만 데몬-side로 명시될 뿐 **이벤트 vocab·`order_update` 7종 status·`ExternalSignalEvent` flow는 동일 패턴 유지**(SSOT 재확인).
 
-- 구독 대상(불변): `OrderFilledEvent → fill`, 7종 `order_update`(status vocab `submitted｜rejected｜cancelled｜failed｜cancel_failed｜modified｜modify_rejected`). `event.bot_id`가 connect된 봇과 일치하는 프레임만 중계. `retry`가 참인 `OrderCancelFailedEvent`는 중계하지 않는다.
+- 구독 대상(불변): `OrderFilledEvent → fill`, 7종 `order_update`(status vocab `submitted｜rejected｜cancelled｜failed｜cancel_failed｜modified｜modify_rejected`). `event.bot_id`가 connect된 봇과 일치하는 프레임만 중계. `retry`가 참인 `OrderCancelFailedEvent`는 중계하지 않는다. 남이 낸 이벤트의 프레임은 전략의 훅을 기다리지 않고 나간다.
 - 인바운드 `ExternalSignalEvent`(위 표 참조)는 데몬 `svc.eventbus`에 publish되어 `bot.on_external_signal` → `strategy.on_data` 경로로 동일하게 처리된다.
 - outbound 프레임 shape·delivery·backpressure 계약의 SSOT는 [`docs/specs/ipc/ipc.md`](../ipc/ipc.md)의 스트리밍 절이다.

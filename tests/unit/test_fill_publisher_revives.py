@@ -1,7 +1,8 @@
 """체결의 발행기는 끝나면 다시 뜨고, 훅의 어떤 끝에도 공용의 길이 멎지 않는다 (#3983).
 
 칸마다 전략의 훅과 버스의 맨 구독자(전략의 훅이 아닌 처리기)의 짝을 둔다. ``ENDS`` 의
-이름은 훅이 끝나는 꼴의 번호일 뿐이다.
+이름은 훅이 끝나는 꼴의 번호일 뿐이다. 남이 낸 이벤트의 훅은 봇의 줄에서 돌아 그 끝이
+공용의 길에 닿지 않으므로, 고침을 잠그는 것은 맨 구독자의 칸이다.
 """
 
 from __future__ import annotations
@@ -421,20 +422,18 @@ async def test_the_other_orders_are_cancelled_whatever_the_end(
 async def test_a_cleanup_that_was_ended_is_carried_on_by_the_rounds(
     desk: Desk, hands: Hands, end: str, who: str
 ) -> None:
-    """그 회차가 끊긴 계좌의 정리는 남은 주문의 다시 취소가 잇는다."""
+    """그 회차가 끊긴 계좌의 정리는 남은 주문의 다시 취소가 잇는다. 훅은 끊지 못한다."""
     _end_cancels_with(desk, who, once(ENDS[end]))
     asked = await desk.give(signal("limit"), signal("limit", "sell"))
     await desk.suspend()
-    assert sorted([await desk.status(o) for o in asked]) == ["cancelled", "open"]
+    left = "open" if who == "bare" else "cancelled"
+    assert sorted([await desk.status(o) for o in asked]) == ["cancelled", left]
     for _ in range(2):
         await _round(desk, hands)
     assert [await desk.status(order) for order in asked] == ["cancelled"] * 2
 
 
-@pytest.mark.parametrize("who", WHO)
-async def test_a_cleanup_cancelled_from_outside_still_ends(
-    desk: Desk, who: str
-) -> None:
+async def test_a_cleanup_cancelled_from_outside_still_ends(desk: Desk) -> None:
     """구독자가 어떻게 끝나도 밖에서 취소한 정리는 거기서 끝난다."""
     manager = desk.manager
     assert manager is not None
@@ -447,7 +446,7 @@ async def test_a_cleanup_cancelled_from_outside_still_ends(
         except asyncio.CancelledError:
             raise Odd from None
 
-    _end_cancels_with(desk, who, ending)
+    _end_cancels_with(desk, "bare", ending)
     asked = await desk.give(signal("limit"), signal("limit", "sell"))
     asks = _asks(desk)
     suspending = asyncio.ensure_future(desk.suspend())
@@ -945,10 +944,9 @@ async def test_a_stop_in_the_same_turn_as_the_end_leaves_nothing(
     _nothing_left(publisher)
 
 
-@pytest.mark.parametrize("who", WHO)
 @pytest.mark.parametrize("end", ["b1", "b2", "b3"])
 async def test_a_stop_returns_whatever_the_cancelled_subscriber_ends_with(
-    desk: Desk, end: str, who: str, caplog: pytest.LogCaptureFixture
+    desk: Desk, end: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     """멈춤이 끊은 구독자가 다른 것으로 끝나도 멈춤의 예외가 되지 않고 로그만 남는다."""
     inside = asyncio.Event()
@@ -960,7 +958,7 @@ async def test_a_stop_returns_whatever_the_cancelled_subscriber_ends_with(
         except asyncio.CancelledError:
             await ENDS[end]()
 
-    _end_fills_with(desk, who, ending)
+    _end_fills_with(desk, "bare", ending)
     await _buy(desk, 1)
     publisher = desk.publisher
     await publisher.start()
@@ -1057,10 +1055,9 @@ LATES: dict[str, End] = {
 "멈춤이 끊은 뒤 종료의 기한보다 늦게 끝나는 구독자."
 
 
-@pytest.mark.parametrize("who", WHO)
 @pytest.mark.parametrize("late", LATES)
 async def test_the_shutdown_reaches_the_bots_past_its_deadline(
-    boot: Boot, late: str, who: str
+    boot: Boot, late: str
 ) -> None:
     """종료의 기한이 발행기의 멈춤 안에서 닿아도 봇의 정지까지 간다."""
     stack = await boot(LIVE, fund=True)
@@ -1074,7 +1071,7 @@ async def test_the_shutdown_reaches_the_bots_past_its_deadline(
 
     _end_fills_with(
         SimpleNamespace(bot=manager.get_bot(BOT), bus=stack.bus),  # type: ignore[arg-type]
-        who,
+        "bare",
         ending,
     )
     await publisher.start()

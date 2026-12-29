@@ -34,7 +34,7 @@ from ante.eventbus.events import (
     OrderCancelEvent,
     OrderModifyEvent,
 )
-from tests.unit._async_test_utils import until
+from tests.unit._async_test_utils import hooks_done, until
 from tests.unit.test_account_suspend_all_blocks_first import _make_account
 from tests.unit.test_bot_manager_supervised import (
     ACCT,
@@ -179,6 +179,7 @@ class World:
 
     async def fill(self) -> None:
         await asyncio.wait_for(self.rig.bus.publish(fill()), 5)
+        await hooks_done(self.bot)
 
     async def end(self) -> None:
         """끝나는 중인 실행에 콜백의 취소를 넣고, 스텝이 둘을 더 넣으며 끝나게 한다."""

@@ -18,7 +18,7 @@ from ante.eventbus.events import (
     OrderFilledEvent,
 )
 from ante.main import _shutdown
-from tests.unit._async_test_utils import until
+from tests.unit._async_test_utils import hooks_done, until
 from tests.unit._bot_supervisor_fakes import ParkedClock
 from tests.unit._budget_overlap_rig import (
     ACCOUNT,
@@ -633,6 +633,7 @@ async def delivered_twice(stack: Stack) -> list[str]:
     await stack.order("buy", 70_000.0)
     await stack.db.execute("UPDATE fill_outbox SET published = 0")
     assert await stack.publisher.catch_up_once() == 1
+    await hooks_done(stack.manager)
     assert len(orders) == 2
     return sorted(set(orders))
 
@@ -650,6 +651,7 @@ async def test_follow_up_of_a_redelivered_fill_goes_through(boot: Boot) -> None:
     await asyncio.wait({run}, timeout=WAIT_SECONDS)
     assert run.cancelled()
     await within(stack.publisher.catch_up_once())
+    await hooks_done(stack.manager)
     assert len(stack.desk.fills) == 2
     assert count(stack.path, "trades") == 2
     assert stack.problems() == []

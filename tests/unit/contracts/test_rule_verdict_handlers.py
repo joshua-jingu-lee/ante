@@ -157,11 +157,14 @@ NAMED_RESULTS = {
 
 FORWARDS = {
     (_GATEWAY, "_publish_submitted", "submitted: OrderSubmittedEvent"),
+    ("bot/bot.py", "_send", "event: Any"),
     (_ENDING, "tell", "end: Event"),
     ("trade/fill_applier.py", "publish_direct", "event: OrderFilledEvent"),
 }
 """받은 이벤트를 발행하는 함수와 그 매개변수. 부르는 쪽이 갓 만든 다른 이벤트를 낸다.
 
+``Bot._send`` 는 시그널에서 갓 만든 주문 요청만 받는다(부르는 자리는
+``Bot._publish_signals`` 하나다).
 ``Ending.tell`` 은 끝 이벤트만 받는다(``test_order_endings`` 가 잠근다).
 """
 

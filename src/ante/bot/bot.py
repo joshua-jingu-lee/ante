@@ -4,17 +4,19 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from datetime import UTC, datetime
+from functools import partial
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from ante.bot.config import BotConfig, BotStatus
 from ante.bot.exceptions import BotError, BotStateConflict
+from ante.bot.hook_line import HookLine, HookWork
 from ante.bot.lifecycle import ALIVE_SHOWN, Reason, RunEnd
 from ante.bot.outbound import Answer, Kind, Phase, admit, phase_of
 from ante.bot.run import BotRun
 from ante.core import clock
-from ante.eventbus.events import BotStepCompletedEvent
+from ante.eventbus.events import BotStepCompletedEvent, OrderFilledEvent
 from ante.eventbus.fill_dedup_guard import FillDedupGuard
 
 if TYPE_CHECKING:
@@ -25,6 +27,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
+_Hook = Callable[..., Awaitable[None]]
 _ACTION_KINDS = {"cancel": Kind.CANCEL, "modify": Kind.MODIFY}
 _DRAWN_KINDS = {"cancel": Kind.DRAWN_CANCEL, "modify": Kind.DRAWN_MODIFY}
 
@@ -75,6 +78,9 @@ class Bot:
         self._fill_dedup_guard = FillDedupGuard()
         self._run = BotRun(0)
         self._strategy_stopped: bool = False
+        self._own_tasks: set[asyncio.Task[Any] | None] = set()
+        self._fill_line = HookLine(self.bot_id, "on_fill", eventbus.publish)
+        self._update_line = HookLine(self.bot_id, "on_order_update", eventbus.publish)
 
     @property
     def deleting(self) -> bool:
@@ -116,8 +122,41 @@ class Bot:
                 held.end = RunEnd.EXCEPTION
         run = self._run = BotRun(number)
         self.started_at = clock.now(UTC)
-        run.begin(self._supervised_loop(run), name=f"bot_{self.bot_id}")
+        run.begin(self._owned(self._supervised_loop, run), name=f"bot_{self.bot_id}")
+        self._update_line.renew()
         return run
+
+    def cut_hooks(self, kept: Collection[str] | None = None) -> set[asyncio.Task[None]]:
+        """훅의 줄을 닫고 도는 일을 끊는다(``HookLine.cut``). 끝나지 않은 것을 낸다."""
+        return self._fill_line.cut(kept) | self._update_line.cut(kept)
+
+    async def _owned(self, work: Callable[..., Awaitable[_T]], *args: Any) -> _T:
+        """지금의 태스크를 제 태스크로 적고 돌린다. 거기서 낸 이벤트의 훅은 제자리다."""
+        task = asyncio.current_task()
+        self._own_tasks.add(task)
+        try:
+            return await work(*args)
+        finally:
+            self._own_tasks.discard(task)
+
+    async def _call_hook(
+        self, line: HookLine, hook: _Hook, told: Any, order: str
+    ) -> None:
+        """제 태스크가 낸 것이면 훅을 그 자리에서 부르고, 남이 낸 것이면 줄에 넣는다."""
+        if asyncio.current_task() not in self._own_tasks:
+            line.put(order, partial(self._in_line, hook, told))
+        elif self.strategy is not None:
+            await hook(told)
+
+    async def _in_line(self, hook: _Hook, told: object, work: HookWork) -> None:
+        """줄의 일: 차례가 왔을 때의 인스턴스로 훅을 부른다. 없으면 버린다."""
+        if self.strategy is None:
+            args = (work.hook, self.bot_id, work.order_id)
+            logger.warning("전략 없음 — %s 버림: %s (%s)", *args)
+            self._fill_dedup_guard.unsee(getattr(told, "fill_dedup_key", ""))
+            return
+        work.begun = True
+        await self._owned(hook, told, work)
 
     def call_on_stop(self, run: BotRun) -> None:
         """지금의 실행이면 전략의 ``on_stop`` 을 실행마다 한 번 부른다(예외는 로그)."""
@@ -361,22 +400,23 @@ class Bot:
         ``fill_dedup_key`` 를 ``strategy.on_fill`` dict 로 전달해 전략이 자체
         dedup 할 수 있게 한다(보장은 사용자 코드 책임 = known-limitation).
         """
-        from ante.eventbus.events import OrderFilledEvent
-
-        if not isinstance(event, OrderFilledEvent):
+        if not isinstance(event, OrderFilledEvent) or event.bot_id != self.bot_id:
             return
-        if not self.strategy or event.bot_id != self.bot_id:
-            return
-
         if event.fill_dedup_key and self._fill_dedup_guard.seen_or_add(
             event.fill_dedup_key
         ):
             return
 
+        await self._call_hook(self._fill_line, self._fill, event, event.order_id)
+
+    async def _fill(
+        self, event: OrderFilledEvent, work: HookWork | None = None
+    ) -> None:
+        """체결을 전략에 전하고 후속 주문을 낸다."""
         run = self._run
         follow_up = await self._in_scope(
             "on_fill",
-            self.strategy.on_fill(
+            self.strategy.on_fill(  # type: ignore[union-attr]
                 {
                     "order_id": event.order_id,
                     "symbol": event.symbol,
@@ -388,7 +428,9 @@ class Bot:
                 }
             ),
         )
-        await self._publish_signals(follow_up or [], run=run, kind=Kind.FOLLOW_UP)
+        await self._publish_signals(
+            follow_up or [], run=run, kind=Kind.FOLLOW_UP, work=work
+        )
 
     async def on_order_update(self, event: object) -> None:
         """주문 상태 변경 통보를 전략에 전달."""
@@ -402,8 +444,7 @@ class Bot:
             OrderSubmittedEvent,
         )
 
-        bot_id = getattr(event, "bot_id", None)
-        if not self.strategy or bot_id != self.bot_id:
+        if getattr(event, "bot_id", None) != self.bot_id:
             return
 
         update: dict[str, Any] = {}
@@ -465,9 +506,15 @@ class Bot:
             }
 
         if update:
-            await self._in_scope(
-                "on_order_update", self.strategy.on_order_update(update)
-            )
+            order_id = update["order_id"]
+            await self._call_hook(self._update_line, self._update, update, order_id)
+
+    async def _update(self, update: dict[str, Any], _: HookWork | None = None) -> None:
+        """주문의 갱신을 전략에 전한다."""
+        await self._in_scope(
+            "on_order_update",
+            self.strategy.on_order_update(update),  # type: ignore[union-attr]
+        )
 
     async def on_external_signal(self, event: object) -> None:
         """외부 시그널 수신 → 전략의 on_data()로 전달.
@@ -547,20 +594,28 @@ class Bot:
                     "timestamp": event.timestamp,
                 }
             )
-            await self._publish_signals(follow_up or [], run=run)
+            await self._owned(partial(self._publish_signals, follow_up or [], run=run))
 
     async def _publish_signals(
-        self, signals: list[Signal], *, run: BotRun, kind: Kind = Kind.NEW_ORDER
+        self,
+        signals: list[Signal],
+        *,
+        run: BotRun,
+        kind: Kind = Kind.NEW_ORDER,
+        work: HookWork | None = None,
     ) -> None:
         """Signal → OrderRequestEvent 변환 + EventBus 발행(시그널마다 판정)."""
         from ante.eventbus.events import OrderRequestEvent
 
         for index, signal in enumerate(signals):
             phase = self._phase(run)
+            if work is not None and work.over and phase is not Phase.DELETING:
+                phase = Phase.BLOCKED
             if admit(kind, phase) is not Answer.SEND:
                 self._log_dropped(kind, phase, run, len(signals) - index)
                 return
-            await self._eventbus.publish(
+            await self._send(
+                work,
                 OrderRequestEvent(
                     bot_id=self.bot_id,
                     account_id=self.config.account_id,
@@ -573,8 +628,14 @@ class Bot:
                     stop_price=signal.stop_price,
                     reason=signal.reason,
                     exchange=self.exchange,
-                )
+                ),
             )
+
+    async def _send(self, work: HookWork | None, event: Any) -> None:
+        """주문 요청을 낸다. 줄의 일이면 그 주문을 적어 둔다."""
+        if work is not None:
+            work.order = str(event.event_id)
+        await self._eventbus.publish(event)
 
     def _log_dropped(self, kind: Kind, phase: Phase, run: BotRun, count: int) -> None:
         """버린 시그널의 경고 한 줄(후속 주문과 새 주문의 글)."""

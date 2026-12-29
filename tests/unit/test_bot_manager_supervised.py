@@ -82,7 +82,7 @@ from ante.strategy.registry import StrategyRegistry
 from ante.trade.order_tracker import OrderTracker
 from ante.treasury import Treasury
 from ante.treasury.manager import TreasuryManager
-from tests.unit._async_test_utils import until
+from tests.unit._async_test_utils import hooks_done, until
 from tests.unit._bot_supervisor_fakes import ParkedClock, stop_all_waiting, wait_closing
 
 SRC = Path(__file__).resolve().parents[2] / "src" / "ante"
@@ -846,6 +846,7 @@ async def test_follow_up_order_is_dropped_while_a_stop_is_pending(rig: Rig) -> N
     bot = await rig.create(FollowUp)
     await rig.start()
     await bot.on_order_filled(fill())
+    await hooks_done(bot)
     assert len(rig.of(OrderRequestEvent)) == 1
     rig.sup().put(Intent(Desired.STOP, IntentReason.COMMAND, None))
     await bot.on_order_filled(
@@ -859,6 +860,7 @@ async def test_follow_up_order_is_dropped_while_a_stop_is_pending(rig: Rig) -> N
             price=100.0,
         )
     )
+    await hooks_done(bot)
     assert len(rig.of(OrderRequestEvent)) == 1
 
 

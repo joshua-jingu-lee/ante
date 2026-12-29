@@ -63,8 +63,8 @@ from tests.unit._account_day import (
 )
 from tests.unit._account_day_orders import Wire, live
 from tests.unit._account_day_totals import ante, config_dir
-from tests.unit._async_test_utils import until
-from tests.unit._budget_overlap_rig import WAIT_SECONDS, within
+from tests.unit._async_test_utils import hooks_done, until
+from tests.unit._budget_overlap_rig import within
 from tests.unit._fill_reports import apply_fill
 from tests.unit._us_account import (
     BOT,
@@ -834,7 +834,7 @@ async def test_a_hook_that_asks_holds_back_no_stop_and_no_fill(
     hook: str,
     job: str,
 ) -> None:
-    """전략의 훅이 시세를 물으면 그 처리기가 종목 파일을 기다린다.
+    """전략의 훅이 시세를 물으면 그 훅이 종목 파일을 기다린다.
 
     파일이 답하지 않는 동안에도 정지와 국내의 체결은 끝나고, 스텝의 시간 제한은 훅에
     걸리지 않는다.
@@ -897,16 +897,14 @@ class _SlowWire(Wire):
 
 
 @pytest.mark.parametrize("broker_type", ["kis-overseas", "kis-domestic"])
-async def test_limit_a_republished_fill_waits_for_the_hook_and_holds_the_others(
+async def test_a_republished_fill_whose_hook_waits_holds_no_other_account(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     noon: ManualClock,
     broker_type: str,
 ) -> None:
-    """한계: 끊긴 체결을 공용 발행기가 다시 발행할 때 훅이 시세를 물으면, 국내 실전의
-    체결의 발행도 그 답까지 기다린다. 답이 오면 빠짐없이 한 번 나간다.
-
-    국내의 가상 계좌에도 같은 꼴이 있다.
+    """끊긴 체결을 공용 발행기가 다시 발행할 때 훅이 시세를 물어도, 국내 실전의 체결의
+    발행은 그 답을 기다리지 않는다. 국내의 가상 계좌도 같다.
     """
     monkeypatch.setattr(_Asks, "hook", "on_fill")
     monkeypatch.setattr(_Asks, "limited", {})
@@ -935,7 +933,6 @@ async def test_limit_a_republished_fill_waits_for_the_hook_and_holds_the_others(
         tmp_path / "a.db", monkeypatch, given, live("home"), answers=answers
     ) as made:
         services = made.services
-        stops: list[asyncio.Task[Any]] = []
         try:
             if broker_type == "kis-domestic":
                 monkeypatch.setitem(
@@ -955,31 +952,18 @@ async def test_limit_a_republished_fill_waits_for_the_hook_and_holds_the_others(
                 lambda: _SlowWire.priced or any(f.asked for f in slow.values()),
                 "다시 발행이 부른 훅의 물음",
             )
-            stops.append(asyncio.create_task(_home_fill(made)))
-            publisher = services.fill_outbox_publisher
-            outbox = services.fill_outbox
-
-            async def waiting() -> set[str]:
-                rows = await outbox.fetch_unpublished(limit=100)
-                return {json.loads(row["payload"])["account_id"] for row in rows}
-
-            async with asyncio.timeout(WAIT_SECONDS):
-                while "home" not in await waiting():
-                    await asyncio.sleep(0.001)
-            assert publisher._drain_lock.locked()
-            assert await waiting() == {US, "home"}
-            assert [e.account_id for e in made.of(OrderFilledEvent)] == []
+            await within(_home_fill(made))
+            assert [e.account_id for e in made.of(OrderFilledEvent)] == [US, "home"]
+            assert await services.fill_outbox.fetch_unpublished(limit=100) == []
             assert _Asks.answers == []
         finally:
             cut.set()
             _SlowWire.go.set()
             for one in slow.values():
                 one.go.set()
-            for task in stops:
-                await within(task)
+        await hooks_done(manager)
         assert _Asks.answers == [QUOTE]
         assert [e.account_id for e in made.of(OrderFilledEvent)] == [US, "home"]
-        assert await waiting() == set()
 
 
 async def test_the_wait_of_one_question_has_a_ceiling(
