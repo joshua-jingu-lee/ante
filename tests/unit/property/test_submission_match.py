@@ -10,11 +10,14 @@ from hypothesis import strategies as st
 from ante.broker.submission_match import NoticeKind, Terms, Unanswered
 from tests.unit._submission_match_rig import DAY, NEXT, TYPES, ask, row
 
+symbols = st.sampled_from(["005930"] * 4 + ["5930", "000660"])
+sides = st.sampled_from(["buy"] * 4 + ["sell"])
+"겹치는 주문과 행이 자주 나오게 한쪽으로 기울인다."
 terms = st.builds(
     Terms,
     st.just(DAY),
-    st.sampled_from(["005930", "5930", "000660"]),
-    st.sampled_from(["buy", "sell"]),
+    symbols,
+    sides,
     st.sampled_from([10.0, 10.4, 11.0]),
     st.sampled_from([None, 100.0, 100.4, 101.0]),
     st.sampled_from([None, 90.0]),
@@ -24,16 +27,16 @@ rows_ = st.lists(
         lambda number, date, **over: row(number, date=date, **over),
         st.sampled_from(["1", "01", "2", "3", "4"]),
         st.sampled_from([DAY, DAY, NEXT]),
-        symbol=st.sampled_from(["005930", "5930", "000660"]),
-        side=st.sampled_from(["buy", "sell"]),
+        symbol=symbols,
+        side=sides,
         quantity=st.sampled_from([10.0, 11.0]),
         filled_quantity=st.sampled_from([0.0, 4.0, 10.0]),
         price=st.sampled_from([0.0, 100.0, 90.0]),
         order_price=st.sampled_from([None, 100.0, 101.0]),
         stop_price=st.sampled_from([None, 90.0]),
-        original_order_id=st.sampled_from(["", "0", "9"]),
-        rejected_quantity=st.sampled_from([None, 0.0, 10.0]),
-        cancelled=st.sampled_from([None, False, True]),
+        original_order_id=st.sampled_from(["", "", "", "0", "9"]),
+        rejected_quantity=st.sampled_from([0.0, 0.0, None, 10.0]),
+        cancelled=st.sampled_from([False, False, None, True]),
         unread=st.sets(
             st.sampled_from(["symbol", "side", "quantity", "filled_quantity"]),
             max_size=1,
@@ -44,6 +47,30 @@ rows_ = st.lists(
 asked = st.lists(
     st.tuples(st.sampled_from("ab"), st.sampled_from(sorted(TYPES)), terms), max_size=4
 ).map(lambda xs: [Unanswered(f"o{i}", *x) for i, x in enumerate(xs)])
+
+
+def sent(order: Unanswered) -> tuple[Any, ...]:
+    """증권사로 보낸 꼴."""
+    t = order.terms
+    price = None if order.order_type == "market" else (order.order_type, t.price)
+    return (str(t.symbol).zfill(6), t.side, int(t.quantity or 0), price, t.stop_price)
+
+
+def differs(item: Any, order: Unanswered) -> bool:
+    """읽은 칸 가운데 그 주문과 분명히 다른 것이 있는지. 따로 적은 답이다."""
+    symbol, side, quantity, _, stop = sent(order)
+    limit = None if order.order_type == "market" else order.terms.price
+    read = {
+        n: item[n] for n in ("symbol", "side", "quantity") if n not in item["unread"]
+    }
+    return (
+        str(read.get("symbol", symbol)).zfill(6) != symbol
+        or read.get("side", side) != side
+        or read.get("quantity", quantity) != quantity
+        or (item["stop_price"] is not None and item["stop_price"] != stop)
+        or None not in (item["order_price"], limit)
+        and item["order_price"] not in (limit, int(limit or 0))
+    )
 
 
 @settings(max_examples=1000)
@@ -70,6 +97,11 @@ def test_any_input(orders: Any, rows: Any, whole: bool, today: str, data: Any) -
             found.filled is not None and item["rejected_quantity"] != item["quantity"]
         )
         assert found.filled or item["cancelled"] is False
+        mates = [r.item for r in rows if (r.key, r.date) == (found.key, found.date)]
+        assert not any(str(m["original_order_id"]).strip("0") for m in mates)
+        for other in orders:
+            if sent(other) != sent(order):
+                assert differs(found.item, other)
         assert (int(order.terms.quantity or 0), order.terms.side) == (
             item["quantity"],
             item["side"],

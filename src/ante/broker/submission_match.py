@@ -90,20 +90,20 @@ def _terms(row: SeenRow) -> Terms:
 
 def _unknown(
     rows: Sequence[SeenRow], known: Collection[tuple[str, str]]
-) -> list[tuple[SeenRow, bool]]:
-    """추적이 모르고 원주문번호가 없는 번호의 행과, 그 번호의 답이 하나인지."""
+) -> list[tuple[SeenRow, bool | None]]:
+    """추적이 모르는 번호의 행과 그 답이 하나인지. 원주문번호의 것은 ``None`` 이다."""
     numbers: dict[tuple[str, str], list[SeenRow]] = {}
     for row in rows:
         numbers.setdefault((row.key, row.date), []).append(row)
-    found = []
+    found: list[tuple[SeenRow, bool | None]] = []
     for number in sorted(numbers.keys() - set(known)):
         same = numbers[number]
-        if any(order_number_key(r.item.get("original_order_id") or "") for r in same):
-            continue
+        keys = [order_number_key(r.item.get("original_order_id") or "") for r in same]
         paid = [r for r in same if r.amount("price") and r.filled]
         full = [r for r in paid if (r.filled or 0) >= (r.amount("quantity") or inf)]
-        same = full if len(full) == 1 else same
-        found += [(row, len(same) == 1) for row in same]
+        same = full if len(full) == 1 and not any(keys) else same
+        only = None if all(keys) else len(same) == 1
+        found += [(row, only) for row in same]
     return found
 
 
@@ -134,31 +134,40 @@ def match_submissions(
     known: Collection[tuple[str, str]],
     sending: Collection[Terms],
     changed: Collection[Terms],
+    day: str,
     today: str,
 ) -> Matches:
-    """보낸 차례의 주문들과 이력의 행의 짝을 정한다.
+    """``day`` 에 보낸 차례의 주문들과 그 날을 물은 이력의 행의 짝을 정한다.
 
     ``nameless`` 는 번호 없는 체결의 종목, ``known`` 은 추적이 아는 (견주는 번호, 날짜),
     ``sending`` 과 ``changed`` 는 보내는 중인 주문과 취소하거나 정정한 주문이다."""
     found, seen = Matches([], [], []), _unknown(rows, known)
-    groups: dict[Terms, list[Unanswered]] = {}
+    groups: dict[tuple[bool, Terms], list[Unanswered]] = {}
     for order in orders if whole and all(row.dated for row in rows) else ():
-        market = order.order_type == "market"
-        if market or order.terms.price is not None:
-            terms = replace(order.terms, price=None) if market else order.terms
-            groups.setdefault(terms, []).append(order)
-    for terms, group in groups.items():
+        market, sent = order.order_type == "market", order.terms
+        symbol = sent_symbol(sent.symbol or "")
+        quantity = sent_quantity(sent.quantity or 0)
+        price = None if market else sent.price
+        terms = replace(sent, symbol=symbol, quantity=quantity, price=price)
+        groups.setdefault((market, terms), []).append(order)
+    for (market, terms), group in groups.items():
+        if terms.date != day or (terms.price is None and not market):
+            continue
         names = {name and sent_symbol(name) for name in nameless}
-        lost = names & {None, "", sent_symbol(terms.symbol or "")}
+        lost = names & {None, "", terms.symbol}
         if lost or _alike(sending, terms):
             continue
-        over, touched = today > (terms.date or ""), _alike(changed, terms)
-        counted = [(r, only) for r, only in seen if r.filled != 0 or not over]
-        claims = [(r, _claim(r, only, terms, touched)) for r, only in counted]
+        over, touched = today > day, _alike(changed, terms)
+        kept = [s for s in seen if s[1] is not None and (s[0].filled != 0 or not over)]
+        claims = [(r, _claim(r, bool(only), terms, touched)) for r, only in kept]
         picked = [row for row, claim in claims if claim]
-        others = groups.keys() - {terms}
+        others = [other for key, other in groups if (key, other) != (market, terms)]
         doubtful = [row for row, claim in claims if claim is None]
-        doubtful += [r for r in picked if any(same_terms(_terms(r), o) for o in others)]
+        doubtful += [
+            row
+            for row in picked
+            if any(same_terms(_terms(row), o) is not False for o in others)
+        ]
         several = len(picked) > len(group) or len({o.bot_id for o in group}) > 1
         paid = [(row.filled or 0) * (row.amount("price") or 0) for row in picked]
         if over and several and len(picked) > 1 and 0 in paid:

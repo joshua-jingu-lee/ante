@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from itertools import combinations_with_replacement, product
+from itertools import combinations_with_replacement, permutations, product
 from typing import Any
 
 import pytest
@@ -14,6 +14,7 @@ from ante.broker.submission_match import NoticeKind, Terms, Unanswered, same_ter
 from tests.unit._submission_match_rig import (
     DAY,
     F4,
+    F10,
     HUH,
     KINDS,
     LATER,
@@ -27,6 +28,8 @@ from tests.unit._submission_match_rig import (
 )
 
 OPEN = {"산 주문", "0으로 채운 원주문번호", "일부 거부"}
+FAR = {"아는 번호", "다른 종목", "다른 방향"}
+"끝의 알림이 싣지 않는 행의 종류."
 BOTS = ("a", "aa", "ab", "aaa")
 
 
@@ -59,6 +62,11 @@ def test_the_table() -> None:
             else:
                 want, ended, told = n, (m - n if over else 0), []
             told = told + [NoticeKind.NOT_FOUND] * ended
+            taken = {r.number for _, r in got.attached}
+            near = {f"00{i + 71}" for i, k in enumerate(kinds) if k not in FAR} - taken
+            for what, _, left in got.notices:
+                if what is NoticeKind.NOT_FOUND:
+                    assert {r.number for r in left} == near, where
             assert (len(got.attached), len(got.ended)) == (want, ended), where
             assert [k for k, _, _ in got.notices] == told, where
             assert [o for o, _ in got.attached] == orders[:want], where
@@ -112,16 +120,18 @@ def test_the_left_rows_are_told() -> None:
         row("72", rejected_quantity=10.0),
         row("73", quantity=11.0),
         row("74", unread=("symbol",)),
+        row("75", original_order_id="5", **F10),
+        row("76", original_order_id="5", cancelled=True),
     ]
     other = [
         row("81", symbol="000660"),
         row("82", side="sell"),
-        row("83", original_order_id="5"),
+        row("83", original_order_id="5", symbol="000660"),
     ]
     got = ask(orders_of("a", "limit", "buy"), [*left, *other], NEXT)
     [(kind, _, rows)] = got.notices
     assert kind is NoticeKind.NOT_FOUND
-    assert [r.number for r in rows] == ["71", "72", "73", "74"]
+    assert [r.number for r in rows] == ["71", "72", "73", "74", "75", "76"]
 
 
 def decided(orders: list[Unanswered], rows: list[Any], today: str) -> tuple[int, int]:
@@ -144,6 +154,74 @@ def test_a_row_that_fits_two_orders_with_other_terms_is_unclear() -> None:
         assert decided(limit, rows, today) == (1, 0)
     got = ask([*limit, *market], rows, NEXT)
     assert [kind for kind, _, _ in got.notices] == [NoticeKind.UNCLEAR] * 2
+
+
+ORDERS = {
+    "지정가 100": ("limit", 100.0, None),
+    "지정가 101": ("limit", 101.0, None),
+    "시장가": ("market", None, None),
+    "스톱지정가": ("stop_limit", 100.0, 90.0),
+    "다른 스톱지정가": ("stop_limit", 100.0, 80.0),
+    "가격이 빈 지정가": ("limit", None, None),
+}
+
+
+def fits(name: str, price: float | None, stop: float | None) -> bool | None:
+    """주문가와 조건 가격만 다른 행이 그 주문의 것인지. 따로 적은 답이다."""
+    kind, sent, sent_stop = ORDERS[name]
+    if stop is not None and stop != sent_stop:
+        return False
+    if name == "가격이 빈 지정가":
+        return None
+    if kind == "market":
+        return True
+    return None if price is None else price == sent
+
+
+def test_two_orders_with_other_terms_share_no_row() -> None:
+    """한 주문의 것이 아님이 분명할 때만 그 행은 다른 주문의 것이다."""
+    cells_, shared = 0, 0
+    for first, second in permutations(ORDERS, 2):
+        both = [
+            Unanswered(
+                f"o{i}",
+                "a",
+                ORDERS[n][0],
+                Terms(DAY, "005930", "buy", 10.0, *ORDERS[n][1:]),
+            )
+            for i, n in enumerate((first, second))
+        ]
+        for price, stop, filled, today in product(
+            (None, 100.0, 101.0), (None, 90.0, 80.0), (0.0, 4.0, 10.0), (DAY, NEXT)
+        ):
+            cells_ += 1
+            seen = row("71", order_price=price, stop_price=stop, filled_quantity=filled)
+            answers = [fits(n, price, stop) for n in (first, second)]
+            got = ask(both, [seen], today)
+            where = (first, second, price, stop, filled, today)
+            counted = today == DAY or filled > 0
+            alone = True in answers and answers.count(False) == 1
+            want = [both[answers.index(True)]] if counted and alone else []
+            assert [o for o, _ in got.attached] == want, where
+            free = [
+                order
+                for order, name, answer in zip(both, (first, second), answers)
+                if name != "가격이 빈 지정가" and (answer is False or not counted)
+            ]
+            assert got.ended == (free if today == NEXT else []), where
+            shared += counted and False not in answers
+    assert cells_ == 30 * 54
+    assert shared > 100
+
+
+def test_orders_sent_in_the_same_form_are_the_same() -> None:
+    """종목의 표기와 잘려 나갈 수량이 달라도 증권사에는 같은 주문이다."""
+    both = [
+        Unanswered("o0", "a", "market", Terms(DAY, "5930", "buy", 10.4)),
+        Unanswered("o1", "a", "market", Terms(DAY, "005930", "buy", 10.0, 7.0)),
+    ]
+    for today, ended in ((DAY, 0), (NEXT, 1)):
+        assert decided(both, [row("71", "market", **F4)], today) == (1, ended)
 
 
 def test_a_refused_row_with_a_fill_is_unclear() -> None:
@@ -257,3 +335,11 @@ def test_unread_is_not_different() -> None:
     sent = Terms(DAY, "005930", "buy", 10.0)
     assert same_terms(Terms(None, "005930", "buy", 10.0), sent) is None
     assert same_terms(Terms(None, "000660", "buy", 10.0), sent) is False
+
+
+def test_an_order_of_another_day_decides_nothing() -> None:
+    """물은 날의 목록은 다른 날에 보낸 주문을 말하지 않는다."""
+    orders = orders_of("a", "limit", "buy")
+    for rows, today in product(([], [row("71", **F4)]), (NEXT, LATER)):
+        got = ask(orders, rows, today, day=NEXT)
+        assert got.attached == got.ended == got.notices == []

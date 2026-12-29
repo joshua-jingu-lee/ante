@@ -43,6 +43,7 @@ def row(
 
 F4, F10 = {"filled_quantity": 4.0}, {"filled_quantity": 10.0}
 BLANK = {"rejected_quantity": None, "cancelled": None}
+LINKED = {"original_order_id": "500"}
 KINDS: dict[str, tuple[list[dict[str, Any]], str, str]] = {
     "산 주문": ([{}], YES, NO),
     "부분 체결": ([F4], YES, YES),
@@ -71,6 +72,12 @@ KINDS: dict[str, tuple[list[dict[str, Any]], str, str]] = {
     "한 번호의 두 행, 체결가만 모름": (
         [F4, {"filled_quantity": 6.0, "price": 0.0}], HUH, HUH,
     ),
+    "섞인 번호": ([F4, {**F4, **LINKED}], HUH, HUH),
+    "섞인 번호, 체결 없음": ([{}, LINKED], HUH, NO),
+    "섞인 번호, 빈 쪽이 전량": ([F10, LINKED], HUH, HUH),
+    "섞인 번호, 정정이 전량": ([F4, {**F10, **LINKED}], HUH, HUH),
+    "섞인 번호, 정정만 맞음": ([{**F4, "quantity": 11.0}, {**F4, **LINKED}], HUH, HUH),
+    "정정의 두 행": ([{**F4, **LINKED}, {**F10, **LINKED}], NO, NO),
     "한 번호의 전량과 못 읽은 행": ([F10, {"unread": ("filled_quantity",)}], YES, YES),
 }  # fmt: skip
 "이름마다 행의 칸, 제출일의 답, 뒤의 날의 답. 뒤의 날에 체결 0은 없는 것이다."
@@ -98,6 +105,7 @@ def ask(
 ) -> Matches:
     """막는 것이 없는 온전한 목록으로 묻는다."""
     given = {
+        "day": DAY,
         "whole": True,
         "nameless": (),
         "known": (),
