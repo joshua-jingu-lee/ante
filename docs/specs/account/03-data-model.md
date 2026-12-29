@@ -45,7 +45,7 @@
 `update()`로 고칠 수 있는 필드는 `name`·`timezone`·`trading_hours_start`·`trading_hours_end`와 `cold-path` 필드 `credentials`·`broker_config`·`buy_commission_rate`·`sell_commission_rate`·`market_order_reserve_buffer_rate`이고, 그 밖의 필드는 거부한다. `status`는 상태 전이(`suspend`·`activate`·`delete`)로 바뀐다.
 
 `cold-path` 필드는 수정 가능하지만 서버 정지 상태에서만 변경한다. 서버 실행 중에는
-`AccountStructuralChangeRequiresStoppedServerError`로 차단한다.
+`AccountStructuralChangeRequiresStoppedServerError`로 차단한다. 예약이 남은 매수가 있으면 `buy_commission_rate`를 다른 값으로 바꾸지 못한다([판정](04-account-service.md#예약이-남은-매수와-매수-요율)).
 
 ### 불변 필드 정책 (D-ACC-06)
 

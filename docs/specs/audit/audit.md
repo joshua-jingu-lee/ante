@@ -72,7 +72,7 @@ AuditLogger는 인프라(기록·조회)만 제공한다. 실제 기록은 **CLI
 
 ### CLI/IPC 기록 대상
 
-명령과 action의 대응: [`ipc-commands.md`](../../architecture/generated/ipc-commands.md)의 `audit_action` 열 (코드에서 생성된다). 등록 밖에서 직접 남기는 것: `broker.reconcile`(`ante broker reconcile --fix`에서 보정이 있을 때만, 핸들러가), `signal.connect`(아래 문단), 데몬 없이 도는 `ante rule update`의 `account.rule.update`.
+명령과 action의 대응: [`ipc-commands.md`](../../architecture/generated/ipc-commands.md)의 `audit_action` 열 (코드에서 생성된다). 등록 밖에서 직접 남기는 것: `broker.reconcile`(`ante broker reconcile --fix`에서 보정이 있을 때만, 핸들러가), `signal.connect`(아래 문단), 데몬 없이 도는 `ante rule update`의 `account.rule.update`, `ante account set-commission`의 `account.commission.update`(요율이 바뀐 때만, 상세는 바뀐 칸의 앞과 뒤).
 
 | action | resource |
 |--------|----------|
@@ -84,6 +84,7 @@ AuditLogger는 인프라(기록·조회)만 제공한다. 실제 기록은 **CLI
 | `system.clear_halt` | `system:kill_switch` |
 | `account.suspend` | `account:{account_id}` |
 | `account.activate` | `account:{account_id}` |
+| `account.commission.update` | `account:{account_id}` |
 | `account.rule.update` | `account:{account_id}:rule:{rule_type}` |
 | `bot.create` | `bot:{bot_id}` |
 | `bot.start` | `bot:{bot_id}` |
@@ -108,7 +109,7 @@ AuditLogger는 인프라(기록·조회)만 제공한다. 실제 기록은 **CLI
 
 `system.halt`·`system.clear_halt`는 `ACCOUNT_SUSPEND_ALL_FAILED`·`ACCOUNT_ACTIVATE_ALL_FAILED`로 끝나도 같은 action·resource로 한 건을 남긴다(이미 상태가 바뀐 계좌가 있을 수 있다). detail은 `failed=<계좌 id,…>; changed=<수>; reason=<사유>`다.
 
-`_dispatch`가 남기는 감사는 핸들러가 성공한 뒤에 쓴다. 기록이 실패해도 응답은 핸들러의 성공 결과 그대로다(출력 키·오류 코드 변화 없음). 실패는 오류 로그(메시지는 명령·호출자, 트레이스백은 형제 로그 관례대로 포함)와 운영자 알림(`NotificationEvent(level="error", category="system")`, 제목 「감사 기록 실패」, 본문은 명령 이름만, 예외 문자열 없음)으로 남긴다. 알림의 전달은 알림 설정(텔레그램 사용·최소 레벨·조용한 시간)을 따르고, 전달되지 않아도 오류 로그는 남는다. 알림이 실패해도 응답은 바뀌지 않는다. 그래서 감사 기록 없는 변경이 남을 수 있고 그것을 알림과 로그가 알린다. 핸들러가 넘긴 감사 상세가 사전이 아니면 빈 상세로 기록한다. 핸들러가 실패한 명령은 `_dispatch`가 감사를 남기지 않는다(킬 스위치의 일부 실패는 위 문단대로 핸들러가 한 건을 남기고 그 기록의 실패는 로그만 남긴다. `member.recover_token`의 거부도 핸들러가 한 건을 남기고 그 기록의 실패는 로그만 남긴다). 이 정책 밖: `broker.reconcile --fix`는 핸들러가 직접 감사를 쓰고 그 실패가 오류 응답이 된다 / `signal.connect`는 채널을 등록한 뒤 감사를 쓰고, 기록이 실패하면 등록을 빼고 오류로 답하며 스트림을 시작하지 않는다 / 데몬 없이 도는 CLI의 경로는 이 정책 밖이다.
+`_dispatch`가 남기는 감사는 핸들러가 성공한 뒤에 쓴다. 기록이 실패해도 응답은 핸들러의 성공 결과 그대로다(출력 키·오류 코드 변화 없음). 실패는 오류 로그(메시지는 명령·호출자, 트레이스백은 형제 로그 관례대로 포함)와 운영자 알림(`NotificationEvent(level="error", category="system")`, 제목 「감사 기록 실패」, 본문은 명령 이름만, 예외 문자열 없음)으로 남긴다. 알림의 전달은 알림 설정(텔레그램 사용·최소 레벨·조용한 시간)을 따르고, 전달되지 않아도 오류 로그는 남는다. 알림이 실패해도 응답은 바뀌지 않는다. 그래서 감사 기록 없는 변경이 남을 수 있고 그것을 알림과 로그가 알린다. 핸들러가 넘긴 감사 상세가 사전이 아니면 빈 상세로 기록한다. 핸들러가 실패한 명령은 `_dispatch`가 감사를 남기지 않는다(킬 스위치의 일부 실패는 위 문단대로 핸들러가 한 건을 남기고 그 기록의 실패는 로그만 남긴다. `member.recover_token`의 거부도 핸들러가 한 건을 남기고 그 기록의 실패는 로그만 남긴다). 이 정책 밖: `broker.reconcile --fix`는 핸들러가 직접 감사를 쓰고 그 실패가 오류 응답이 된다 / `signal.connect`는 채널을 등록한 뒤 감사를 쓰고, 기록이 실패하면 등록을 빼고 오류로 답하며 스트림을 시작하지 않는다 / 데몬 없이 도는 CLI의 경로는 이 정책 밖이다. 다만 `ante account set-commission`은 요율을 저장한 뒤 기록이 실패하면 성공으로 답하고 오류 로그를 남긴다.
 
 `ante bot start`/`ante bot stop`은 audit action(`bot.start`/`bot.stop`) 이름을
 사용한다. 봇 생애주기 변경은 단일 audit action namespace로 모인다.

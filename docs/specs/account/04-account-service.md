@@ -85,6 +85,15 @@
 - `market_order_reserve_buffer_rate` (#1333: Treasury 시장가 매수 reserve 정책)
 - 계좌 생성 후 불변 필드: `exchange`, `currency`, `trading_mode`, `broker_type`
 
+#### 예약이 남은 매수와 매수 요율
+
+`update`는 예약이 남은 매수가 있는 계좌의 `buy_commission_rate`를 다른 값으로 바꾸지 않고 `AccountHasOpenReservationsError`(`ACCOUNT_HAS_OPEN_RESERVATIONS`)로 거부한다. 거부하지 않으면 예약과 그 뒤의 체결의 요율이 갈린다([까닭](../treasury/03-treasury-model.md#예약과-체결의-요율)).
+
+- 예약이 남은 매수는 그 계좌의 `treasury_reservations`의 행이고, 남은 몫이 0인 행도 센다. 표가 없는 DB는 0건이고, 그 밖의 읽기 오류는 저장하지 않고 올린다.
+- 확인과 저장은 한 트랜잭션이다.
+- 값이 같거나 `sell_commission_rate`만 바꾸면 거부하지 않는다.
+- 저장된 매수 요율이 쓸 수 없는 값(음수나 유한하지 않은 수)이면 예약이 남아 있어도 거부하지 않는다. 그런 계좌의 가상의 주문은 실패로 끝나고 증권사를 거친 체결의 수수료는 0으로 적혀 예약과 어차피 맞지 않으며, 거부하면 고칠 길이 막힌다.
+
 #### service-layer 가드 (#1144)
 
 `AccountService`는 boot/cold-path/runtime을 구분하는 `_runtime_started: bool` 플래그를 갖는다(기본값 `False`). 부팅 시점에 일어나는 mutation — `create_default_test_account()`(계좌 0개 자동 생성)와 `_migrate_is_paper_to_broker_config()`(KIS 계좌 `broker_config` update) — 이 모두 끝난 직후 `main._init_account`가 `account_service.mark_runtime_started()`를 호출해 플래그를 `True`로 전환한다. `mark_runtime_started`는 멱등이며, 이후 cold-path 전용 메서드/필드 변경 요청은 다음 invariant에 따라 즉시 차단된다.
@@ -100,7 +109,7 @@ IPC 서버(`_dispatch`)는 `ipc_error_payload` → `error_spec_for_exception`으
 
 #### CLI / 다중 active runtime 정책
 
-CLI cold-path 명령(`ante account create/delete/set-credentials`)은 `_assert_no_active_runtime` guard([정본의 판정](../config/03-design-decisions.md#10-단일-active-runtime-정책))로 서버 실행 여부를 먼저 확인하고, runtime이 살아 있으면 서비스 메서드를 호출하지 않는다. service-layer 가드는 그 1차 가드를 우회한 비정상 경로(예: 직접 코드 호출, 테스트 monkeypatch, 또는 향후 도입될 IPC `account.create/update`/등 핸들러)의 defense-in-depth 역할이다.
+CLI cold-path 명령(`ante account create/delete/set-credentials/set-commission`)은 `_assert_no_active_runtime` guard([정본의 판정](../config/03-design-decisions.md#10-단일-active-runtime-정책))로 서버 실행 여부를 먼저 확인하고, runtime이 살아 있으면 서비스 메서드를 호출하지 않는다. service-layer 가드는 그 1차 가드를 우회한 비정상 경로(예: 직접 코드 호출, 테스트 monkeypatch, 또는 향후 도입될 IPC `account.create/update`/등 핸들러)의 defense-in-depth 역할이다.
 
 ### 에러 클래스
 
@@ -115,6 +124,7 @@ CLI cold-path 명령(`ante account create/delete/set-credentials`)은 `_assert_n
 - `AccountAlreadySuspendedError`: 이미 정지된 계좌 재정지 시도 시 (409)
 - `AccountStructuralChangeRequiresStoppedServerError`: 런타임 구조 변경 차단
 - `AccountHasActiveBotsError`: delete() 시 활성(non-deleted) 봇 잔존 시 (꺼진 채 삭제가 접수된 봇 포함, orphan bot 무결성)
+- `AccountHasOpenReservationsError`: 예약이 남은 매수가 있는데 매수 요율을 다른 값으로 바꾸려 할 때 (`update`)
 - `AccountReconcileNotApplicableError`: reconcile 이 면제인 계좌(가상)에 대한 수동 대사 시도 시 (`ensure_reconcile_applicable`)
 - `AccountSuspendNotPersistedError`: 정지는 메모리에 적용됐지만 상태 DB 쓰기가 실패 시 (`suspend`). 코드는 `EXECUTION_ERROR`
 - `AccountSuspendAllFailedError`: 일괄 정지에서 한 계좌 이상이 실패 시 (`suspend_all`)
