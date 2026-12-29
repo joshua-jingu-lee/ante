@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import gc
 import json
+import logging
 import sqlite3
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import closing, contextmanager
@@ -41,7 +42,16 @@ from tests.unit._ending_rig import (
     Seen,
     ends,
 )
-from tests.unit._stop_limit_rig import LIMIT, STOP, UNKNOWN, Desk, desk, hands, signal
+from tests.unit._stop_limit_rig import (
+    LIMIT,
+    NO,
+    STOP,
+    UNKNOWN,
+    Desk,
+    desk,
+    hands,
+    signal,
+)
 from tests.unit._submission_cells import FIRST_NUMBER, cells
 from tests.unit._submission_rounds import STAGES, STOPS, rounds
 from tests.unit.test_gateway_endings import Fault, _calls, _waits
@@ -135,6 +145,72 @@ async def test_the_row_is_committed_when_the_broker_is_called(
     record = await desk.tracker.get(submitted.order_id)
     assert record is not None and record.submitted_date == row["submitted_date"]
     assert row["submitted_at"][:10] == "2026-12-29"
+    assert committed(desk.path, "order_submissions") == []
+
+
+async def test_an_order_filled_in_parts_leaves_the_row_before_its_fills(
+    desk: Desk,
+) -> None:
+    """추적 기록보다 먼저 온 체결은 다음 폴이 반영하고, 행은 그 앞에서 지워진다.
+
+    나눠 체결된 몫은 저마다의 단가로 적힌다(#3989).
+    """
+    seen: list[tuple[int, int]] = []
+
+    def look() -> None:
+        rows = committed(desk.path, "order_submissions")
+        fills = [t for t in committed(desk.path, "trades") if t["status"] == "filled"]
+        seen.append((len(rows), len(fills)))
+
+    async def early(_: object) -> None:
+        desk.exchange.fill(4.0, 900.0)
+        await desk.poll()
+        look()
+
+    desk.bus.subscribe(OrderSubmittedEvent, early, priority=6)
+    [order_id] = await desk.give(signal("limit"))
+    look()
+    await desk.poll()
+    look()
+    desk.exchange.fill(6.0, 1000.0)
+    await desk.poll()
+    look()
+    assert seen == [(1, 0), (0, 0), (0, 1), (0, 2)]
+    fills = [
+        (t["quantity"], t["price"])
+        for t in committed(desk.path, "trades")
+        if t["order_id"] == order_id and t["status"] == "filled"
+    ]
+    assert fills == [(4.0, 900.0), (6.0, 1000.0)]
+    assert await desk.status(order_id) == "filled"
+    assert desk.reserved() == {}
+
+
+async def test_nothing_is_an_error_while_the_saves_succeed(
+    hands: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    """기동, 접수와 체결과 거부, 정지, 종료, 다시 띄움에서 오류 로그는 거부의 것뿐이다.
+
+    e2e의 공통 판정은 로그의 ERROR를 실패로 본다.
+    """
+    desk = await hands.boot()
+    await desk.hold(100.0)
+    refused = []
+    for kind, side in CELLS:
+        over = {"stop_price": STOP} if kind == "stop_limit" else {}
+        await desk.give(signal(kind, side, 1.0, **over))
+        desk.exchange.refusals = [NO]
+        refused += await desk.give(signal(kind, side, 1.0, **over))
+    assert len(desk.seen[OrderSubmittedEvent]) == len(refused) == len(CELLS)
+    desk.exchange.fill(1.0)
+    await desk.poll()
+    await desk.stop()
+    again = await hands.reboot()
+    await again.shut()
+    errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    assert len(errors) == len(refused)
+    for order_id, message in zip(refused, errors, strict=True):
+        assert message.startswith(f"주문 제출 실패: {order_id} — "), message
     assert committed(desk.path, "order_submissions") == []
 
 
