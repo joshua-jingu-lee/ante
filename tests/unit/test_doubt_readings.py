@@ -1,0 +1,162 @@
+"""같은 까닭을 읽는 둘(대사의 ``fill_doubt`` 와 매수의 관문)을 칸마다 견준다 (#4000).
+
+대사는 계좌와 종목으로 DB를 읽고, 관문은 기다릴 수 없어 메모리만 읽는다. 대사가 쉬는데
+그 종목의 매수가 규칙을 지나는 칸은 없어야 한다. 관문만 막는 칸은 닫힌 목록이다.
+"""
+
+from __future__ import annotations
+
+from itertools import product
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from ante.rule.global_rules import DailyLossLimitRule
+from ante.rule.strategy_rules import PositionSizeRule, UnrealizedLossLimitRule
+from tests.unit._fill_verdicts import SAME, judged
+from tests.unit._received_rows_table import DAY, NEW, Bench, bench
+from tests.unit._stop_limit_rig import SYMBOL, Hands, hands, within
+from tests.unit._unfinished_rig import ACCOUNT, NO_KEYS, bind
+
+__all__ = ["hands"]
+
+ORDERS: dict[str, tuple[str, float]] = {
+    "없음": ("-", 0.0),
+    "열림, 오늘": ("", 0.0),
+    "열림, 지난 날": ("", 1.0),
+    "막 취소됨": ("cancelled", 0.0),
+    "막 만료됨": ("expired", 0.0),
+    "막 거부됨": ("rejected", 0.0),
+    "이틀이 다 되어 감": ("cancelled", 1.9),
+    "사흘 전에 끝남": ("cancelled", 3.0),
+}
+"주문의 끝(빈 글이면 열려 있다)과, 그 뒤 다시 띄울 때까지의 날."
+OLDER = {"혼자": False, "더 앞의 다른 종목의 열린 주문과": True}
+STEPS = ("묻지 않음", "요청의 실패", "끊긴 목록", "번호 없는 체결", "온전함")
+"다시 띄운 뒤의 첫 폴. 묻지 않음은 폴러가 없는 계좌와 같다."
+AFTER = {"그대로": "", "다시 띄운 뒤에 낸 주문이 끝남": "cancelled"}
+ONLY_GATE = {
+    f"{order} / {older} / 묻지 않음: unseen_day"
+    for order in ("막 취소됨", "막 만료됨", "이틀이 다 되어 감")
+    for older in OLDER
+} | {
+    "없음 / 혼자 / 번호 없는 체결: unseen_day",
+    "없음 / 더 앞의 다른 종목의 열린 주문과 / 번호 없는 체결: unseen_day",
+    "사흘 전에 끝남 / 혼자 / 번호 없는 체결: unseen_day",
+    "없음 / 더 앞의 다른 종목의 열린 주문과 / 요청의 실패: unseen_day",
+    "없음 / 더 앞의 다른 종목의 열린 주문과 / 끊긴 목록: unseen_day",
+}
+"""대사는 고치는데 관문은 막는 칸. 이력을 묻기 전부터 끝난 주문을 의심하고, 번호 없는
+체결과 기동 뒤 읽지 못한 이력은 종목을 가리지 않는다."""
+RULES: dict[str, Any] = {
+    "계좌": DailyLossLimitRule,
+    "봇": UnrealizedLossLimitRule,
+    "종목": PositionSizeRule,
+}
+
+
+async def _first_poll(ready: Bench, step: str) -> None:
+    if step == "번호 없는 체결":
+        odno = await ready.order("buy", symbol=NEW)
+        row = ready.exchange.orders[odno].row
+        row.update(odno="", tot_ccld_qty="4", tot_ccld_amt="4000")
+    if step != "묻지 않음":
+        await ready.poll(
+            cut=NO_KEYS if step == "끊긴 목록" else "", failed=step == "요청의 실패"
+        )
+
+
+async def _answers(
+    path: Path, clock: Any, side: str, order: str, older: str, step: str, after: str
+) -> tuple[str, dict[str, str]]:
+    """그 칸의 대사의 까닭의 이름과, 규칙마다의 그 종목의 매수의 거부의 상세."""
+    made = Hands(path)
+    made.clock = clock
+    try:
+        before = await bench(made)
+        if OLDER[older]:
+            await before.order("buy", symbol=NEW)
+            clock.advance(DAY)
+        ended, days = ORDERS[order]
+        if ended != "-":
+            await before.order(side, ended)
+        await before.desk.shut()
+        clock.advance(days * DAY)
+        ready = Bench(await made.boot(start=False), before.exchange)
+        bind(ready.desk)
+        await _first_poll(ready, step)
+        if AFTER[after]:
+            await ready.order(side, AFTER[after])
+            if step not in ("묻지 않음", "온전함"):
+                await ready.poll(cut=NO_KEYS)
+        doubt = await ready.desk.tracker.fill_doubt(ACCOUNT, SYMBOL)
+        engine, told = ready.desk.engine, {}
+        engine._allow_unrecovered_buy_overlap_default = True
+        ready.desk.treasury.get_synced_price = lambda _: (1000.0, None)
+        for name, kind in RULES.items():
+            engine.clear_rules()
+            engine.add_account_rule(kind("r", {}))
+            told[name] = (await judged(ready.desk, SAME)).removeprefix(
+                "fills_unsettled: "
+            )
+        return "" if doubt is None else doubt.name, told
+    finally:
+        for desk in made.opened:
+            if desk.db._writer is not None:
+                await within(desk.shut())
+
+
+@pytest.mark.parametrize("side", ["buy", "sell"])
+async def test_no_buy_passes_where_the_reconcile_rests(
+    tmp_path: Path, hands: Hands, side: str
+) -> None:
+    passing: list[str] = []
+    only_gate: set[str] = set()
+    axes = product(ORDERS, OLDER, STEPS, AFTER)
+    for i, (order, older, step, after) in enumerate(axes):
+        doubt, told = await _answers(
+            tmp_path / f"{i}.db", hands.clock, side, order, older, step, after
+        )
+        for rule, detail in told.items():
+            assert detail in ("", "held_fill", "unseen_day", "unowned_fill"), detail
+            cell = f"{order} / {older} / {step} / {after} / {rule}"
+            if doubt and not detail:
+                passing.append(f"{cell}: {doubt}")
+            if detail and not doubt:
+                only_gate.add(f"{order} / {older} / {step}: {detail}")
+    assert passing == []
+    assert only_gate == ONLY_GATE
+
+
+SPELLED = (SYMBOL, "5930", " 5930 ", "", "  ", None)
+
+
+@pytest.mark.parametrize("two", [False, True])
+@pytest.mark.parametrize("ours", [SYMBOL, "5930"])
+@pytest.mark.parametrize("kind", ["보류", "기동 뒤 못 읽음", "번호 없는 체결"])
+async def test_a_spelling_the_reconcile_rests_on_stops_the_buy(
+    hands: Hands, ours: str, kind: str, two: bool
+) -> None:
+    """대사가 같은 종목으로 보는 표기의 칸마다 세 범위의 규칙이 모두 매수를 막는다.
+
+    ``two`` 면 장부에 두 표기가 함께 있다."""
+    ready = await bench(hands, polled=kind != "기동 뒤 못 읽음")
+    if two:
+        await ready.put(5.0, "5930")
+    nameless = kind == "번호 없는 체결"
+    odno = await ready.order("buy", symbol=NEW if nameless else ours)
+    row = ready.exchange.orders[odno].row
+    engine = ready.desk.engine
+    engine._allow_unrecovered_buy_overlap_default = True
+    ready.desk.treasury.get_synced_price = lambda _: (1000.0, None)
+    row.update(tot_ccld_qty="4", tot_ccld_amt="4000")
+    row.update({"odno": ""} if nameless else {"ord_qty": "99"})
+    for named in SPELLED if nameless else (SYMBOL,):
+        row["pdno"] = named
+        await ready.poll(failed=kind == "기동 뒤 못 읽음")
+        assert await ready.desk.tracker.fill_doubt(ACCOUNT, SYMBOL) is not None
+        for rule in RULES.values():
+            engine.clear_rules()
+            engine.add_account_rule(rule("r", {}))
+            assert (await judged(ready.desk, SAME)).startswith("fills_unsettled: ")
