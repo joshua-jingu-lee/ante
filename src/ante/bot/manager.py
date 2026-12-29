@@ -1152,11 +1152,14 @@ class BotManager:
             )
             try:
                 await self._eventbus.publish(event)
-            except asyncio.CancelledError:
-                if cancel_requested():
+            except (KeyboardInterrupt, SystemExit, GeneratorExit):
+                raise
+            except BaseException as end:
+                if isinstance(end, Exception) or cancel_requested():
                     raise
                 logger.warning(
-                    "취소 요청의 구독자가 취소로 끝남 — 추적기의 상태로 센다: %s",
+                    "취소 요청의 구독자가 끝남[%s] — 추적기의 상태로 센다: %s",
+                    type(end).__name__,
                     order_id,
                     exc_info=True,
                 )
