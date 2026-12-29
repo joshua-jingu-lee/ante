@@ -153,6 +153,27 @@ async def test_a_failed_publish_is_told_at_the_next_opening(
     assert heard.titles() == [OPEN]
 
 
+async def test_a_failed_repeat_does_not_silence_the_recovery(
+    heard: Heard, manual_clock: ManualClock
+) -> None:
+    """6시간 뒤의 다시 알림이 실패해도 앞서 알린 차단의 복구는 알린다."""
+    seat = Seat("acct-1", heard.bus)
+    await seat.send(TimeoutError, 5)
+    publish = heard.bus.publish
+
+    async def failing(event: Any) -> None:
+        if isinstance(event, NotificationEvent):
+            raise RuntimeError("fake")
+        await publish(event)
+
+    heard.bus.publish = failing  # type: ignore[method-assign]
+    await seat.reopen(manual_clock, 6 * HOURS)
+    heard.bus.publish = publish  # type: ignore[method-assign]
+    manual_clock.advance(60.0)
+    await seat.send(ACCEPTED)
+    assert heard.titles() == [OPEN, SHUT]
+
+
 @pytest.mark.parametrize("end", [RuntimeError, asyncio.CancelledError])
 async def test_a_broken_event_does_not_lose_the_notice(
     heard: Heard, end: type[BaseException]

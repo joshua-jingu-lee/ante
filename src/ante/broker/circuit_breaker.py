@@ -76,6 +76,7 @@ class CircuitBreaker:
         self._last_failure_time: float = 0.0
         self._account_id = ""
         self._interval = NoticeInterval()
+        self._told = False
         self._untold: deque[CircuitBreakerEvent] = deque()
         self._teller: asyncio.Task[None] | None = None
 
@@ -202,8 +203,9 @@ class CircuitBreaker:
             with self._interval.claim((self._name,)) as due:
                 if due:
                     await self._eventbus.publish(opened)  # type: ignore[union-attr]
-        elif event.new_state == CircuitState.CLOSED and len(self._interval):
-            self._interval = NoticeInterval()
+                    self._told = True
+        elif event.new_state == CircuitState.CLOSED and self._told:
+            self._interval, self._told = NoticeInterval(), False
             closed = NotificationEvent(
                 level="info",
                 title="서킷 브레이커 복구",

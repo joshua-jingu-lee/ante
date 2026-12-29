@@ -270,7 +270,15 @@ def _described(
 
 
 def _order_outcome_unknown(error: Exception) -> bool:
-    """접수 여부를 알 수 없는 실패(무응답·끊김·미등록 코드 5xx·해석 못 한 200)인지."""
+    """접수 여부를 알 수 없는 실패인지. 직전 거래를 확인하라는 코드와 3xx도 든다."""
+    unsure = isinstance(error, APIError) and (
+        error.error_code in UNSURE_MSG_CODES or 300 <= error.status_code < 400
+    )
+    return unsure or _unanswered(error)
+
+
+def _unanswered(error: Exception) -> bool:
+    """답을 알 수 없는 실패(무응답·끊김·미등록 코드 5xx·해석 못 한 200)인지."""
     import aiohttp
 
     if isinstance(
@@ -288,8 +296,6 @@ def _order_outcome_unknown(error: Exception) -> bool:
         return True
     if isinstance(error, APIError):
         if getattr(error, _RT_CD_MISSING_ATTR, False):
-            return True
-        if error.error_code in UNSURE_MSG_CODES or 300 <= error.status_code < 400:
             return True
         return (
             error.status_code in _UNKNOWN_OUTCOME_HTTP_STATUSES
@@ -322,6 +328,11 @@ def _refused_with_code(error: Exception) -> bool:
 def _clearly_refused(error: Exception) -> bool:
     """증권사가 분명히 거부한 응답인지(접수 여부를 모르는 실패는 아니다)."""
     return _refused_with_code(error) and not _order_outcome_unknown(error)
+
+
+def _second_cancel_refused(error: Exception) -> bool:
+    """취소의 둘째 바디가 거부된 응답인지."""
+    return _refused_with_code(error) and not _unanswered(error)
 
 
 def _cancel_refused(error: Exception) -> bool:
@@ -1460,7 +1471,7 @@ class KISDomesticAdapter(KISBaseAdapter):
                     e,
                 )
             if not once:
-                call.refused = _clearly_refused
+                call.refused = _second_cancel_refused
         await self._request("POST", url, tr_id, json_data=plain, stop_limit=call)
 
     async def modify_order(

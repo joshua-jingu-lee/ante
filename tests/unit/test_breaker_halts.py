@@ -1,7 +1,7 @@
 """유형이 섞인 취소를 거둘 때 취소가 빠지거나 늦지 않는다 (#3951, 스펙 bot/03).
 
 ``fixtures/halt_lanes_before.json`` 은 고치기 전의 소스로 잰 때다. 전에는 나갔는데
-이제 막히는 취소는 증권사에 닿지 못하는 동안의 것뿐이다. 정지와 삭제와 계좌의 정지의
+이제 막히는 취소는 차단기가 열려 있는 동안의 것뿐이다. 정지와 삭제와 계좌의 정지의
 것은 남은 주문의 회차가 거두고, 전략의 것은 전략이 통보를 받고 정한다.
 """
 
@@ -14,7 +14,6 @@ import pytest
 
 from ante.bot.leftover_orders import INTERVAL_SECONDS
 from tests.unit._halt_lanes import (
-    BACK,
     CLOSED,
     CUT,
     HALF,
@@ -24,6 +23,7 @@ from tests.unit._halt_lanes import (
     SILENT,
     STRATEGY,
     WAYS,
+    Grid,
     Order,
     grids,
     halted,
@@ -41,8 +41,10 @@ SLOT = 1.15 + 0.1
 "요청 창의 한 자리와 반올림."
 OPENED = "Circuit breaker OPEN"
 RECOVERY = 60.0
-BLOCKED = {"stop": 29, "delete": 14, "account": 31, STRATEGY: 29}
+BLOCKED = {"stop": 37, "delete": 15, "account": 41, "kill": 41, STRATEGY: 37}
 "길마다 새로 막힌 취소의 수. 늘면 붉다."
+MUCH_LATER = {"stop": 27, "delete": 15, "account": 41, "kill": 41, STRATEGY: 0}
+"그 때문에 전보다 60초 넘게 늦게 거둔 주문의 수."
 STRATEGY_BLOCKED = {
     "0.0 | S0:silent S0:silent L0:ok",
     "40.0 | L0:cut S0:silent L0:ok",
@@ -66,6 +68,11 @@ def test_the_baseline_has_every_cell() -> None:
     assert sorted(BEFORE) == sorted(grid.name for grid in grids())
 
 
+def _ago(grid: Grid) -> float:
+    """차단기가 그 앞에 열린 초."""
+    return RECOVERY if grid.breaker == HALF else float(grid.breaker or 0.0)
+
+
 @LATE
 @pytest.mark.parametrize("how", WAYS)
 async def test_no_cancel_is_lost_or_late_but_the_named(
@@ -73,36 +80,40 @@ async def test_no_cancel_is_lost_or_late_but_the_named(
 ) -> None:
     cells = {g.name: g for g in grids() if g.how == how and g.shut_at is None}
     blocked: list[str] = []
+    much_later = 0
     for name, seen in (await measure(tmp_path, list(cells.values()))).items():
         grid = cells[name]
-        first, _ = BEFORE[name]
+        first, taken = BEFORE[name]
         for index, (_, answer, _) in enumerate(grid.orders):
             if answer != OK:
                 continue
             was, now = first[index], seen.first[index]
             if grid.breaker is CLOSED and grid.reached:
                 assert now is not None, name
+            if how != STRATEGY:
+                # 차단기가 회복되고 정지가 끝난 뒤의 두 회차 안에 거둔다
+                began = 0.0 if grid.breaker is CLOSED else -_ago(grid)
+                ready = max(at + RECOVERY for at in [began, *seen.opened])
+                done = seen.done[index]
+                assert done is not None, name
+                last = max(ready, seen.ended) + 2 * INTERVAL_SECONDS
+                assert done <= last + SLOT * len(grid.orders), (name, done)
+                before = taken[index]
+                much_later += before is not None and done - before > 60.0
             if was is None:
                 continue
             if now is not None:
                 assert now - was <= SLOT, (name, index, was, now)
                 continue
             blocked.append(name)
-            assert not grid.reached, name
-            assert grid.breaker is not CLOSED or seen.opened, name
+            if grid.breaker is CLOSED:
+                assert seen.opened and not grid.reached, name
             if how == STRATEGY:
                 assert seen.done[index] is None, name
                 [reason] = seen.told[index]
                 assert reason.startswith(OPENED), (name, reason)
-                continue
-            # 증권사와 차단기와 정지가 모두 돌아온 뒤의 회차가 거둔다
-            began = 0.0 if grid.breaker is CLOSED else -float(grid.breaker)
-            ready = max(BACK, *(at + RECOVERY for at in [began, *seen.opened]))
-            noted = seen.ended + INTERVAL_SECONDS
-            done = seen.done[index]
-            assert done is not None, name
-            assert done <= max(ready, noted) + INTERVAL_SECONDS + SLOT, (name, done)
     assert len(blocked) == BLOCKED[how], blocked
+    assert much_later == MUCH_LATER[how]
     if how == STRATEGY:
         small = {g.name for g in three()}
         names = {n.partition(" | ")[2] for n in blocked if n in small}

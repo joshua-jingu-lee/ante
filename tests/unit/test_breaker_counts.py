@@ -44,11 +44,9 @@ def changed(name: str, what: str) -> str:
         return ""
     status, result, code = name.split("/")
     if code in UNSURE:
-        # 코드를 읽는 답 가운데 전에 미상이 아니던 것이다. 취소의 둘째 바디는 거부로
-        # 끝내지 않고 다시 보낸다
+        # 코드를 읽는 답 가운데 전에 미상이 아니던 것이다. 취소는 전과 같다
         known = {"absent", "empty"} | ({"null"} if status == "200" else set())
-        calls = {"200": 5, "429": 5, "400": 4}.get(status, 0)
-        ends = what in [*ORDERS, "stop_cancel"][:calls]
+        ends = what in ORDERS and status in ("200", "400", "429")
         return NO_RESEND if ends and result not in known else ""
     if result != "one":
         return ""
@@ -75,7 +73,7 @@ async def test_only_the_named_answers_end_differently_from_before() -> None:
             if why == UNCOUNTED:
                 assert was[2] > 0, cell
                 assert after == [*was[:2], 0, *was[3:]], cell
-            elif why and what in ORDERS:
+            elif why:
                 assert was[4] != ORDER_OUTCOME_UNKNOWN, cell
                 assert (after[0], after[1], after[4]) == (
                     1,
@@ -84,13 +82,10 @@ async def test_only_the_named_answers_end_differently_from_before() -> None:
                 ), cell
                 assert after[2] == (name[:3] in ("200", "429")), cell
                 assert after[6] == TOLD_UNKNOWN + was[6], cell
-            elif why:
-                assert was[0] < after[0] <= 5, cell
-                assert after[2:] == was[2:], cell
             else:
                 assert after == was, cell
     del counted[""]
-    assert counted == {UNCOUNTED: 28, NO_RESEND: 158, REDIRECT: 516}
+    assert counted == {UNCOUNTED: 28, NO_RESEND: 136, REDIRECT: 516}
 
 
 REFUSALS = {

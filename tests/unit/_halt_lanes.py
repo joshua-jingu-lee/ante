@@ -19,6 +19,7 @@ from itertools import product
 from pathlib import Path
 from typing import Any
 
+from ante.account.service import AccountService
 from ante.bot import BotConfig
 from ante.bot.providers.live import LiveOrderView, LivePortfolioView
 from ante.core import clock
@@ -41,7 +42,8 @@ from tests.unit._stop_limit_rig import (
 )
 from tests.unit.test_bot_stop_cancels_orders import FakeDataProvider
 
-HALTS = ("stop", "delete", "account")
+HALTS = ("stop", "delete", "account", "kill")
+"``kill`` 은 실제 계좌 서비스의 전체 정지다."
 STRATEGY = "strategy"
 WAYS = (*HALTS, STRATEGY)
 OK, REFUSED, COLD, CUT, SILENT = "ok", "refused", "cold", "cut", "silent"
@@ -261,8 +263,8 @@ class _Cell:
     async def _halt(self) -> None:
         manager = self.desk.manager
         assert manager is not None
-        if self.how == "account":
-            await self.desk.suspend()
+        if self.how in ("account", "kill"):
+            await (self.desk.suspend() if self.how == "account" else self._kill())
             self.seen.ended = self.now()
             return
         works = []
@@ -277,6 +279,14 @@ class _Cell:
         # 남은 주문이 있어 멈춘 삭제는 거부로 끝난다
         await asyncio.gather(*works, return_exceptions=self.how == "delete")
         self.seen.ended = self.now()
+
+    async def _kill(self) -> None:
+        desk = self.desk
+        service = AccountService(desk.db, desk.bus)
+        await service.initialize()
+        service._accounts[ACCOUNT] = desk.account
+        await service.suspend_all(reason="test", suspended_by="test")
+        await desk.swept()
 
     async def _until(self, at: float) -> None:
         if (left := at - self.now()) > 0:
@@ -419,6 +429,7 @@ def grids() -> list[Grid]:
         *dead((1,), (1, 3), (55.0, HALF)),
         *dead((2,), (1, 3), (CLOSED, 40.0)),
         *dead((4,), (1, 2), (CLOSED,)),
+        *dead((2,), (1, 3), (58.0,)),
     ]
     return list({cell.name: cell for cell in cells}.values())
 
