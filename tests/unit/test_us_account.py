@@ -65,6 +65,7 @@ from tests.unit._account_day_orders import Wire, live
 from tests.unit._account_day_totals import ante, config_dir
 from tests.unit._async_test_utils import until
 from tests.unit._budget_overlap_rig import WAIT_SECONDS, within
+from tests.unit._fill_reports import apply_fill
 from tests.unit._us_account import (
     BOT,
     BUY_RATE,
@@ -797,8 +798,12 @@ async def _home_fill(made: Server) -> None:
         exchange="KRX",
         submitted_date="20270114",
     )
-    await made.services.fill_applier.apply_cumulative(
-        **known, observed_cumulative=1.0, avg_price=100.0, submitted_date="20270114"
+    await apply_fill(
+        made.services.fill_applier,
+        **known,
+        observed_cumulative=1.0,
+        avg_price=100.0,
+        submitted_date="20270114",
     )
     await made.services.fill_outbox_publisher.catch_up_once()
     assert "home" in [e.account_id for e in made.of(OrderFilledEvent)]

@@ -110,7 +110,7 @@ async def test_modify_stale_business_day_raises_typed_error() -> None:
     adapter = _make_adapter()
     request = _stub_request(adapter, {"output": {}})
 
-    adapter._krx_fwdg_orgno_cache["0001234567"] = (_ORGNO, "20200101")
+    adapter._krx_fwdg_orgno_cache["1234567"] = (_ORGNO, "20200101")
     assert business_date_kst() != "20200101"
 
     with pytest.raises(ModifyOrgnoUnavailableError):

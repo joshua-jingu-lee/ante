@@ -158,7 +158,7 @@ async def test_lookup_isolates_by_date(tracker):
         tracker, order_id="ord-new", broker_order_id="0001", submitted_date="20260529"
     )
     assert await tracker.lookup_order_id("acct-A", "0001", "20260529") == "ord-new"
-    assert await tracker.lookup_order_id("acct-A", "0001", "20260530") == "ord-new"
+    assert await tracker.lookup_order_id("acct-A", "0001", "20260530") is None
     # 종료된 전날 주문은 그날의 관측만 이어 받는다 (#2705 — 같은 영업일 scope).
     assert await tracker.lookup_order_id("acct-A", "0001", "20260528") == "ord-old"
 
@@ -180,9 +180,9 @@ async def test_lookup_includes_expired_on_same_day(tracker):
 
 @pytest.mark.parametrize("status", ["cancelled", "expired"])
 async def test_lookup_excludes_terminal_on_other_day(tracker, status):
-    """종결된 행은 다른 영업일의 관측(odno 재사용)에 잇지 않는다 (#2705)."""
+    """어느 상태의 행도 다른 영업일의 관측(odno 재사용)에 잇지 않는다 (#2705, #3903)."""
     await _seed(tracker, order_id="ord-1", broker_order_id="0001")
-    assert await tracker.lookup_order_id("acct-A", "0001", "20260530") == "ord-1"
+    assert await tracker.lookup_order_id("acct-A", "0001", "20260530") is None
     if status == "expired":
         await tracker.expire_stale("acct-A", "20260530")
     else:
@@ -203,21 +203,19 @@ async def test_lookup_prefers_same_day_terminal_over_prior_day_open(tracker):
     await tracker.mark_terminal("ord-d1", "cancelled")
     assert await tracker.lookup_order_id("acct-A", "0001", "20260529") == "ord-d1"
     assert await tracker.lookup_order_id("acct-A", "0001", "20260528") == "ord-d"
-    assert await tracker.lookup_order_id("acct-A", "0001", "20260530") == "ord-d"
+    assert await tracker.lookup_order_id("acct-A", "0001", "20260530") is None
 
 
-async def test_lookup_matches_prior_day_open_with_later_observation(tracker):
-    """spec §4.1 (I6): 전일 seed 된 non-terminal 주문을 당일 관측(observed_date)
-    으로 매핑한다 (``submitted_date <= observed_date``).
+async def test_lookup_does_not_match_a_prior_day_open_with_a_later_row(tracker):
+    """전일의 열린 주문은 뒤의 날의 행을 받지 않는다 (spec 18 §4.1, #3903).
 
-    전일 open 이 다운타임 중 체결돼 당일 history(ord_dt) 로 관측될 때, 정확매칭
-    이면 누락되어 복구가 실패한다. ``<=`` 완화가 이 케이스를 덮는다.
+    이력의 날짜는 주문일이라 우리 주문의 행은 늘 그 날짜다. 뒤의 날의 행은 다시 쓰인
+    번호의 다른 주문일 수 있다.
     """
     await _seed(
         tracker, order_id="ord-prior", broker_order_id="0001", submitted_date="20260528"
     )
-    # 당일(또는 이후) 영업일로 관측 — 전일 open 이 매핑돼야 한다.
-    assert await tracker.lookup_order_id("acct-A", "0001", "20260529") == "ord-prior"
+    assert await tracker.lookup_order_id("acct-A", "0001", "20260529") is None
     assert await tracker.lookup_order_id("acct-A", "0001", "20260528") == "ord-prior"
 
 

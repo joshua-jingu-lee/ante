@@ -23,6 +23,7 @@ from typing import Any
 
 import ante.broker.kis as kis_module
 from ante.broker.kis import KISDomesticAdapter
+from ante.core.fill_report import order_number_key
 from tests.unit.kis_response_matrix import _error_record, _TrackedSession, dump
 
 FIXTURE = (
@@ -339,7 +340,8 @@ async def run_order(side: str, body: bytes) -> Run:
         value = await adapter.place_order("005930", side, 1, "market")
     except Exception as error:
         exc = error
-    cached = adapter._krx_fwdg_orgno_cache.get(value) if value is not None else None
+    key = None if value is None else order_number_key(value)
+    cached = adapter._krx_fwdg_orgno_cache.get(key)  # type: ignore[arg-type]
     orgno = None if cached is None else cached[0]
     return Run(
         value,

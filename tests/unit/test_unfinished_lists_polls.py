@@ -22,6 +22,7 @@ from ante.broker.stop_limit_watch import (
     StopLimitWatch,
     WatchedPoll,
 )
+from ante.core.fill_report import order_number_key
 from ante.trade.order_tracker import OrderTrackerRecord
 from tests.unit._kis_wire import Wire, adapter
 from tests.unit._stop_limit_bench import (
@@ -177,13 +178,14 @@ async def test_a_fallback_check_waits_in_an_unfinished_poll(hands: Hands) -> Non
     await desk.give(signal("limit"))
     (order,) = await desk.open_orders()
     exchange.positions = {SYMBOL: LOT}
+    key = order_number_key(order.broker_order_id)
     assert await poll_through(desk) is None
-    assert set(desk.poller._fallback_verify) == {order.broker_order_id}
+    assert set(desk.poller._fallback_verify) == {key}
 
     hands.clock.advance(DAY)
     exchange.cut = {HISTORY: KEY_NOT_TEXT}
     assert _incomplete(await poll_through(desk))
-    assert set(desk.poller._fallback_verify) == {order.broker_order_id}
+    assert set(desk.poller._fallback_verify) == {key}
     exchange.partly = {order.broker_order_id: 4.0}
     assert _incomplete(await poll_through(desk))
     assert desk.poller._fallback_verify == {}

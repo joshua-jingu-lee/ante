@@ -6,9 +6,9 @@ import asyncio
 import logging
 import math
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC
 from typing import TYPE_CHECKING, Any, ClassVar
 from uuid import uuid4
@@ -16,6 +16,7 @@ from uuid import uuid4
 from ante.account.presets import Market, account_market
 from ante.account.scoping import require_account_id
 from ante.core import clock
+from ante.core.fill_report import FillMismatchError, FillReport
 from ante.core.uncancelled import run_to_end
 from ante.eventbus.events import NotificationEvent
 from ante.trade.fill_outbox import make_fill_dedup_key
@@ -25,12 +26,15 @@ from ante.trade.models import TradeRecord, TradeStatus
 if TYPE_CHECKING:
     from datetime import datetime
 
-    from ante.broker.models import FillRow
     from ante.core.database import Database
     from ante.eventbus.bus import EventBus
     from ante.eventbus.events import OrderFilledEvent
     from ante.trade.fill_outbox import FillOutbox, FillOutboxPublisher
-    from ante.trade.order_tracker import OrderTracker, OrderTrackerRecord
+    from ante.trade.order_tracker import (
+        NumberedOrder,
+        OrderTracker,
+        OrderTrackerRecord,
+    )
     from ante.trade.position import PositionHistory
 
 logger = logging.getLogger(__name__)
@@ -80,20 +84,11 @@ class FillApplier:
         self._lock = asyncio.Lock()
         self._told_overlaps: set[str] = set()
 
-    async def apply_cumulative(
-        self,
-        *,
-        account_id: str,
-        broker_order_id: str,
-        observed_cumulative: float,
-        avg_price: float,
-        submitted_date: str,
-        row: FillRow | None = None,
-    ) -> float:
+    async def apply_cumulative(self, *, account_id: str, report: FillReport) -> float:
         """관측 누적 체결량을 멱등 적용. 적용된 delta 를 반환 (no-op이면 0).
 
-        1. ``lookup_order_id`` 로 추적 주문 확인 — 없으면 ``row`` 의 원주문번호로 찾고,
-           그래도 없으면 무시(self/external 경계).
+        1. 번호와 날짜로 추적 주문 확인 — 없으면 원주문번호로 찾고, 그래도 없으면
+           무시(self/external 경계). 주문과 다른 통보는 ``FillMismatchError`` 다.
         2. 단일 트랜잭션: CAS advance → delta>0 이면 TradeRecord + position 적용 +
            OrderFilledEvent payload 를 outbox 에 INSERT(동일 원자 커밋).
         3. commit 이후 publisher 워커가 outbox 미발행분을 at-least-once 발행한다
@@ -104,34 +99,40 @@ class FillApplier:
         )
 
         async with self._lock:
-            order_id = await self._tracker.lookup_order_id(
-                validated, broker_order_id, submitted_date
+            found = await self._tracker.order_by_number(
+                validated, report.number, report.date
             )
-            seen = _Seen(submitted_date, row.quantity if row is not None else 0.0)
-            if order_id is None and row is not None:
-                order_id, seen.adopted = await self._trace(
-                    validated, row, submitted_date
+            seen = _Seen(report.date, report.quantity or 0.0)
+            if found is None:
+                found, seen.adopted = await self.trace(
+                    validated, report.chain, report.date, report.symbol, report.side
                 )
-            if order_id is None:
+            if found is None:
                 logger.debug(
                     "추적되지 않는 체결 무시: account=%s odno=%s date=%s",
                     validated,
-                    broker_order_id,
-                    submitted_date,
+                    report.number,
+                    report.date,
                 )
                 return 0.0
 
+            order_id = found.record.order_id
             record = await self._tracker.get(order_id)
             if record is None:
                 return 0.0
+            reason = report.misfit(
+                record.symbol, record.side, record.ordered_qty, revised=found.revised
+            )
+            if reason is not None:
+                raise FillMismatchError(order_id, reason)
 
             delta = await run_to_end(
                 self._apply_whole(
                     record=record,
                     order_id=order_id,
-                    broker_order_id=broker_order_id,
-                    observed_cumulative=observed_cumulative,
-                    avg_price=avg_price,
+                    broker_order_id=report.number,
+                    observed_cumulative=report.cumulative,
+                    avg_price=report.price,
                     account_id=validated,
                     seen=seen,
                 )
@@ -148,21 +149,24 @@ class FillApplier:
             self._tracker.mirror_adopted(order_id)
         return delta
 
-    async def _trace(
-        self, account_id: str, row: FillRow, date: str
-    ) -> tuple[str | None, list[str]]:
+    async def trace(
+        self,
+        account_id: str,
+        chain: Sequence[str],
+        date: str,
+        symbol: str | None,
+        side: str | None,
+    ) -> tuple[NumberedOrder | None, list[str]]:
         """원주문번호를 따라가 닿은 우리 지정가 주문과, 붙일 번호(앞의 것부터)."""
-        for at, number in enumerate(row.chain[1:], 1):
-            order_id = await self._tracker.lookup_order_id(account_id, number, date)
-            if order_id is None:
+        for at, number in enumerate(chain[1:], 1):
+            found = await self._tracker.order_by_number(account_id, number, date)
+            if found is None:
                 continue
-            record = await self._tracker.get(order_id)
-            if record is None or record.order_type != "limit":
-                return None, []
+            record = found.record
             same = (record.symbol, record.side, record.submitted_date)
-            if same != (row.symbol, row.side, date):
+            if record.order_type != "limit" or same != (symbol, side, date):
                 return None, []
-            return order_id, list(reversed(row.chain[:at]))
+            return replace(found, revised=True), list(reversed(chain[:at]))
         return None, []
 
     async def _apply_locked(

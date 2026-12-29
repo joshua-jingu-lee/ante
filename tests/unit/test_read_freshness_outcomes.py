@@ -35,6 +35,7 @@ from ante.trade.performance import PerformanceTracker
 from ante.trade.position import PositionHistory
 from ante.trade.recorder import TradeRecorder
 from ante.treasury import Treasury
+from tests.unit._fill_reports import apply_fill
 from tests.unit.test_bot_delete_pending_submit import FOLLOW, SIDES, SubmitRig
 from tests.unit.test_bot_delete_refund_stall import BALANCE, BUDGET
 from tests.unit.test_bot_manager_supervised import ACCT, BOT, Calls, fill
@@ -116,7 +117,8 @@ async def test_two_fills_in_a_row_are_both_in_the_position(
     applier, positions = await _applier(db)
 
     async def apply(broker_order_id: str) -> float:
-        return await applier.apply_cumulative(
+        return await apply_fill(
+            applier,
             account_id=ACCT,
             broker_order_id=broker_order_id,
             observed_cumulative=10,

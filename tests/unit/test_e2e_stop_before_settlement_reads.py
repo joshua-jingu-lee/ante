@@ -60,6 +60,7 @@ from tests.unit._budget_overlap_rig import (
     signal,
     within,
 )
+from tests.unit._fill_reports import apply_fill
 from tests.unit._readiness_gate_helpers import make_account, ready_registry
 
 RUNTIME = {
@@ -273,7 +274,8 @@ class FakeDaemon:
                 amount + amount * s.treasury.buy_commission_rate,
             )
             await s.bus.publish(OrderSubmittedEvent(**order, broker_order_id="B1"))
-            applied = await s.applier.apply_cumulative(
+            applied = await apply_fill(
+                s.applier,
                 account_id=cell.account_id,
                 broker_order_id="B1",
                 observed_cumulative=filled,

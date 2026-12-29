@@ -29,6 +29,7 @@ from ante.broker.mock import MockBrokerAdapter
 from ante.config import Config, DynamicConfigService
 from ante.core import clock
 from ante.core.database import Database
+from ante.core.fill_report import FillReport
 from ante.eventbus import EventBus
 from ante.eventbus.events import (
     NotificationEvent,
@@ -41,7 +42,7 @@ from ante.eventbus.events import (
 from ante.gateway import APIGateway
 from ante.gateway.rate_limiter import RateLimitConfig
 from ante.instrument import InstrumentService
-from ante.trade.order_tracker import OrderTracker, OrderTrackerRecord
+from ante.trade.order_tracker import NumberedOrder, OrderTracker, OrderTrackerRecord
 from tests.unit._account_day import ACCT, BOT, SEOUL, STRATEGY, account, load, store
 
 # ── 고치기 전의 산식 ──
@@ -378,6 +379,9 @@ class NoRows(OrderTracker):
         self.since.append(terminal_since)
         return []
 
+    async def orders_by_number(self, account_id: str, number: str) -> Any:
+        return []
+
     async def expire_stale(self, account_id: str, before_date: str) -> int:
         self.before.append(before_date)
         return 0
@@ -411,8 +415,20 @@ class Polled:
         self.asked.append((from_date, to_date))
         return self.rows
 
-    async def apply_cumulative(self, *, submitted_date: str, **_: Any) -> float:
-        self.applied.append(submitted_date)
+    async def trace(self, account: str, chain: Any, date: str, *_: Any) -> Any:
+        """모르는 번호의 행이 모두 그 날의 지정가 주문에 닿는다."""
+        order: Any = SimpleNamespace(
+            order_id="o",
+            symbol="000001",
+            side="buy",
+            order_type="limit",
+            ordered_qty=10.0,
+            is_whole=lambda _: False,
+        )
+        return NumberedOrder(order, date, True), []
+
+    async def apply_cumulative(self, *, report: FillReport, **_: Any) -> float:
+        self.applied.append(report.date)
         return 0.0
 
     def suspects(self, poll: Any) -> list[Any]:

@@ -9,9 +9,10 @@ from typing import Any
 
 import pytest
 
-from ante.broker.models import FillRow
 from ante.core import clock
 from ante.eventbus.events import OrderCancelledEvent
+from ante.trade.order_tracker import NumberedOrder
+from tests.unit._fill_reports import apply_fill
 from tests.unit._revised_rig import Applied, Revised, fresh, lost, revised
 from tests.unit._stop_limit_rig import (
     LIMIT,
@@ -157,13 +158,17 @@ async def test_a_number_of_another_order_is_not_attached(hands: Hands) -> None:
     """사슬의 가운데가 다른 주문의 것이면 그 주문의 체결로 본다."""
     at = await revised(hands)
     first = await at.submit()
-    applied = await at.desk.applier.apply_cumulative(
+    applied = await apply_fill(
+        at.desk.applier,
         account_id="acc",
         broker_order_id=first,
         observed_cumulative=2.0,
         avg_price=LIMIT,
         submitted_date="20261229",
-        row=FillRow(LOT, SYMBOL, "buy", (first, "없는 번호")),
+        quantity=LOT,
+        symbol=SYMBOL,
+        side="buy",
+        chain=(first, "없는 번호"),
     )
     assert applied == 2.0
     assert await at.numbers() == []
@@ -179,16 +184,21 @@ async def test_a_number_taken_in_between_is_not_attached(hands: Hands) -> None:
     applier: Any = at.desk.applier
 
     async def traced(*_: Any) -> Any:
-        return mine, [other]
+        found = NumberedOrder(await at.record(), "20261229", True)
+        return found, [other]
 
-    applier._trace = traced
-    applied = await applier.apply_cumulative(
+    applier.trace = traced
+    applied = await apply_fill(
+        applier,
         account_id="acc",
         broker_order_id="아직 모르는 번호",
         observed_cumulative=2.0,
         avg_price=LIMIT,
         submitted_date="20261229",
-        row=FillRow(LOT, SYMBOL, "buy", ("아직 모르는 번호",)),
+        quantity=LOT,
+        symbol=SYMBOL,
+        side="buy",
+        chain=("아직 모르는 번호",),
     )
     record = await at.record()
     assert (applied, record.recorded_filled_qty) == (0.0, 0.0)

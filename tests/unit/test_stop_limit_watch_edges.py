@@ -317,7 +317,7 @@ class Lookups:
 @pytest.mark.parametrize(
     ("kind", "row", "asked"),
     [
-        ("limit", LINKED, 0),
+        ("limit", stranger(), 0),
         ("stop_limit", stranger(ord_qty="11"), 0),
         ("stop_limit", own("0000000077", orgn_odno="1"), 0),
         ("stop_limit", stranger(), 2),
@@ -341,9 +341,11 @@ async def test_a_fill_of_an_order_read_at_the_start_reads_no_record(
     bench: Bench,
 ) -> None:
     await bench.order(side="buy")
-    late = await bench.order("0000000002", side="buy", order_type="limit")
+    late = await bench.order(
+        "0000000002", side="buy", order_type="limit", ordered_qty=11.0
+    )
     await bench.tracker.mark_terminal(late, OrderStatus.CANCELLED)
-    await bench.order("0000000003", side="buy", order_type="limit")
+    await bench.order("0000000003", side="buy", order_type="limit", ordered_qty=11.0)
     tracker: Any = Lookups(bench.tracker)
     bench.scheduler._tracker = tracker
     rows = [

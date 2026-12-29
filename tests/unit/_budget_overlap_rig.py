@@ -41,6 +41,7 @@ from ante.trade.position import PositionHistory
 from ante.trade.recorder import TradeRecorder
 from ante.treasury.manager import TreasuryManager
 from tests.e2e.judges import read_gaps
+from tests.unit._fill_reports import apply_fill
 from tests.unit._readiness_gate_helpers import make_account, ready_registry
 from tests.unit.test_bot_stop_cancels_orders import (
     FakeDataProvider,
@@ -396,7 +397,8 @@ class Stack:
     # ── 실전의 체결 ──
 
     async def fill(self, broker_order_id: str, cumulative: float, price: float) -> None:
-        await self.applier.apply_cumulative(
+        await apply_fill(
+            self.applier,
             account_id=ACCOUNT,
             broker_order_id=broker_order_id,
             observed_cumulative=cumulative,

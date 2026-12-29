@@ -4,23 +4,32 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta, tzinfo
-from typing import TYPE_CHECKING, Any
+from dataclasses import dataclass, field
+from datetime import UTC, date, timedelta, tzinfo
+from typing import TYPE_CHECKING
 
 from ante.broker.exceptions import APIError, CircuitOpenError, IncompleteListError
-from ante.broker.models import FillRow, traced_numbers
+from ante.broker.fill_rows import SeenRow, astray, judge, read_rows
 from ante.broker.stop_limit_watch import (
     HistoryRow,
     StopLimitWatch,
     WatchedPoll,
     notification,
 )
+from ante.broker.unfinished_lists import uncounted
+from ante.broker.unfit_fills import UnfitFills
 from ante.core import clock
 from ante.core.account_id import require_account_id
+from ante.core.fill_report import (
+    FillMismatchError,
+    FillReport,
+    PriceBasis,
+    UnfitFill,
+    known_amount,
+    order_number_key,
+)
 from ante.core.time import business_date, day_bounds
 from ante.core.time import business_date_kst as business_date_kst
 from ante.eventbus.events import NotificationEvent
@@ -30,7 +39,11 @@ if TYPE_CHECKING:
     from ante.eventbus.bus import EventBus
     from ante.instrument.service import InstrumentService
     from ante.trade.fill_applier import FillApplier
-    from ante.trade.order_tracker import OrderTracker, OrderTrackerRecord
+    from ante.trade.order_tracker import (
+        NumberedOrder,
+        OrderTracker,
+        OrderTrackerRecord,
+    )
     from ante.trade.service import TradeService
 
 logger = logging.getLogger(__name__)
@@ -52,28 +65,13 @@ _LOOP_BACKOFF_EXCEPTIONS: tuple[type[Exception], ...] = (
 )
 
 
-def _normalize_history_date(raw: str, zone: tzinfo) -> str:
-    """이력의 ``timestamp`` 를 ``YYYYMMDD`` 로. 여덟 자리는 그대로, 시각은 옮긴다."""
-    if re.fullmatch(r"\d{8}", raw):
-        return raw
-    try:
-        dt = datetime.fromisoformat(raw)
-    except ValueError:
-        return ""
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=UTC)
-    return business_date(dt, zone)
+@dataclass(slots=True)
+class _Sorted:
+    """조회 하나의 행을 분류한 것. ``undated`` 면 날짜를 정하지 못한 행이 있다."""
 
-
-def _originals_by_day(
-    history: list[dict[str, Any]], days: list[str]
-) -> dict[str, dict[str, str]]:
-    """날짜마다 주문번호에서 원주문번호로. 번호는 날을 넘으면 다시 쓰일 수 있다."""
-    found: dict[str, dict[str, str]] = {day: {} for day in days}
-    for at, item in enumerate(history):
-        original = str(item.get("original_order_id") or "")
-        found[days[at]][str(item.get("order_id", ""))] = original
-    return found
+    fit: list[tuple[NumberedOrder, FillReport]] = field(default_factory=list)
+    unfit: list[tuple[OrderTrackerRecord, UnfitFill]] = field(default_factory=list)
+    undated: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,6 +149,14 @@ class FillReconcileScheduler:
         self._stop_limit_watch = StopLimitWatch()
         self._unknown_polls: dict[str, int] = {}
         self._told_unknown: set[str] = set()
+        self._unfit = UnfitFills(
+            account_id,
+            eventbus,
+            self._symbol_label,
+            lambda bot_id: self._tracker.is_deleted_bot(bot_id),
+        )
+        self._strays: set[tuple[str, str]] = set()
+        self._asked_day = ""
 
     @property
     def account_id(self) -> str:
@@ -283,70 +289,58 @@ class FillReconcileScheduler:
                 consecutive_transient_failures = 0
 
     async def _poll_and_apply(self) -> int:
-        """open·감시(만료 전) → history 1콜 → fallback → 만료 → 스톱지정가의 감시."""
+        """폴 하나를 돌고, 성공하든 실패하든 보류와 해석 오류를 알린다."""
+        try:
+            return await self._poll()
+        finally:
+            await self._unfit.tell()
+
+    async def _poll(self) -> int:
+        """open·감시(만료 전) → history 1콜 → fallback → 만료 → 감시 → 보류된 날."""
+        started = clock.now(UTC)
         zone = self._tracker.day_zone(self._account_id)
-        today = business_date(clock.now(UTC), zone)
+        today = business_date(started, zone)
 
-        open_orders = await self._tracker.get_open_orders(self._account_id)
-        watch = await self._tracker.get_late_fill_watch(
-            self._account_id, self._late_fill_watch_since(today, zone)
-        )
-        if not open_orders and not self._fallback_verify and not watch:
-            await self._tell_stop_limits()
-            return 0
-
-        candidate_dates = [o.submitted_date for o in open_orders]
-        candidate_dates.extend(o.submitted_date for o in watch)
+        held = self._tracker.held_fills(self._account_id)
+        apart = {h.record.order_id for h in held if h.unfit.date < today}
+        everything = await self._tracker.get_open_orders(self._account_id)
+        open_orders = [o for o in everything if o.order_id not in apart]
+        watch = [
+            o
+            for o in await self._tracker.get_late_fill_watch(
+                self._account_id, self._late_fill_watch_since(today, zone)
+            )
+            if o.order_id not in apart
+        ]
+        candidate_dates = [o.submitted_date for o in [*open_orders, *watch]]
         candidate_dates.extend(e.submitted_date for e in self._fallback_verify.values())
+        candidate_dates.extend(h.unfit.date for h in held if h.unfit.date >= today)
+        if not candidate_dates:
+            await self._tell_stop_limits()
+            applied = await self._ask_held_day(today, zone)
+            self._unfit.looked(self._tracker.held_fills(self._account_id))
+            return applied
         from_date = min(candidate_dates)
-        to_date = today
 
         await self._ask_numbers(open_orders)
         incomplete: IncompleteListError | None = None
         try:
             history = await self._broker.get_order_history(
-                from_date=from_date, to_date=to_date
+                from_date=from_date, to_date=today
             )
+            rows = read_rows(history, from_date, today, zone)
         except IncompleteListError as exc:
             incomplete = exc
-            history = exc.received
-        history_complete = incomplete is None
+            rows = read_rows(exc.received, from_date, today, zone)
+        except ValueError:
+            self._unfit.unreadable()
+            raise
+        else:
+            self._unfit.readable()
 
-        applied = 0
-        filled: list[tuple[str, str]] = []
-        days = [
-            _normalize_history_date(str(item.get("timestamp", "")), zone) or to_date
-            for item in history
-        ]
-        originals = _originals_by_day(history, days)
-        for at, item in enumerate(history):
-            item_date = days[at]
-            broker_order_id = str(item.get("order_id", ""))
-            cumulative = float(item.get("filled_quantity") or 0.0)
-            if not broker_order_id or cumulative <= 0:
-                continue
-            avg_price = float(item.get("price") or 0.0)
-            await self._verify_fallback_against_ccld(
-                broker_order_id=broker_order_id,
-                observed_cumulative=cumulative,
-                item_date=item_date,
-            )
-            delta = await self._applier.apply_cumulative(
-                account_id=self._account_id,
-                broker_order_id=broker_order_id,
-                observed_cumulative=cumulative,
-                avg_price=avg_price,
-                submitted_date=item_date,
-                row=FillRow(
-                    quantity=float(item.get("quantity") or 0.0),
-                    symbol=str(item.get("symbol", "")),
-                    side=str(item.get("side", "")),
-                    chain=traced_numbers(broker_order_id, originals[item_date]),
-                ),
-            )
-            if delta > 0:
-                applied += 1
-                filled.append((broker_order_id, item_date))
+        watched = {o.order_id for o in watch}
+        applied, filled, undated = await self._take(rows, watched)
+        history_complete = incomplete is None and not undated
 
         if incomplete is None:
             try:
@@ -359,18 +353,158 @@ class FillReconcileScheduler:
             self._expire_stale_fallback_verify(before_date=today)
             self._last_success_poll_date = today
         await self._watch_stop_limits(
-            history,
+            [row for row in rows if row.date],
             open_orders,
             watch,
             filled,
             from_date=from_date,
-            today=today,
-            zone=zone,
             complete=history_complete,
         )
+        if incomplete is None:
+            applied += await self._ask_held_day(today, zone, whole=from_date == today)
+        self._unfit.looked(self._tracker.held_fills(self._account_id))
         if incomplete is not None:
             raise incomplete
         return applied
+
+    async def _take(
+        self, rows: list[SeenRow], watched: set[str]
+    ) -> tuple[int, list[tuple[str, str]], bool]:
+        """행을 분류하고 보류를 걸고 푼 뒤 반영한다. 끝은 날짜를 모르는 행의 유무다."""
+        found = await self._sort(rows, watched)
+        whole = {
+            owner.record.order_id
+            for owner, report in found.fit
+            if not owner.revised and owner.record.is_whole(report.cumulative)
+        }
+        blocked = set()
+        for record, unfit in found.unfit:
+            if record.order_id not in whole and await self._hold(record, unfit):
+                blocked.add((record.order_id, unfit.key))
+        self._let_go(rows, found, whole, blocked)
+        for row in rows:
+            if row.filled:
+                await self._verify_fallback_against_ccld(
+                    broker_order_id=row.number,
+                    observed_cumulative=row.filled,
+                    item_date=row.date,
+                )
+        filled = []
+        for owner, report in found.fit:
+            try:
+                delta = await self._applier.apply_cumulative(
+                    account_id=self._account_id, report=report
+                )
+            except FillMismatchError as exc:
+                unfit = UnfitFill(report.number, report.date, exc.reason, filled=True)
+                await self._hold(owner.record, unfit)
+                continue
+            if delta > 0:
+                filled.append((report.number, report.date))
+                ordered = owner.record.ordered_qty
+                self._unfit.doubted(
+                    owner.record, report.unsure(ordered, revised=owner.revised)
+                )
+        return len(filled), filled, found.undated
+
+    async def _sort(self, rows: list[SeenRow], watched: set[str]) -> _Sorted:
+        """체결이 있거나 모르는 행의 주인을 찾아 반영할 것과 보류할 것으로 가른다."""
+        found = _Sorted()
+        given = {(row.key, row.date) for row in rows}
+        for row in rows:
+            if row.filled == 0:
+                continue
+            owners = await self._tracker.orders_by_number(self._account_id, row.number)
+            if not row.date:
+                found.undated = True
+                found.unfit += [
+                    (o.record, UnfitFill(row.number, o.date, "날짜를 모른다", False))
+                    for o in owners
+                    if o.record.is_open or o.record.order_id in watched
+                ]
+                continue
+            owner = next((o for o in owners if o.date == row.date), None)
+            if owner is None:
+                owner, _ = await self._applier.trace(
+                    self._account_id, row.chain, row.date, row.symbol, row.side
+                )
+            if owner is not None:
+                answer = judge(row, owner)
+                if isinstance(answer, FillReport):
+                    found.fit.append((owner, answer))
+                else:
+                    found.unfit.append((owner.record, answer))
+            elif stray := astray(row, owners, given):
+                reason = "번호의 날짜와 다른 날의 행이다"
+                unfit = UnfitFill(row.number, stray.date, reason, filled=False)
+                found.unfit.append((stray.record, unfit))
+            elif owners and (row.key, row.date) not in self._strays:
+                self._strays.add((row.key, row.date))
+                logger.warning(
+                    "다른 날의 주문의 체결 행을 무시한다: account=%s odno=%s date=%s",
+                    self._account_id,
+                    row.number,
+                    row.date,
+                )
+        return found
+
+    async def _hold(self, record: OrderTrackerRecord, unfit: UnfitFill) -> bool:
+        """통보를 보류한다. 전량 체결된 주문과 지운 봇의 주문에는 걸지 않는다."""
+        if record.status == "filled" or record.is_whole(record.recorded_filled_qty):
+            return False
+        if await self._tracker.is_deleted_bot(record.bot_id):
+            return False
+        self._tracker.hold_fill(record, unfit)
+        logger.warning(
+            "체결의 통보를 보류한다: account=%s order=%s odno=%s date=%s — %s",
+            self._account_id,
+            record.order_id,
+            unfit.number,
+            unfit.date,
+            unfit.reason,
+        )
+        return True
+
+    def _let_go(
+        self,
+        rows: list[SeenRow],
+        found: _Sorted,
+        whole: set[str],
+        blocked: set[tuple[str, str]],
+    ) -> None:
+        """이 조회의 행이 푸는 보류를 푼다. 행이 사라진 것으로는 풀지 않는다."""
+        fit = {(o.record.order_id, order_number_key(r.number)) for o, r in found.fit}
+        empty = {(row.key, row.date) for row in rows if row.filled == 0}
+        for held in self._tracker.held_fills(self._account_id):
+            order_id, key = held.record.order_id, held.unfit.key
+            answered = (order_id, key) in fit or (
+                not held.unfit.filled and (key, held.unfit.date) in empty
+            )
+            if order_id in whole or (answered and (order_id, key) not in blocked):
+                self._tracker.release_fill(order_id, key)
+
+    async def _ask_held_day(
+        self, today: str, zone: tzinfo, *, whole: bool = True
+    ) -> int:
+        """보류된 날 하나를 따로 묻는다. ``whole`` 이면 오늘은 본 조회가 이미 물었다."""
+        held = self._tracker.held_fills(self._account_id)
+        days = sorted({h.unfit.date for h in held if not whole or h.unfit.date < today})
+        if not days:
+            return 0
+        day = next((d for d in days if d > self._asked_day), days[0])
+        self._asked_day = day
+        with self._logging_watch_failure("보류된 날의 체결 내역의 조회 실패"):
+            try:
+                with uncounted():
+                    history = await self._broker.get_order_history(
+                        from_date=day, to_date=day
+                    )
+            except IncompleteListError as exc:
+                logger.warning("보류된 날의 체결 내역이 끝까지 오지 않음: %s", exc)
+                history = exc.received
+            applied, _, _ = await self._take(read_rows(history, day, day, zone), set())
+            return applied
+        return 0
 
     async def _ask_numbers(self, open_orders: list[OrderTrackerRecord]) -> None:
         """번호를 모르는 오늘의 주문이 있으면 증권사에 한 번 묻는다. 실패는 로그만."""
@@ -428,14 +562,12 @@ class FillReconcileScheduler:
 
     async def _watch_stop_limits(
         self,
-        history: list[dict[str, Any]],
+        rows: list[SeenRow],
         open_orders: list[OrderTrackerRecord],
         late_orders: list[OrderTrackerRecord],
         filled: list[tuple[str, str]],
         *,
         from_date: str,
-        today: str,
-        zone: tzinfo,
         complete: bool,
     ) -> None:
         """스톱지정가의 감시를 판정하고 알린다(spec 18 §6.4)."""
@@ -453,12 +585,8 @@ class FillReconcileScheduler:
                 open_orders=opened,
                 late_orders=late,
                 rows=[
-                    HistoryRow.from_item(
-                        item,
-                        _normalize_history_date(str(item.get("timestamp", "")), zone)
-                        or today,
-                    )
-                    for item in (history if opened or late else [])
+                    HistoryRow.from_item(row.item, row.date)
+                    for row in (rows if opened or late else [])
                 ],
                 complete=complete,
             )
@@ -487,11 +615,11 @@ class FillReconcileScheduler:
         self, filled: list[tuple[str, str]], read: list[OrderTrackerRecord]
     ) -> list[OrderTrackerRecord]:
         """폴이 시작한 뒤에 적혔고 이 폴에서 체결이 반영된 주문."""
-        known = {(o.broker_order_id, o.submitted_date) for o in read}
+        known = {(order_number_key(o.broker_order_id), o.submitted_date) for o in read}
         records = [
             await self._tracker.find_by_broker_order(self._account_id, number, date)
             for number, date in filled
-            if (number, date) not in known
+            if (order_number_key(number), date) not in known
         ]
         ids = {o.order_id for o in read}
         return [r for r in records if r is not None and r.order_id not in ids]
@@ -537,7 +665,8 @@ class FillReconcileScheduler:
         item_date: str,
     ) -> None:
         """fallback 적용 주문의 ccld 절대 누적을 검증해 over-attribution 을 surface."""
-        entry = self._fallback_verify.get(broker_order_id)
+        key = order_number_key(broker_order_id)
+        entry = self._fallback_verify.get(key)
         if entry is None:
             return
         if entry.submitted_date != item_date:
@@ -550,7 +679,7 @@ class FillReconcileScheduler:
                 observed_cumulative=observed_cumulative,
                 submitted_date=entry.submitted_date,
             )
-        self._fallback_verify.pop(broker_order_id, None)
+        self._fallback_verify.pop(key, None)
 
     async def _emit_late_ccld_alert(
         self,
@@ -638,6 +767,8 @@ class FillReconcileScheduler:
             for o in open_orders
             if o.side == "buy" and o.recorded_filled_qty == 0 and o.ordered_qty > 0
         ]
+        held = {h.record.order_id for h in self._tracker.held_fills(self._account_id)}
+        unrecovered_buys = [o for o in unrecovered_buys if o.order_id not in held]
         if not unrecovered_buys:
             return 0
 
@@ -695,17 +826,27 @@ class FillReconcileScheduler:
                 )
                 continue
             avg_price = avg_price_by_symbol.get(symbol, order.avg_fill_price)
+            number, day = order.broker_order_id, order.submitted_date
+            if known_amount(avg_price) is None:
+                reason = "잔고의 평균가를 모른다"
+                await self._hold(order, UnfitFill(number, day, reason, filled=True))
+                continue
             delta = await self._applier.apply_cumulative(
                 account_id=self._account_id,
-                broker_order_id=order.broker_order_id,
-                observed_cumulative=order.ordered_qty,
-                avg_price=avg_price,
-                submitted_date=order.submitted_date,
-                row=FillRow(quantity=order.ordered_qty),
+                report=FillReport(
+                    number=number,
+                    date=day,
+                    cumulative=order.ordered_qty,
+                    price=avg_price,
+                    basis=PriceBasis.FILLED,
+                    symbol=order.symbol,
+                    side=order.side,
+                    quantity=order.ordered_qty,
+                ),
             )
             if delta > 0:
                 applied += 1
-                self._fallback_verify[order.broker_order_id] = _FallbackVerifyEntry(
+                self._fallback_verify[order_number_key(number)] = _FallbackVerifyEntry(
                     recorded=order.ordered_qty,
                     submitted_date=order.submitted_date,
                 )

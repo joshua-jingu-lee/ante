@@ -131,8 +131,8 @@ async def _check(
 def _no_day_question(poller: Any) -> None:
     """지난 날의 보류를 따로 묻지 않게 한다(답이 정해지기 앞을 보려고)."""
 
-    async def nothing(*_: Any, **__: Any) -> None:
-        return None
+    async def nothing(*_: Any, **__: Any) -> int:
+        return 0
 
     poller._ask_held_day = nothing
 

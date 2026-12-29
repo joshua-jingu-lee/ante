@@ -8,6 +8,7 @@ import logging
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import TYPE_CHECKING
 
 from ante.core.notice_interval import NoticeInterval
@@ -20,6 +21,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _REPEATED = 3
+NAMELESS_FILLS = "order-history-nameless"
+"주문번호가 없는 체결의 행이 있는 체결 내역을 세는 이름."
+_uncounted: ContextVar[bool] = ContextVar("uncounted_lists", default=False)
 
 _HOLDINGS_EFFECT = (
     "대사가 쉬고 보유의 시세와 평가가 온전하지 않습니다. "
@@ -36,6 +40,10 @@ _MISMATCH_EFFECT = (
     "증권사 앱에서 주문과 체결을 확인하세요."
 )
 
+_NAMELESS_EFFECT = (
+    "누구의 체결인지 몰라 반영하지 않습니다. 증권사 앱에서 체결을 확인하세요."
+)
+
 _OTHER = "증권사 앱에서 같은 목록을 확인하세요."
 
 _QUERIES = {
@@ -49,12 +57,32 @@ _QUERIES = {
         _MISMATCH_EFFECT,
         "order-history",
     ),
+    NAMELESS_FILLS: ("주문번호 없는 체결", _NAMELESS_EFFECT, "order-history"),
     "open-orders-mismatch": (
         "미체결의 맞지 않는 주문",
         _MISMATCH_EFFECT,
         "order-history",
     ),
 }
+
+
+@contextmanager
+def logged(what: str, account_id: str) -> Iterator[None]:
+    """알림의 실패를 로그로만 남긴다. 조회와 폴의 결과를 바꾸지 않는다."""
+    try:
+        yield
+    except Exception:
+        logger.exception("%s 실패: account=%s", what, account_id)
+
+
+@contextmanager
+def uncounted() -> Iterator[None]:
+    """이 안의 조회는 이어진 횟수를 올리지도 지우지도 않는다."""
+    token = _uncounted.set(True)
+    try:
+        yield
+    finally:
+        _uncounted.reset(token)
 
 
 def _described(query: str) -> tuple[str, str, str]:
@@ -84,6 +112,8 @@ class UnfinishedLists:
 
     async def unfinished(self, error: IncompleteListError) -> None:
         """끝까지 오지 않은 조회를 세고, 세 번 이어졌으면 알린다."""
+        if _uncounted.get():
+            return
         self._failures[error.query] += 1
         if self._failures[error.query] >= _REPEATED:
             await self.tell(error)
@@ -92,7 +122,10 @@ class UnfinishedLists:
         """횟수를 보지 않고 알린다. 간격 안에 알린 조회면 알리지 않는다."""
         query = error.query
         interval = self._intervals.setdefault(query, NoticeInterval())
-        with self._logging_failure(), interval.claim((query,)) as due:
+        with (
+            logged("조회의 알림", self._account_id),
+            interval.claim((query,)) as due,
+        ):
             if due:
                 notice = self._problem(error)
                 logger.error("%s\n%s", notice.title, notice.message)
@@ -107,6 +140,8 @@ class UnfinishedLists:
 
     async def all_finished(self, query: str) -> None:
         """모두 끝까지 온 조회의 셈을 지우고, 알린 조회였으면 회복을 알린다."""
+        if _uncounted.get():
+            return
         self._failures.pop(query, None)
         self._intervals.pop(query, None)
         if query not in self._told:
@@ -114,7 +149,7 @@ class UnfinishedLists:
         self._told.discard(query)
         published = False
         try:
-            with self._logging_failure():
+            with logged("조회의 알림", self._account_id):
                 notice = self._recovery(query)
                 logger.info("%s\n%s", notice.title, notice.message)
                 if self._eventbus is not None:
@@ -123,14 +158,6 @@ class UnfinishedLists:
         finally:
             if not published:
                 self._told.add(query)
-
-    @contextmanager
-    def _logging_failure(self) -> Iterator[None]:
-        """알림의 실패를 로그로만 남긴다. 조회의 결과를 바꾸지 않는다."""
-        try:
-            yield
-        except Exception:
-            logger.exception("목록 조회의 알림 실패: account=%s", self._account_id)
 
     def _problem(self, error: IncompleteListError) -> NotificationEvent:
         name, effect, command = _described(error.query)

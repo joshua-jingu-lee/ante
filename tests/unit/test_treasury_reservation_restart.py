@@ -1012,9 +1012,9 @@ def reclaim_logs(caplog: pytest.LogCaptureFixture) -> list[str]:
 
 def test_expired_order_status_matches_tracker() -> None:
     from ante.trade.order_tracker import OrderStatus
-    from ante.treasury.treasury import _EXPIRED_ORDER_STATUS
+    from ante.treasury.treasury import _RECLAIMED_ORDER_STATUSES
 
-    assert _EXPIRED_ORDER_STATUS == OrderStatus.EXPIRED
+    assert _RECLAIMED_ORDER_STATUSES == {OrderStatus.EXPIRED, OrderStatus.CANCELLED}
 
 
 async def test_restart_releases_expired_reservation(db: Database) -> None:
@@ -1096,7 +1096,7 @@ async def _arrange_control(node: Node, case: str) -> float:
 
 @pytest.mark.parametrize(
     "case",
-    ["open", "untracked", "cancelled", "filled", "other_account"],
+    ["open", "untracked", "filled", "other_account"],
 )
 async def test_reclaim_keeps_reservation_not_expired_here(
     db: Database, case: str, caplog: pytest.LogCaptureFixture
@@ -1115,6 +1115,18 @@ async def test_reclaim_keeps_reservation_not_expired_here(
     assert await stored(db) == {ORDER: kept}
     assert budget_of(node).reserved == pytest.approx(kept)
     assert reclaim_logs(caplog) == []
+
+
+async def test_reclaim_frees_the_reservation_left_on_a_cancelled_order(
+    db: Database,
+) -> None:
+    """취소의 해제가 남긴 예약도 회수가 푼다(#3903 — 보류가 체결 0으로 풀린 주문)."""
+    node = await funded(db)
+    await _arrange_control(node, "cancelled")
+    node = await boot(db)
+    await sync_rounds(node, SyncBroker())
+    assert node.treasury.get_reservations(BOT) == {}
+    assert await stored(db) == {}
 
 
 PARTIAL_QTY = 100

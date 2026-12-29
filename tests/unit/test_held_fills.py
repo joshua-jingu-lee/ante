@@ -1,0 +1,290 @@
+"""보류된 체결의 예약과 그 끝 (#3903, 스펙 18 5.4절, V3와 V10).
+
+예약은 만료, 취소, 봇의 정지, 계좌의 정지, 만료의 회수, 재기동으로 풀리지 않고, 뒤에
+온전한 행이 오면 끝의 예산과 보유가 처음부터 온전했던 때와 같다. 봇의 삭제가 끝낸다.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from datetime import UTC, date
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from ante.broker.exceptions import APIError
+from ante.broker.fill_scheduler import business_date_kst
+from ante.core import clock
+from tests.unit._revised_rig import Revised, fresh, revised
+from tests.unit._stop_limit_rig import (
+    ACCOUNT,
+    BOT,
+    SYMBOL,
+    Desk,
+    Hands,
+    hands,
+    signal,
+    within,
+)
+from tests.unit._unfit_rig import DAY, FREED, HELD, PRICE, place, polled, seen, unpriced
+
+__all__ = ["hands"]
+
+RESERVED = 10_001.5
+CASH = 1_000_000.0
+type Act = Callable[[Revised, Hands], Awaitable[None]]
+
+
+async def _nothing(at: Revised, _: Hands) -> None:
+    """폴만 이어진다."""
+
+
+async def _cancel(at: Revised, _: Hands) -> None:
+    await at.cancel()
+
+
+async def _stop(at: Revised, _: Hands) -> None:
+    await at.desk.stop()
+
+
+async def _suspend(at: Revised, _: Hands) -> None:
+    await at.desk.suspend()
+
+
+async def _expire(at: Revised, hands: Hands) -> None:
+    hands.clock.advance(DAY)
+    for _ in range(3):
+        await at.poll()
+
+
+async def _reclaim(at: Revised, hands: Hands) -> None:
+    await at.cancel()
+    await at.desk.treasury._release_expired_reservations()
+
+
+async def _reboot(at: Revised, hands: Hands) -> None:
+    at.desk = await hands.reboot()
+
+
+ACTS: dict[str, Act] = {
+    "폴만": _nothing,
+    "취소": _cancel,
+    "봇의 정지": _stop,
+    "계좌의 정지": _suspend,
+    "만료의 때": _expire,
+    "취소와 회수": _reclaim,
+    "재기동": _reboot,
+}
+
+
+async def _held(hands: Hands, kind: str = "limit") -> tuple[Revised, dict[str, Any]]:
+    """체결 수량을 읽지 못한 4주의 체결로 보류된 매수."""
+    at = await revised(hands)
+    row = await place(at, kind)
+    at.exchange.fill(4.0, PRICE)
+    row["tot_ccld_qty"] = ""
+    await at.poll()
+    assert [h.unfit.reason for h in at.desk.tracker.held_fills(ACCOUNT)] == [
+        "체결 수량을 모른다"
+    ]
+    return at, row
+
+
+@pytest.mark.parametrize("name", ACTS)
+async def test_the_reservation_stays_until_a_whole_row(hands: Hands, name: str) -> None:
+    at, row = await _held(hands)
+    await ACTS[name](at, hands)
+    assert at.desk.reserved() == {at.order_id: RESERVED}
+    await at.poll()
+    assert at.desk.reserved() == {at.order_id: RESERVED}
+
+    row["tot_ccld_qty"] = "4"
+    await at.poll()
+    await at.poll()
+    assert at.desk.tracker.held_fills(ACCOUNT) == []
+    await at.desk.treasury._release_expired_reservations()
+    end = await seen(at)
+    assert end["trades"] == [[4.0, PRICE]] and end["holding"][0] == 4.0
+    left = {} if end["status"] in ("cancelled", "expired") else RESERVED - 4 * PRICE
+    assert end["reserved"] == pytest.approx(left or 0.0)
+    assert end["available"] == pytest.approx(CASH - 4 * PRICE - (left or 0.0))
+
+
+@pytest.mark.parametrize("name", ["취소", "봇의 정지", "만료의 때"])
+async def test_a_row_without_a_fill_frees_all_of_it(hands: Hands, name: str) -> None:
+    """체결을 보지 못한 보류는 체결 0의 행이 풀고, 남은 예약은 회수가 푼다."""
+    at, row = await _held(hands)
+    await ACTS[name](at, hands)
+    row["tot_ccld_qty"], row["tot_ccld_amt"] = "0", "0"
+    await at.poll()
+    await at.poll()
+    await at.desk.treasury._release_expired_reservations()
+    assert (await seen(at))["available"] == CASH
+
+
+async def test_a_seen_fill_is_not_freed_by_an_empty_row(hands: Hands) -> None:
+    at = await revised(hands)
+    row = await place(at, "market")
+    at.exchange.fill(4.0, PRICE)
+    unpriced()(row)
+    await at.poll()
+    row["tot_ccld_qty"] = "0"
+    await at.poll()
+    assert len(at.desk.tracker.held_fills(ACCOUNT)) == 1
+    del at.exchange.orders[row["odno"]]
+    await at.poll()
+    assert len(at.desk.tracker.held_fills(ACCOUNT)) == 1
+
+
+async def test_days_of_a_hold_do_not_touch_the_others(
+    tmp_path: Path, hands: Hands
+) -> None:
+    """나흘 이어진 보류에서 다른 주문의 만료와 회수와 본 조회의 기간이 그대로다."""
+    ends = []
+    for held in (False, True):
+        async with fresh(tmp_path / f"{held}.db", hands) as at:
+            row = await place(at, "limit")
+            at.exchange.fill(4.0, PRICE)
+            if held:
+                row["tot_ccld_qty"] = ""
+            await at.poll()
+            desk, days = at.desk, []
+            spans = _spans(desk)
+            for n in range(4):
+                name = f"other-{n}"
+                assert await desk.treasury.reserve_for_order(BOT, name, 1_000.0)
+                await desk.tracker.open(
+                    order_id=name,
+                    account_id=ACCOUNT,
+                    bot_id=BOT,
+                    strategy_id="s1",
+                    broker_order_id=f"9{n}",
+                    symbol=SYMBOL,
+                    side="buy",
+                    order_type="limit",
+                    ordered_qty=1.0,
+                    submitted_date=business_date_kst(clock.now(UTC)),
+                )
+                hands.clock.advance(DAY)
+                await at.poll()
+                await desk.treasury._release_expired_reservations()
+                days.append(
+                    (spans[0], await desk.status(name), name in desk.reserved())
+                )
+                assert len(spans) == 1 + held
+                spans.clear()
+            ends.append(days[1:])
+            assert (at.order_id in desk.reserved()) is held
+    assert ends[0] == ends[1] == [(2, "expired", False)] * 3
+
+
+def _spans(desk: Desk) -> list[int]:
+    """이력의 조회마다 첫날과 끝날의 사이의 날의 수."""
+    real, spans = desk.broker.get_order_history, []
+
+    async def noted(from_date: str, to_date: str) -> Any:
+        first, last = date.fromisoformat(from_date), date.fromisoformat(to_date)
+        spans.append((last - first).days)
+        return await real(from_date=from_date, to_date=to_date)
+
+    desk.broker.get_order_history = noted
+    return spans
+
+
+async def test_a_failed_question_of_a_held_day_stops_nothing(hands: Hands) -> None:
+    at, _ = await _held(hands)
+    (other,) = await at.desk.give(signal("limit", quantity=1.0))
+    hands.clock.advance(DAY)
+    real = at.desk.broker.get_order_history
+    days: list[str] = []
+
+    async def half(from_date: str, to_date: str) -> Any:
+        if from_date == to_date and to_date < days[0]:
+            days.append(to_date)
+            raise APIError("down")
+        return await real(from_date=from_date, to_date=to_date)
+
+    record = await at.record()
+    days.append(str(int(record.submitted_date) + 1))
+    at.desk.broker.get_order_history = half
+    assert await polled(at) == ""
+    assert len(days) == 2 and await at.desk.status(other) == "expired"
+    assert at.desk.reserved().get(at.order_id) == RESERVED
+
+
+# ── 알림 ──
+
+
+async def test_the_notice_and_its_recovery(hands: Hands) -> None:
+    at, row = await _held(hands)
+    counts = []
+    for _ in range(4):
+        await at.poll()
+        counts.append(at.desk.titles().count(HELD))
+    assert counts == [0, 1, 1, 1]
+    hands.clock.advance(6 * 60 * 60.0 - 1)
+    await at.poll()
+    assert at.desk.titles().count(HELD) == 1
+    hands.clock.advance(1.0)
+    await at.poll()
+    assert at.desk.titles().count(HELD) == 2
+    row["tot_ccld_qty"] = "4"
+    await at.poll()
+    await at.poll()
+    assert at.desk.titles().count(FREED) == 1
+
+
+# ── 봇의 삭제 ──
+
+
+async def _delete(desk: Desk) -> None:
+    assert desk.manager is not None
+    await within(desk.manager.delete_bot(BOT))
+
+
+@pytest.mark.parametrize("state", ["지난 날의 열린 것", "취소된 것", "예약이 풀린 것"])
+async def test_a_delete_ends_the_hold(hands: Hands, state: str) -> None:
+    """미할당에 그 주문의 남은 예약이 없다. 예약이 먼저 풀렸으면 뺄 것이 없다."""
+    at = await revised(hands)
+    row = await place(at, "limit")
+    if state == "예약이 풀린 것":
+        await at.cancel()
+    at.exchange.fill(4.0, PRICE)
+    row["tot_ccld_qty"] = ""
+    await at.poll()
+    if state == "취소된 것":
+        await at.cancel()
+    elif state == "지난 날의 열린 것":
+        at.exchange.close()
+        hands.clock.advance(DAY)
+        await at.poll()
+    before = at.desk.treasury.unallocated
+    kept = 0.0 if state == "예약이 풀린 것" else RESERVED
+    await _delete(at.desk)
+    assert at.desk.treasury.unallocated == pytest.approx(before + CASH - kept)
+    assert at.desk.tracker.held_fills(ACCOUNT) == []
+    assert (await at.record()).status in ("cancelled", "expired")
+    at.desk.forget()
+    for _ in range(4):
+        await at.poll()
+    assert at.desk.tracker.held_fills(ACCOUNT) == []
+    assert [t for t in at.desk.titles() if t in (HELD, FREED)] == []
+
+    await at.desk.shut()
+    at.desk = Desk(hands.path, at.exchange)
+    hands.opened.append(at.desk)
+    await at.desk.open()
+    await at.poll()
+    assert at.desk.tracker.held_fills(ACCOUNT) == []
+    row["tot_ccld_qty"] = "4"
+    await at.poll()
+    assert (await seen(at))["trades"] == [[4.0, PRICE]]
+
+
+async def test_an_open_order_of_today_still_stops_the_delete(hands: Hands) -> None:
+    at, _ = await _held(hands)
+    at.exchange.cancels = [TimeoutError] * 40
+    with pytest.raises(Exception, match="삭제"):
+        await _delete(at.desk)
+    assert at.desk.reserved() == {at.order_id: RESERVED}
