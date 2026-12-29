@@ -339,7 +339,8 @@ class FillReconcileScheduler:
         nameless = incomplete is not None and incomplete.query == NAMELESS_FILLS
         self._unfit.readable(whole=incomplete is None or nameless)
         past = {o.order_id for o in open_orders if o.submitted_date < today}
-        self._halted = past if nameless else set()
+        if incomplete is None or nameless:
+            self._halted = past if nameless else set()
         watched = {o.order_id for o in watch}
         applied, filled, undated = await self._take(rows, watched)
         history_complete = incomplete is None and not undated

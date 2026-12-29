@@ -7,8 +7,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator, Mapping
-from contextlib import asynccontextmanager
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, timedelta
 from pathlib import Path
@@ -24,7 +23,14 @@ from ante.core import clock
 from ante.core.fill_report import UnfitFill
 from ante.eventbus.events import NotificationEvent
 from ante.trade.order_tracker import HeldFill
-from tests.unit._excuse_table import CELLS, fared
+from tests.unit._excuse_table import (
+    ALONE,
+    CELLS,
+    PAST,
+    WITH_HELD,
+    WITH_OPEN,
+    table,
+)
 from tests.unit._revised_rig import Revised, revised
 from tests.unit._stop_limit_rig import (
     ACCOUNT,
@@ -33,7 +39,6 @@ from tests.unit._stop_limit_rig import (
     _Answer,
     hands,
     signal,
-    within,
 )
 from tests.unit._unfinished_rig import NOTICE, register, services
 from tests.unit._unfit_rig import DAY, HELD, PRICE, UNREAD, place, polled
@@ -190,30 +195,43 @@ async def test_a_success_of_the_past_day_closes_a_half_open_breaker(
 
 
 BEFORE = Path(__file__).parents[1] / "fixtures" / "excuse_table_before.json"
-EXCUSED = {
-    "보류가 걸림 / 혼자 / 지난 날": HELD,
-    "보류가 걸림 / 보류된 것과 / 지난 날": HELD,
-    "다 체결됨 / 보류된 것과 / 지난 날": HELD,
-    "번호 없는 체결의 날 / 혼자 / 지난 날": UNREAD,
-    "번호 없는 체결의 날 / 보류된 것과 / 지난 날": UNREAD,
-    "번호 없는 체결의 날 / 그 날의 보통의 주문과 / 지난 날": UNREAD,
-}
-"고치기 전과 다른 칸과 그 칸의 알림. 그 날의 조회를 끝없이 하므로 적으면 계속 막힌다."
-NEVER_ASKED = "기동 뒤 못 본 날 / 혼자 / 지난 날"
+HELD_STATES = (
+    "보류가 걸림",
+    "보류, 끊긴 폴 뒤",
+    "보류, 다시 띄운 뒤",
+    "보류, 이틀째",
+    "보류된 채 취소됨",
+    "부분 체결 뒤 보류",
+    "앱 정정, 보류",
+    "보류, 자정을 지나는 폴",
+)
+NAMELESS_STATES = (
+    "번호 없는 체결의 날",
+    "번호 없음, 두 번 읽음",
+    "번호 없음, 끊긴 폴 뒤",
+    "번호 없음, 두 번 읽고 끊긴 뒤",
+    "번호 없음, 해석 오류 뒤",
+)
+SECOND_DAY = (
+    "번호 없음, 이틀째",
+    "번호 없음, 이틀째 끊긴 뒤",
+    "번호 없음, 이틀째 다시 띄운 뒤",
+)
+
+
+def _past(states: tuple[str, ...], *mixes: str) -> set[str]:
+    return {f"{state} / {mix} / {PAST}" for state in states for mix in mixes}
+
+
+EXCUSED = dict.fromkeys(
+    _past(HELD_STATES, ALONE, WITH_HELD) | _past(("다 체결됨",), WITH_HELD), HELD
+) | dict.fromkeys(_past(NAMELESS_STATES, ALONE, WITH_HELD, WITH_OPEN), UNREAD)
+"""고치기 전과 다른 칸과 그 칸의 알림. 고치기 전에는 막혔고 이제 주문이 나간다. 그 날의
+조회를 끝없이 하므로 적으면 계속 막힌다."""
+NEVER_ASKED = _past(("기동 뒤 못 본 날",), ALONE) | _past(
+    SECOND_DAY, ALONE, WITH_HELD, WITH_OPEN
+)
 "고치기 전에는 묻지 않던 칸. 이제 묻지만 차단기와 주문은 같고 알림이 난다."
-
-
-@asynccontextmanager
-async def fresh_hands(path: Path, hands: Hands) -> AsyncIterator[tuple[Revised, Hands]]:
-    """칸 하나의 새 DB와 증권사. 다시 띄우는 칸이 있어 그 틀도 준다."""
-    own = Hands(path)
-    own.clock = hands.clock
-    try:
-        yield await revised(own), own
-    finally:
-        for desk in reversed(own.opened):
-            if desk.db._writer is not None:
-                await within(desk.shut())
 
 
 async def test_only_the_excused_questions_differ_from_before(
@@ -222,15 +240,14 @@ async def test_only_the_excused_questions_differ_from_before(
     before = json.loads(BEFORE.read_text())
     assert before.keys() == set(CELLS)
     differ = {}
-    for i, cell in enumerate(CELLS):
-        async with fresh_hands(tmp_path / f"{i}.db", hands) as (at, own):
-            now, titles = await fared(at, own, cell)
+    for cell, (now, titles) in (await table(tmp_path, hands)).items():
+        if cell in EXCUSED or cell in NEVER_ASKED:
+            assert now == {"counts": [0] * 5, "sell": 1, "buy": 1}, cell
+        if cell in NEVER_ASKED:
+            assert titles == {UNREAD}, cell
         if now != before[cell]:
             differ[cell] = titles
-            assert now == {"counts": [0] * 5, "sell": 1, "buy": 1}, cell
             assert before[cell]["sell"] == before[cell]["buy"] == 0, cell
-        elif cell == NEVER_ASKED:
-            assert now["counts"] == [0] * 5 and titles == {UNREAD}
     assert differ == {cell: {title} for cell, title in EXCUSED.items()}
 
 
