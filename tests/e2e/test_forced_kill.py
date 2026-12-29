@@ -21,13 +21,19 @@ from typing import Any
 
 import pytest
 
-from tests.e2e.harness import KILL_SITES, DaemonHarness, wait_until
+from tests.e2e.harness import (
+    BUY_RATE,
+    KILL_SITES,
+    DaemonHarness,
+    set_rates,
+    wait_until,
+)
 from tests.e2e.judges import MAIN_LOGGERS
 from tests.e2e.test_bot_lifecycle_overlap import assert_outcome, assert_outcome_rejects
 
 STRATEGY_PATH = Path(__file__).resolve().parent / "strategies" / "limit_buy_once.py"
 BOT_ID = "e2e-kill"
-SPENT = RESERVED = 70000 + 70000 * 0.00015
+SPENT = RESERVED = 70000 + 70000 * BUY_RATE
 FILL_SECONDS = 30.0
 REDELIVERY = "기동 outbox 재전달"
 UPDATE_CHECKER_MODULE = "ante.update.checker"
@@ -89,6 +95,7 @@ def _ledger(db_path: Path) -> dict[str, float]:
 def _start_bot(daemon: DaemonHarness, kill_at: str) -> None:
     """주입을 켠 데몬에서 지정가 한 번의 가상 봇을 시작한다."""
     daemon.init()
+    set_rates(daemon)
     submitted = daemon.cli("strategy", "submit", str(STRATEGY_PATH))
     strategy_id = submitted["data"]["strategy_id"]
     daemon.start(kill_at=kill_at)

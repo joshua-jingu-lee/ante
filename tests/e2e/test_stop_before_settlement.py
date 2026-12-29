@@ -35,7 +35,13 @@ from typing import Any
 import pytest
 
 from ante.broker.fill_scheduler import DEFAULT_POLL_INTERVAL
-from tests.e2e.harness import DaemonHarness, adopt_strategy, wait_until
+from tests.e2e.harness import (
+    BUY_RATE,
+    DaemonHarness,
+    adopt_strategy,
+    set_rates,
+    wait_until,
+)
 from tests.e2e.judges import MAIN_LOGGERS, judge_ledger
 from tests.e2e.netguard.cancel_gate import HOLD_SECONDS
 from tests.e2e.test_bot_lifecycle_overlap import (
@@ -56,7 +62,7 @@ SETTLE_SECONDS = 15.0
 REDELIVERY = "기동 outbox 재전달"
 UPDATE_CHECKER_MODULE = "ante.update.checker"
 
-COST = round(PRICE * 1.00015, 6)
+COST = round(PRICE * (1 + BUY_RATE), 6)
 "수수료까지 더한 매수의 예약."
 RESERVED = (COST, ALLOCATION - COST, 0)
 "예약이 남은 (예약, 가용, 지출)."
@@ -98,7 +104,7 @@ class Cell:
 
 VIRTUAL = Cell("test", False, COST, (1, 2), 30.0)
 LOT_AMOUNT = 4 * PRICE
-LOT_COST = round(LOT_AMOUNT * 1.00015, 6)
+LOT_COST = round(LOT_AMOUNT * (1 + BUY_RATE), 6)
 PARTIAL = Cell(
     "livepart",
     True,
@@ -159,6 +165,7 @@ def _run_bot(daemon: DaemonHarness, cell: Cell) -> None:
     for one in cell.together:
         if one.live:
             _create_live_account(daemon, one)
+        set_rates(daemon, one.account_id)
         submitted = daemon.cli("strategy", "submit", str(one.strategy))
         strategies.append(str(submitted["data"]["strategy_id"]))
     daemon.start()

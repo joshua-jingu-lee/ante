@@ -1365,6 +1365,7 @@ async def test_create_default_test_account(service):
     assert account.exchange == "TEST"
     assert account.trading_mode == TradingMode.VIRTUAL
     assert account.broker_type == "test"
+    assert (account.buy_commission_rate, account.sell_commission_rate) == (0, 0)
 
 
 @pytest.mark.asyncio
@@ -1594,18 +1595,11 @@ def test_broker_presets_defined():
     assert "mock" in BROKER_PRESETS
 
 
-def _rates(preset):
-    return preset.buy_commission_rate, preset.sell_commission_rate
-
-
 def test_broker_preset_test_values():
     """test 프리셋 기본값 확인."""
     preset = BROKER_PRESETS["test"]
     assert preset.exchange == "TEST"
     assert preset.currency == "KRW"
-    assert preset.buy_commission_rate == Decimal("0.00015")
-    assert preset.sell_commission_rate == Decimal("0.00195")
-    assert _rates(preset) == _rates(BROKER_PRESETS["kis-domestic"])
     # #1333: market buy reserve buffer 기본값. test는 결정적 거동을 위해 0.
     assert preset.market_order_reserve_buffer_rate == Decimal("0")
     assert preset.required_credentials == ["app_key", "app_secret"]
@@ -1617,8 +1611,6 @@ def test_broker_preset_kis_domestic_values():
     preset = BROKER_PRESETS["kis-domestic"]
     assert preset.exchange == "KRX"
     assert preset.currency == "KRW"
-    assert preset.buy_commission_rate == Decimal("0.00015")
-    assert preset.sell_commission_rate == Decimal("0.00195")
     # #1333: market buy reserve buffer 기본값 0.5%.
     assert preset.market_order_reserve_buffer_rate == Decimal("0.005")
     assert "app_key" in preset.required_credentials
@@ -1633,9 +1625,6 @@ def test_broker_preset_mock_values():
     assert preset.timezone == "Asia/Seoul"
     assert preset.trading_hours_start == "00:00"
     assert preset.trading_hours_end == "23:59"
-    assert preset.buy_commission_rate == Decimal("0.00015")
-    assert preset.sell_commission_rate == Decimal("0.00195")
-    assert _rates(preset) == _rates(BROKER_PRESETS["kis-domestic"])
     assert preset.market_order_reserve_buffer_rate == Decimal("0")
     assert preset.default_account_id == "mock"
     assert preset.default_name == "모의"

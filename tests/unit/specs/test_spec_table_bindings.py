@@ -172,7 +172,7 @@ def _ticked(cell: str) -> list[str]:
 
 
 def _percent(cell: str) -> Decimal:
-    """``0.015%`` → ``Decimal("0.00015")``, ``0`` → ``Decimal("0")``."""
+    """``0.5%`` → ``Decimal("0.005")``, ``0`` → ``Decimal("0")``."""
     text = cell.strip()
     if text.endswith("%"):
         return Decimal(text[:-1]) / 100
@@ -326,8 +326,6 @@ def _preset_cells() -> set[Hashable]:
             "currency": p.currency,
             "timezone": p.timezone,
             "trading_hours": (p.trading_hours_start, p.trading_hours_end),
-            "buy_commission": p.buy_commission_rate,
-            "sell_commission": p.sell_commission_rate,
             "market_order_buffer": p.market_order_reserve_buffer_rate,
             "default_account_id": p.default_account_id,
             "default_name": p.default_name,
@@ -349,8 +347,6 @@ def _preset_row(row: Row) -> Iterable[Hashable]:
         "currency": _plain(row["currency"]),
         "timezone": _plain(row["timezone"]),
         "trading_hours": (start.strip(), end.strip()),
-        "buy_commission": _percent(row["buy_commission"]),
-        "sell_commission": _percent(row["sell_commission"]),
         "market_order_buffer": _percent(row["market_order_buffer"]),
         "default_account_id": _plain(row["default_account_id"]),
         "default_name": _plain(row["default_name"]),
@@ -1242,8 +1238,6 @@ BINDINGS: tuple[Binding, ...] = (
             "currency",
             "timezone",
             "trading_hours",
-            "buy_commission",
-            "sell_commission",
             "market_order_buffer",
             "default_account_id",
             "default_name",

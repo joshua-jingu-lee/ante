@@ -82,14 +82,14 @@
 - `BROKER_PRESETS["kis-domestic"].market_order_reserve_buffer_rate`: #1333: 0.5%.
 - `BROKER_PRESETS["mock"].required_credentials`: 가상 전용
 
-| broker_type | exchange | currency | timezone | trading_hours | buy_commission | sell_commission | market_order_buffer | default_account_id | default_name | required_credentials | default_rule_types |
-|-------------|----------|----------|----------|--------------|----------------|----------------|---------------------|--------------------|--------------|----------------------|--------------------|
-| `test` | `TEST` | `KRW` | `Asia/Seoul` | 00:00–23:59 | 0.015% | 0.195% | 0 | `test` | `테스트` | `app_key`, `app_secret` | 없음 |
-| `kis-domestic` | `KRX` | `KRW` | `Asia/Seoul` | 09:00–15:30 | 0.015% | 0.195% | 0.5% | `domestic` | `국내 주식` | `app_key`, `app_secret`, `account_no` | `trading_hours` |
-| `mock` | `TEST` | `KRW` | `Asia/Seoul` | 00:00–23:59 | 0.015% | 0.195% | 0 | `mock` | `모의` | 없음(`[]`) | 없음 |
-| `kis-overseas` | `US` | `USD` | `America/New_York` | 04:00–18:00 | 0.25% | 0.25206% | 0.5% | `us-stock` | `미국 주식` | `app_key`, `app_secret`, `account_no` | `trading_hours` |
+| broker_type | exchange | currency | timezone | trading_hours | market_order_buffer | default_account_id | default_name | required_credentials | default_rule_types |
+|-------------|----------|----------|----------|--------------|---------------------|--------------------|--------------|----------------------|--------------------|
+| `test` | `TEST` | `KRW` | `Asia/Seoul` | 00:00–23:59 | 0 | `test` | `테스트` | `app_key`, `app_secret` | 없음 |
+| `kis-domestic` | `KRX` | `KRW` | `Asia/Seoul` | 09:00–15:30 | 0.5% | `domestic` | `국내 주식` | `app_key`, `app_secret`, `account_no` | `trading_hours` |
+| `mock` | `TEST` | `KRW` | `Asia/Seoul` | 00:00–23:59 | 0 | `mock` | `모의` | 없음(`[]`) | 없음 |
+| `kis-overseas` | `US` | `USD` | `America/New_York` | 04:00–18:00 | 0.5% | `us-stock` | `미국 주식` | `app_key`, `app_secret`, `account_no` | `trading_hours` |
 
-가상 체결의 수수료도 계좌의 수수료율로 셈한다([broker-adapter/06-broker-presets.md](../broker-adapter/06-broker-presets.md)).
+새 계좌의 두 수수료율은 0이다. 가상 체결의 수수료도 계좌의 수수료율로 셈한다([broker-adapter/06-broker-presets.md](../broker-adapter/06-broker-presets.md)).
 
 ### BROKER_REGISTRY
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -56,8 +57,8 @@ def _account(
         broker_type=broker_type,
         credentials=dict(_CREDENTIALS[broker_type]),
         broker_config=broker_config,
-        buy_commission_rate=preset.buy_commission_rate,
-        sell_commission_rate=preset.sell_commission_rate,
+        buy_commission_rate=Decimal("0.00015"),
+        sell_commission_rate=Decimal("0.00195"),
         market_order_reserve_buffer_rate=preset.market_order_reserve_buffer_rate,
     )
 

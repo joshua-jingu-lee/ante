@@ -45,6 +45,9 @@ WAIT_INTERVAL_SECONDS = 0.5
 KILL_HELD_SECONDS = 30.0
 KILL_WAIT_SECONDS = 20.0
 
+BUY_RATE, SELL_RATE = 0.00015, 0.00195
+"``set_rates`` 가 넣는 계좌의 수수료율."
+
 NETGUARD_DIR = Path(__file__).resolve().parent / "netguard"
 NETGUARD_LOG_ENV = "ANTE_E2E_NETGUARD_LOG"
 NETGUARD_MARKER_ENV = "ANTE_E2E_NETGUARD_MARKER"
@@ -713,6 +716,17 @@ def wait_until[T](
         if done(value) or time.monotonic() >= deadline:
             return value
         time.sleep(interval)
+
+
+def set_rates(daemon: DaemonHarness, account_id: str = "test") -> None:
+    """계좌에 ``BUY_RATE`` 와 ``SELL_RATE`` 를 넣는다. 데몬을 띄우기 전에만 부른다.
+
+    새 계좌의 요율은 0이라, 수수료의 길을 보는 시나리오가 스스로 정한다(#3962).
+    """
+    given = {"buy_commission_rate": BUY_RATE, "sell_commission_rate": SELL_RATE}
+    rates = ("--buy-rate", str(BUY_RATE), "--sell-rate", str(SELL_RATE))
+    data = daemon.cli("account", "set-commission", account_id, *rates)["data"]
+    assert {name: float(data[name]) for name in given} == given, data
 
 
 def adopt_strategy(daemon: DaemonHarness, strategy_id: str) -> None:

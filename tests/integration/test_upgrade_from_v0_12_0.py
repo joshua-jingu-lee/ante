@@ -247,18 +247,12 @@ def rates(path: Path) -> dict[str, tuple[str, float, float]]:
     return {account_id: (kind, buy, sell) for account_id, kind, buy, sell in found}
 
 
-async def test_only_the_fake_broker_accounts_get_the_new_rates(
-    boot: Boot, tmp_path: Path
-) -> None:
-    """가짜 증권사의 계좌만 새 율이고, 0인 실전 계좌와 예산과 거래는 그대로다."""
+async def test_every_stored_zero_rate_stays_zero(boot: Boot, tmp_path: Path) -> None:
+    """두 율이 0인 계좌는 이행과 다시 띄움을 지나도 0이고 예산과 거래도 그대로다."""
     path = tmp_path / "config/db/ante.db"
     old, before = rates(path), stored(path)
     assert {(buy, sell) for _, buy, sell in old.values()} == {(0.0, 0.0)}
     assert {name for name, row in old.items() if row[0] == "kis-domestic"} == set(LIVE)
-    expected = {
-        name: (kind, 0.0, 0.0) if name in LIVE else ("test", 0.00015, 0.00195)
-        for name, (kind, _, _) in old.items()
-    }
 
     async def body(s: main.Services) -> dict[str, tuple[str, float, float]]:
         treasuries = {t.account_id: t for t in s.treasury_manager.list_all()}
@@ -272,8 +266,8 @@ async def test_only_the_fake_broker_accounts_get_the_new_rates(
         }
 
     for _ in range(2):
-        assert await boot(body) == expected
-        assert rates(path) == expected
+        assert await boot(body) == old
+        assert rates(path) == old
         assert stored(path) == before
 
 

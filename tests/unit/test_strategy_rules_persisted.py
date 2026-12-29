@@ -12,6 +12,7 @@ import json
 import logging
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -85,8 +86,8 @@ def _other_account() -> Account:
         trading_mode=TradingMode.VIRTUAL,
         broker_type="test",
         credentials={k: "TESTFAKE" for k in preset.required_credentials},
-        buy_commission_rate=preset.buy_commission_rate,
-        sell_commission_rate=preset.sell_commission_rate,
+        buy_commission_rate=Decimal("0.00015"),
+        sell_commission_rate=Decimal("0.00195"),
         market_order_reserve_buffer_rate=preset.market_order_reserve_buffer_rate,
     )
 

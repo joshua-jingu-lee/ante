@@ -89,7 +89,7 @@ class Account:
 class BrokerPreset:
     """브로커별 기본값 프리셋.
 
-    계좌 생성 시 브로커 선택만으로 나머지 필드를 자동으로 채운다.
+    계좌 생성 시 브로커 선택만으로 채울 필드다. 수수료율은 계좌마다 달라 없다.
     """
 
     exchange: str
@@ -97,8 +97,6 @@ class BrokerPreset:
     timezone: str
     trading_hours_start: str
     trading_hours_end: str
-    buy_commission_rate: Decimal
-    sell_commission_rate: Decimal
     market_order_reserve_buffer_rate: Decimal
     default_account_id: str
     default_name: str

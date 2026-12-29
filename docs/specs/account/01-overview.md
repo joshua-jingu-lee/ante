@@ -80,4 +80,4 @@ Member (owner, agent-01, ...)         ← 여러 Account에 연결
 | 인증 정보 | 프리셋의 필수 키(`app_key`·`app_secret`)를 `"test"` 값으로 채운다 | `app_key`·`app_secret`·`account_no` |
 | 계좌 안의 모듈 | Treasury·Rule Engine·Bot | Treasury·Rule Engine·Bot |
 
-거래소·통화·거래 시간·수수료 기본값은 [데이터 모델의 프리셋 표](03-data-model.md#broker_presets)를 따른다. Strategy Registry·Data Store·Backtest Engine은 두 계좌 밖에 있다.
+거래소·통화·거래 시간의 기본값은 [데이터 모델의 프리셋 표](03-data-model.md#broker_presets)를 따르고, 두 수수료율의 기본값은 0이다. Strategy Registry·Data Store·Backtest Engine은 두 계좌 밖에 있다.

@@ -58,7 +58,7 @@ async def _round_trip(env: DaemonHarness, db: Database, bus: EventBus) -> None:
         eventbus=bus,
         outbox=outbox,
     )
-    cost = strategy.SELL_PRICE * scenario.SELL_COST_RATE
+    cost = strategy.SELL_PRICE * scenario.SELL_RATE
     for step, (side, price, commission) in enumerate(
         (("buy", strategy.BUY_PRICE, 0.0), ("sell", strategy.SELL_PRICE, cost))
     ):

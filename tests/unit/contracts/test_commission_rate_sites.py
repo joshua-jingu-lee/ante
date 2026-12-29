@@ -4,10 +4,10 @@
   율은 계좌의 두 칸이다.
 - 자금 관리를 만드는 자리는 모두 두 율을 계좌에서 넘기고, 뒤에 바꾸는 자리는
   요율을 고치는 명령 하나다.
-- 계좌의 두 율을 정하는 자리는 프리셋을 넘기는 둘과 저장된 행을 읽는 하나뿐이고, DB에
-  쓰는 문장은 계좌 서비스와 마이그레이션의 것뿐이다.
+- 계좌를 새로 만드는 둘은 두 율을 넘기지 않아 자료형의 기본값 0이 저장된다. 두 율을
+  정하는 자리는 저장된 행을 읽는 하나뿐이고, DB에 쓰는 문장은 계좌 서비스의 것뿐이다.
 - 율을 DB에 쓰는 계좌 서비스의 두 메서드는 율의 범위를 검사한다.
-- 국내와 가짜의 세 프리셋은 같은 두 상수를, 해외의 프리셋은 자기 두 상수를 가리킨다.
+- 프리셋에는 수수료율의 칸이 없고, 프리셋의 소스에는 그런 이름이 없다 (#3962).
 
 보지 않는 것: ``dataclasses.replace`` 와 이름을 이어 붙인 ``setattr``.
 뒤쪽 대조군은 실제 소스를 한 곳 바꿔 판정이 달라지는지 본다.
@@ -28,13 +28,13 @@ from ante.account.service import STRUCTURAL_FIELDS
 _SRC = Path(__file__).resolve().parents[3] / "src" / "ante"
 
 VIRTUAL, PRESETS = "bot/providers/virtual.py", "account/presets.py"
+MODELS = "account/models.py"
 SERVICE, ACCOUNT_CLI = "account/service.py", "cli/commands/account.py"
 RULE_CLI, TREASURY_CLI = "cli/commands/rule.py", "cli/commands/treasury.py"
 MANAGER = "treasury/manager.py"
 MIGRATION = "db/versions/v009_zero_commission_rates.py"
 
 RATES = ("buy_commission_rate", "sell_commission_rate")
-FROM_PRESET = tuple(f"preset.{rate}" for rate in RATES)
 FROM_ACCOUNT = tuple(f"float(account.{rate})" for rate in RATES)
 FROM_ROW = tuple(f"Decimal(str(row['{rate}']))" for rate in RATES)
 UNSET = ("", "")
@@ -43,8 +43,8 @@ FEES = Counter({(VIRTUAL, FROM_ACCOUNT): 1})
 TREASURIES = Counter({(MANAGER, FROM_ACCOUNT): 1, (TREASURY_CLI, FROM_ACCOUNT): 1})
 ACCOUNTS = Counter(
     {
-        (ACCOUNT_CLI, FROM_PRESET): 1,
-        (SERVICE, FROM_PRESET): 1,
+        (ACCOUNT_CLI, UNSET): 1,
+        (SERVICE, UNSET): 1,
         (SERVICE, FROM_ROW): 1,
         # 규칙의 조회에만 쓰고 저장하지 않는 계좌
         (RULE_CLI, UNSET): 1,
@@ -52,12 +52,7 @@ ACCOUNTS = Counter(
         ("cli/commands/strategy.py", UNSET): 1,
     }
 )
-WRITES = Counter(
-    {(SERVICE, "INSERT"): 1, (SERVICE, "UPDATE"): 1, (MIGRATION, "UPDATE"): 1}
-)
-DOMESTIC = ("DOMESTIC_BUY_COMMISSION_RATE", "DOMESTIC_SELL_COMMISSION_RATE")
-OVERSEAS = ("OVERSEAS_BUY_COMMISSION_RATE", "OVERSEAS_SELL_COMMISSION_RATE")
-PRESET_RATES = Counter({(PRESETS, DOMESTIC): 3, (PRESETS, OVERSEAS): 1})
+WRITES = Counter({(SERVICE, "INSERT"): 1, (SERVICE, "UPDATE"): 1})
 CHANGES = [(ACCOUNT_CLI, "update")]
 
 CHECK = "_reject_invalid_rates"
@@ -168,7 +163,7 @@ def test_the_treasury_takes_both_rates_from_the_account(sources: Sources) -> Non
     assert later_changes(sources) == CHANGES
 
 
-def test_only_the_presets_decide_the_stored_rates(sources: Sources) -> None:
+def test_a_new_account_takes_no_rate_from_the_code(sources: Sources) -> None:
     assert made(sources, "Account") == ACCOUNTS
     assert writes(sources) == WRITES
 
@@ -207,8 +202,42 @@ def test_the_rates_cannot_change_while_the_server_runs() -> None:
     assert set(RATES) <= STRUCTURAL_FIELDS
 
 
-def test_every_preset_points_at_its_rates(sources: Sources) -> None:
-    assert made(sources, "BrokerPreset") == PRESET_RATES
+def class_fields(text: str, name: str) -> dict[str, str | None]:
+    """자료형의 칸과 그 기본값의 식."""
+    (cls,) = [
+        node
+        for node in ast.walk(ast.parse(text))
+        if isinstance(node, ast.ClassDef) and node.name == name
+    ]
+    return {
+        ast.unparse(node.target): ast.unparse(node.value) if node.value else None
+        for node in cls.body
+        if isinstance(node, ast.AnnAssign)
+    }
+
+
+def fee_names(text: str) -> set[str]:
+    """소스에 나오는 수수료율의 이름."""
+    names = re.findall(r"\w*(?:commission|fee|tax)\w*", text, re.IGNORECASE)
+    return set(names)
+
+
+def preset_fees(sources: Sources) -> set[str]:
+    """프리셋의 칸과 프리셋의 소스에 있는 수수료율의 이름."""
+    fields = " ".join(class_fields(sources[MODELS], "BrokerPreset"))
+    return fee_names(fields) | fee_names(sources[PRESETS])
+
+
+def test_a_preset_has_no_rate(sources: Sources) -> None:
+    assert "market_order_reserve_buffer_rate" in class_fields(
+        sources[MODELS], "BrokerPreset"
+    )
+    assert preset_fees(sources) == set()
+
+
+def test_an_unset_rate_is_zero(sources: Sources) -> None:
+    fields = class_fields(sources[MODELS], "Account")
+    assert [fields[rate] for rate in RATES] == ["Decimal('0')"] * 2
 
 
 # ── 대조군 ───────────────────────────────────────────────
@@ -256,16 +285,21 @@ def test_a_later_change_is_seen(sources: Sources, line: str) -> None:
     assert len(later_changes(changed)) == len(CHANGES) + 1
 
 
-def test_a_literal_or_unset_account_rate_is_seen(sources: Sources) -> None:
-    old = "buy_commission_rate=preset.buy_commission_rate"
-    for new in ("buy_commission_rate=Decimal('0')", "ignored=0"):
-        assert made(swap(sources, ACCOUNT_CLI, old, new), "Account") != ACCOUNTS
+@pytest.mark.parametrize("path", [ACCOUNT_CLI, SERVICE])
+@pytest.mark.parametrize("rate", RATES)
+def test_a_default_given_to_a_new_account_is_seen(
+    sources: Sources, path: str, rate: str
+) -> None:
+    old = "timezone=preset.timezone,"
+    changed = swap(sources, path, old, f"{old} {rate}=Decimal('0.00015'),")
+    assert made(changed, "Account") != ACCOUNTS
 
 
-def test_another_statement_is_seen(sources: Sources) -> None:
-    line = 'SQL = "UPDATE accounts SET buy_commission_rate = 0"'
-    changed = {**sources, "main.py": f"{sources['main.py']}\n{line}\n"}
-    assert writes(changed) - WRITES == Counter({("main.py", "UPDATE"): 1})
+@pytest.mark.parametrize("path", ["main.py", MIGRATION])
+def test_another_statement_is_seen(sources: Sources, path: str) -> None:
+    line = 'SQL = "UPDATE accounts SET buy_commission_rate = 0.00015"'
+    changed = {**sources, path: f"{sources[path]}\n{line}\n"}
+    assert writes(changed) - WRITES == Counter({(path, "UPDATE"): 1})
 
 
 @pytest.mark.parametrize(
@@ -287,6 +321,23 @@ def test_a_store_without_the_check_is_seen(
     assert unchecked(swap(sources, SERVICE, line, "pass")[SERVICE]) == [name]
 
 
-def test_a_preset_with_its_own_rate_is_seen(sources: Sources) -> None:
-    changed = swap(sources, PRESETS, f"={DOMESTIC[0]}", "=Decimal('0')")
-    assert made(changed, "BrokerPreset") != PRESET_RATES
+@pytest.mark.parametrize(
+    ("path", "old", "new"),
+    [
+        (
+            MODELS,
+            "    default_account_id: str\n",
+            "    default_account_id: str\n    sell_commission_rate: Decimal\n",
+        ),
+        (
+            PRESETS,
+            "BROKER_PRESETS: dict",
+            "DOMESTIC_SELL_COMMISSION_RATE = 0\nBROKER_PRESETS: dict",
+        ),
+    ],
+    ids=["field", "constant"],
+)
+def test_a_rate_back_in_the_preset_is_seen(
+    sources: Sources, path: str, old: str, new: str
+) -> None:
+    assert preset_fees(swap(sources, path, old, new)) != set()

@@ -10,6 +10,8 @@
 
 프리셋의 값은 [account/03-data-model.md](../account/03-data-model.md#broker_presets)의 표를 따른다.
 
-`kis-overseas`의 거래 시간의 끝과 요율의 근거는 [09](09-kis-overseas-adapter.md#프리셋의-값)에 있다. 일일 보고는 다른 타입과 같이 마감에 30분을 더한 현지 18:30이다([trade/07 「실행 시각」](../trade/07-notification-events.md#실행-시각)).
+`kis-overseas`의 거래 시간의 끝의 근거는 [09](09-kis-overseas-adapter.md#프리셋의-값)에 있다. 일일 보고는 다른 타입과 같이 마감에 30분을 더한 현지 18:30이다([trade/07 「실행 시각」](../trade/07-notification-events.md#실행-시각)).
 
-수수료율은 계좌의 두 값이고, 계좌를 만들 때 프리셋의 값이 저장된다. 어댑터 config와 Treasury와 가상 체결이 그 값을 쓴다. 가상 체결의 수수료는 체결 금액에 그 방향의 율을 곱한 값이고, 매수의 예약과 율이 같다. `test`와 `mock`의 율은 `kis-domestic`과 같다. 두 율이 0인 계좌는 DB 마이그레이션이 국내의 값으로 한 번 옮긴다(`test`와 `mock`은 모든 모드, `kis-domestic`은 가상 모드).
+수수료율은 계좌의 두 값이고, 새 계좌에서는 증권사 타입과 상관없이 둘 다 0이다. 요율은 계좌마다 다르므로 프리셋이 주지 않는다. [`ante account set-commission`](../cli/03-commands.md#account-set-commission-입력-계약)으로 넣고, 넣지 않아도 동작한다. 매수에는 증권사의 수수료를, 매도에는 증권사의 수수료와 세금과 제비용을 더해 넣는다. 값은 증권사의 수수료 안내와 자기 계좌의 거래 내역에서 본다. 어댑터 config와 Treasury와 가상 체결이 그 값을 쓴다. 가상 체결의 수수료는 체결 금액에 그 방향의 율을 곱한 값이고, 매수의 예약과 율이 같다.
+
+한계: 저장된 요율은 스스로 갱신되지 않는다. 증권사나 세율이 바뀌면 명령으로 맞춘다.

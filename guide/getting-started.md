@@ -208,6 +208,19 @@ ante instrument sync --exchange US
 
 인증정보는 이후 `ante account set-credentials <ACCOUNT_ID>`로 동일한 `--credential-env` / `--credential-file` 채널을 통해 갱신할 수 있습니다. 도메인 specialize 옵션(`--app-key-env` 등)은 제공되지 않으며, generic credential 계약만 사용합니다.
 
+#### 수수료율 넣기
+
+새 계좌의 매수와 매도 수수료율은 0입니다. 요율은 계좌마다 달라 기본값을 두지 않습니다. 넣지 않아도 동작하지만, 매수의 예약에 수수료의 몫이 없고 가상 체결에 비용이 없습니다. 서버를 멈춘 때 넣습니다.
+
+```bash
+ante account set-commission domestic --buy-rate <비율> --sell-rate <비율>
+ante account info domestic
+```
+
+- 단위는 비율입니다(0.014%는 `0.00014`). 매수에는 증권사의 수수료를, 매도에는 증권사의 수수료와 세금과 제비용을 더해 넣습니다. 값은 증권사의 수수료 안내와 자기 계좌의 거래 내역에서 봅니다.
+- 서버와 같은 사용자로 실행합니다. 다른 사용자(예: root)로 먼저 실행하면 서버가 뜨지 못할 수 있습니다.
+- 바꾼 요율은 다음 기동부터 쓰입니다. 증권사나 세율이 바뀌면 다시 넣습니다.
+
 **TradingMode**(Ante 시스템 레벨의 거래 모드)와 **is_paper**(KIS API 레벨의 모의투자 여부) 조합:
 
 | 브로커 | TradingMode | is_paper | 동작 | 용도 |

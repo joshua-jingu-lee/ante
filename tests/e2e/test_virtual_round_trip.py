@@ -11,7 +11,13 @@ from typing import Any
 import pytest
 
 from ante.ipc.client import IPCClient
-from tests.e2e.harness import DaemonHarness, run_json_command
+from tests.e2e.harness import (
+    BUY_RATE,
+    SELL_RATE,
+    DaemonHarness,
+    run_json_command,
+    set_rates,
+)
 
 TEST_ACCOUNT = {"account_id": "test", "broker_type": "test", "exchange": "TEST"}
 STRATEGY_PATH = Path(__file__).resolve().parent / "strategies" / "round_trip.py"
@@ -21,7 +27,6 @@ EXPECTED_FILLS = {
     ("buy 000001 1 @ 70,000", 70000.0),
     ("sell 000001 1 @ 71,000", 71000.0),
 }
-BUY_RATE, SELL_RATE = 0.00015, 0.00195
 EXPECTED_SPENT = 70000 + 70000 * BUY_RATE
 EXPECTED_RETURNED = 71000 - 71000 * SELL_RATE
 EXPECTED_TRADES = {
@@ -86,6 +91,7 @@ def test_virtual_round_trip(daemon: DaemonHarness) -> None:
     payload = daemon.init()
     assert payload["token"]
     assert payload["test_account"]["account_id"] == "test"
+    set_rates(daemon)
 
     validated = daemon.cli("strategy", "validate", str(STRATEGY_PATH))
     assert validated["data"]["valid"] is True
