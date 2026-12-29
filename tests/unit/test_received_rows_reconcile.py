@@ -17,7 +17,7 @@ import pytest
 
 import ante.main as main_module
 from ante.broker.exceptions import APIError, IncompleteListError
-from ante.eventbus.events import NotificationEvent
+from ante.eventbus.events import NotificationEvent, PositionMismatchEvent
 from tests.unit._holdings_verdicts import FRESH, RULES, _limit, _placed
 from tests.unit._received_rows_table import (
     DAY,
@@ -359,3 +359,68 @@ async def test_a_broken_key_does_not_mark_the_list_as_cut(hands: Hands) -> None:
     ready.exchange.cut = {}
     assert await poll_through(ready.desk) is None
     assert ACCOUNT not in ready.desk.tracker._list_cut
+
+
+# ── 받아들이는 대가 ──
+
+
+async def test_a_buy_of_the_day_hides_a_difference_left_by_an_earlier_round(
+    hands: Hands,
+) -> None:
+    """받지 못해 남은 차이가 당일의 매수로 설명되면 그 매수가 끝날 때까지 남는다."""
+    ready = await bench(hands)
+    ready.exchange.positions = {SYMBOL: HELD + 2}
+    ready.exchange.hidden = {SYMBOL}
+    assert await ready.reconcile(NO_KEYS) == []
+    odno = await ready.order("buy")
+    ready.exchange.hidden = set()
+    await ready.reconcile(NO_KEYS)
+    assert (await ready.book())[0] == HELD
+    await ready.desk.tracker.mark_terminal(odno, "cancelled")
+    await ready.reconcile(NO_KEYS)
+    assert (await ready.book())[0] == HELD + 2
+
+
+async def test_the_paper_fallback_waits_and_the_reconcile_leaves_the_buy_to_it(
+    hands: Hands,
+) -> None:
+    """메우기가 쉬는 동안의 자기 매수는 대사가 고치지 않고 온전한 폴이 든다."""
+    ready = await bench(hands, paper=True)
+    odno = await ready.order("buy")
+    ready.exchange.positions = {SYMBOL: HELD + 5}
+    ready.exchange.cut = {HOLDINGS: NO_KEYS}
+    assert await poll_through(ready.desk) is not None
+    await ready.reconcile(NO_KEYS)
+    assert (await ready.book())[0] == HELD
+    await ready.poll()
+    assert await ready.desk.status(odno) == "filled"
+    assert (await ready.book())[0] == HELD + 5
+    assert await ready.reconcile(WHOLE) == []
+
+
+@pytest.mark.parametrize("fails_first", [True, False])
+async def test_a_poll_between_the_question_and_the_correction(
+    hands: Hands, fails_first: bool
+) -> None:
+    """물음과 보정의 사이에 폴이 체결을 반영해도 보정은 증권사의 총량을 덮는다."""
+    ready = await bench(hands)
+    held = 2 * HELD
+    await ready.put(held)
+    odno = await ready.order("sell")
+    await ready.poll()
+    ready.exchange.fill(4.0, odno=odno)
+    ready.exchange.positions = {SYMBOL: held - 7}
+    polled: list[float] = []
+
+    async def poll(event: PositionMismatchEvent) -> None:
+        if not polled:
+            await ready.poll(failed=fails_first)
+            polled.append((await ready.book())[0])
+
+    ready.desk.bus.subscribe(PositionMismatchEvent, poll)
+    await ready.reconcile(NO_KEYS)
+    assert polled == [held if fails_first else held - 4]
+    assert (await ready.book())[0] == held - 7
+    await ready.poll()
+    await ready.reconcile(NO_KEYS)
+    assert (await ready.book())[0] == held - 7
