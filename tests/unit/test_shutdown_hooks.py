@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ import pytest
 
 from ante.core import clock
 from tests.unit._async_test_utils import until
+from tests.unit._bot_supervisor_fakes import ParkedClock
 from tests.unit._hook_line_rig import Player
 from tests.unit._shutdown_grid import (
     ACCEPTED,
@@ -29,7 +31,6 @@ from tests.unit._stop_limit_rig import Desk, Hands, an_update, desk, hands, with
 
 __all__ = ["desk", "hands"]
 
-CAP = pytest.mark.deadline_fact("cap", "증권사가 상한까지 답하지 않는 종료")
 UNKNOWN = (("order_outcome_unknown",), False, False, ("failed",), 1)
 "접수 여부를 모르는 주문의 끝: 실패 하나, 예약이 풀림, 추적 없음, 알림 하나."
 TRACKED = ((), True, True, (), 0)
@@ -38,26 +39,30 @@ UNSENT = (("",), False, False, ("failed",), 0)
 "증권사에 내기 전에 끊긴 주문의 끝: 실패 하나, 예약이 풀림."
 
 
-async def _cell(path: Path, *cell: Any) -> Seen:
+async def _cell(
+    path: Path, *cell: Any, cap: Callable[[ParkedClock], None] | None = None
+) -> Seen:
     """칸 하나를 새 DB와 새 서비스로 돌린다."""
     path.mkdir()
     made = Hands(path / "ledger.db")
     with clock.use_clock(made.clock):
         try:
-            return await run_cell(made, *cell)
+            return await run_cell(made, *cell, cap=cap)
         finally:
             for opened in made.opened:
                 if opened.db._writer is not None:
                     await opened.shut()
 
 
-@CAP
+@pytest.mark.deadline_fact("cap", "증권사가 상한까지 답하지 않는 종료")
 async def test_no_order_leaves_after_the_shutdown_began(tmp_path: Path) -> None:
     """새 주문은 0이고, 접수 여부를 모르는 것은 상한까지 답이 없던 제출뿐이다."""
     wrong = {}
     for number, cell in enumerate(CELLS):
         state, bots, answer, _ = cell
-        seen = await _cell(tmp_path / str(number), *cell)
+        seen = await _cell(
+            tmp_path / str(number), *cell, cap=lambda clock: clock.fire_cap()
+        )
         silent = bots if (state, answer) == ("sending", "beyond") else 0
         if (seen.sent, seen.unknown) != (0, silent):
             wrong[cell] = seen
@@ -65,7 +70,7 @@ async def test_no_order_leaves_after_the_shutdown_began(tmp_path: Path) -> None:
     assert wrong == {}
 
 
-@CAP
+@pytest.mark.deadline_fact("cap", "증권사가 상한까지 답하지 않는 종료")
 @pytest.mark.parametrize("settle", ["quick", "slow"])
 @pytest.mark.parametrize("bots", [2, 3])
 async def test_limit_a_silent_broker_leaves_one_unknown_order_for_each_bot(
@@ -75,7 +80,11 @@ async def test_limit_a_silent_broker_leaves_one_unknown_order_for_each_bot(
 
     종료하지 않고 제한을 넘겨도 수와 끝이 같다.
     """
-    ended = await _cell(tmp_path / "ended", "sending", bots, "beyond", settle)
+    ended = await _cell(
+        tmp_path / "ended",
+        *("sending", bots, "beyond", settle),
+        cap=lambda clock: clock.fire_cap(),
+    )
     alone = await _cell(tmp_path / "alone", "sending", bots, "beyond", WITHOUT)
     assert ended.unknown == alone.unknown == bots
     assert ended.ends == alone.ends == (UNKNOWN,) * bots
@@ -92,14 +101,18 @@ async def test_an_order_not_yet_at_the_broker_ends_and_frees_its_reservation(
     assert seen.ends == (UNSENT,) * bots
 
 
-@CAP
+@pytest.mark.deadline_fact("cap", "증권사가 상한까지 답하지 않는 종료")
 @pytest.mark.parametrize("bots", [1, 2, 3])
 async def test_limit_a_longer_order_timeout_lets_the_shutdown_add_unknown_orders(
     tmp_path: Path, bots: int
 ) -> None:
     """제한 시간이 상한보다 길면, 상한 뒤에 접수될 주문을 종료가 미상으로 끝낸다."""
     alone = await _cell(tmp_path / "alone", "sending", bots, "beyond", ACCEPTED)
-    ended = await _cell(tmp_path / "ended", "sending", bots, "beyond", "quick")
+    ended = await _cell(
+        tmp_path / "ended",
+        *("sending", bots, "beyond", "quick"),
+        cap=lambda clock: clock.fire_cap(),
+    )
     assert (alone.unknown, ended.unknown) == (0, bots)
     assert alone.ends == (TRACKED,) * bots
     assert ended.ends == (UNKNOWN,) * bots
@@ -134,13 +147,17 @@ async def test_limit_an_order_waiting_in_the_adapter_leaves_and_is_tracked(
     assert seen.ends == (TRACKED,) * bots
 
 
-@CAP
+@pytest.mark.deadline_fact("cap", "증권사가 상한까지 답하지 않는 종료")
 @pytest.mark.parametrize("bots", [1, 2, 3])
 async def test_limit_an_order_that_left_and_was_cut_is_unknown_and_told(
     tmp_path: Path, bots: int
 ) -> None:
     """나간 뒤 상한에 끊기면 기록이 없는 주문이 봇마다 하나까지 남고 알린다."""
-    seen = await _cell(tmp_path / "cell", TOKEN, bots, "beyond", "quick")
+    seen = await _cell(
+        tmp_path / "cell",
+        *(TOKEN, bots, "beyond", "quick"),
+        cap=lambda clock: clock.fire_cap(),
+    )
     assert (seen.sent, seen.unknown) == (bots, bots)
     assert seen.ends == (UNKNOWN,) * bots
 

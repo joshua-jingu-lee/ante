@@ -669,24 +669,15 @@ async def test_a_delete_does_not_cut_an_order_on_its_way_to_the_broker(
 # ── 서버의 종료 ──
 
 
-STAYS = {"c1", "ignores"}
+STAYS = ["c1", "ignores"]
 "한 번의 끊음에 끝나지 않아 종료의 상한까지 가는 꼴."
 
 
-@pytest.mark.parametrize(
-    "shape",
-    [
-        pytest.param(
-            shape,
-            marks=[pytest.mark.deadline_fact("cap", "취소를 무시하는 훅의 종료")]
-            if shape in STAYS
-            else [],
-        )
-        for shape in [*LATES, "never", "ignores"]
-    ],
-)
-async def test_a_shutdown_ends_whatever_the_hook_does(boot: Boot, shape: str) -> None:
-    """종료의 전체 차례가 훅을 상한 안에서 거두고 끝난다. 발행기의 멈춤은 곧 끝난다."""
+@contextlib.asynccontextmanager
+async def _shutting(
+    boot: Boot, shape: str
+) -> AsyncIterator[tuple[asyncio.Future[None], Any, ParkedClock]]:
+    """훅이 ``shape`` 으로 도는 사이에 시작한 종료의 전체 차례와 그 줄과 시계."""
     stack = await boot(LIVE, fund=True)
     clock = ParkedClock()
     manager = await stack.manage(sleep=clock.sleep)
@@ -713,14 +704,7 @@ async def test_a_shutdown_ends_whatever_the_hook_does(boot: Boot, shape: str) ->
             "닫기",
             seconds=SECONDS,
         )
-        stays = shape in STAYS
-        if stays:
-            await asyncio.sleep(0.05)
-            assert not ending.done()
-            clock.fire_cap()
-        await until(ending.done, "종료", seconds=SECONDS)
-        ending.result()
-        assert bool(line._works) is stays
+        yield ending, line, clock
     finally:
         held.go.set()
         for _ in range(3):
@@ -728,6 +712,30 @@ async def test_a_shutdown_ends_whatever_the_hook_does(boot: Boot, shape: str) ->
                 task.cancel()
             await asyncio.sleep(0.001)
         await asyncio.wait({ending}, timeout=SECONDS)
+
+
+@pytest.mark.parametrize("shape", [s for s in [*LATES, "never"] if s not in STAYS])
+async def test_a_shutdown_ends_whatever_the_hook_does(boot: Boot, shape: str) -> None:
+    """종료의 전체 차례가 상한에 닿지 않고 훅을 거두고 끝난다."""
+    async with _shutting(boot, shape) as (ending, line, _):
+        await until(ending.done, "종료", seconds=SECONDS)
+        ending.result()
+        assert not line._works
+
+
+@pytest.mark.deadline_fact("cap", "취소를 무시하는 훅은 상한까지 끝나지 않는다")
+@pytest.mark.parametrize("shape", STAYS)
+async def test_a_shutdown_leaves_a_hook_that_ignores_it_at_the_cap(
+    boot: Boot, shape: str
+) -> None:
+    """상한에 닿으면 훅을 두고 끝난다. 발행기의 멈춤은 곧 끝난다."""
+    async with _shutting(boot, shape) as (ending, line, clock):
+        await asyncio.sleep(0.05)
+        assert not ending.done()
+        clock.fire_cap()
+        await until(ending.done, "종료", seconds=SECONDS)
+        ending.result()
+        assert line._works
 
 
 async def test_a_shutdown_takes_what_a_restart_left(pair: Pair) -> None:

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import product
 from typing import Any
@@ -23,7 +24,7 @@ from ante.eventbus.events import (
 from ante.main import _shutdown
 from ante.strategy import StrategyContext
 from tests.unit._async_test_utils import until
-from tests.unit._bot_supervisor_fakes import Sleep
+from tests.unit._bot_supervisor_fakes import ParkedClock, Sleep
 from tests.unit._budget_overlap_rig import count
 from tests.unit._hook_line_rig import QUIET, Player
 from tests.unit._stop_limit_rig import ACCOUNT, BOT, SYMBOL, Desk, Hands, signal, within
@@ -112,9 +113,17 @@ async def _slow_bot(desk: Desk) -> asyncio.Event:
 
 
 async def run_cell(
-    hands: Hands, state: str, bots: int, answer: str, settle: str
+    hands: Hands,
+    state: str,
+    bots: int,
+    answer: str,
+    settle: str,
+    cap: Callable[[ParkedClock], None] | None = None,
 ) -> Seen:
-    """한 칸. ``hands`` 는 칸마다 새것이다."""
+    """한 칸. ``hands`` 는 칸마다 새것이다.
+
+    종료의 상한은 부르는 테스트가 ``cap`` 으로 깨운다. 답이 상한 밖이면 있어야 한다.
+    """
     desk = await hands.boot()
     exchange, manager = desk.exchange, desk.manager
     assert manager is not None
@@ -237,8 +246,11 @@ async def run_cell(
         def wake() -> None:
             nonlocal capped
             desk.parked.wake_others()
-            if answer == "beyond" and not capped and loop.time() > began + 0.1:
-                capped = bool(desk.parked._wake({Sleep.CAP}))
+            due = Sleep.CAP in desk.parked.kinds.values() and loop.time() > began + 0.1
+            if answer == "beyond" and not capped and due:
+                assert cap is not None, "상한을 깨울 쪽이 없다"
+                cap(desk.parked)
+                capped = True
 
         loop = asyncio.get_running_loop()
         began = loop.time()
