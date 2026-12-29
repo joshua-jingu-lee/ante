@@ -56,7 +56,7 @@ COST = LIMIT * LOT + LIMIT * LOT * 0.00015
 "수수료까지 더한 매수의 예약."
 
 LOST = "스톱지정가를 내지 못함 — 직접 확인 필요"
-UNTRACKED = "스톱지정가의 추적 기록이 없음 — 직접 확인 필요"
+UNTRACKED = "주문의 추적 기록이 없음 — 직접 확인 필요"
 BLOCKED = "주문 차단: account not_ready"
 DELETED = "삭제 중이거나 삭제된 봇의 주문을 내지 않음"
 UNKNOWN = "주문 접수 여부 미상"

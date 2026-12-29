@@ -241,6 +241,7 @@ PLACES = ["reserving", "approved", "connecting", "response", "recording"]
 async def test_a_stop_keeps_the_reservation_of_a_buy_in_submission(
     rig: StopRig, place: str
 ) -> None:
+    """게이트웨이에서 기다리던 매수는 정지 뒤에 나가지 않고 실패가 푼다(#2998)."""
     await rig.running(BuyOnFill)
     order_id = await rig.buying(place)
     assert rig.pending() == ([order_id] if place in {"response", "recording"} else [])
@@ -249,6 +250,10 @@ async def test_a_stop_keeps_the_reservation_of_a_buy_in_submission(
     await rig.settled({order_id: RESERVED}, saved=place != "reserving")
     assert await rig.released() == []
     await rig.let_go()
+    if place == "connecting":
+        assert (await rig.left(), rig.broker.placed) == ([], [])
+        await rig.settled({})
+        return
     assert await rig.left() == [order_id]
     await rig.settled({order_id: RESERVED})
 
@@ -313,7 +318,9 @@ async def test_a_buy_of_an_external_signal_is_kept(rig: StopRig) -> None:
 async def test_the_order_that_opens_while_the_tracker_is_read_is_kept(
     rig: StopRig,
 ) -> None:
-    """추적기의 답이 오기 전에 접수와 기록이 끝나도 남긴다."""
+    """추적기의 답이 오기 전에 접수와 기록이 끝나도 남긴다.
+
+    붙드는 것은 정지의 조회다. 접수 뒤의 확인도 같은 조회를 하지만 붙들지 않는다."""
     await rig.running(BuyOnFill)
     order_id = await rig.buying()
     read = rig.tracker.get
@@ -323,7 +330,8 @@ async def test_the_order_that_opens_while_the_tracker_is_read_is_kept(
 
     async def slow(asked: str) -> Any:
         found = await read(asked)
-        await reading.pass_by()
+        if not stopping.done():
+            await reading.pass_by()
         return found
 
     rig.tracker.get = slow  # type: ignore[method-assign]

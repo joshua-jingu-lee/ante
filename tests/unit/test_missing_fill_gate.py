@@ -367,6 +367,36 @@ async def test_the_gate_does_not_touch_what_is_not_a_buy(
     assert sent[0] or act != "sell"
 
 
+@pytest.mark.parametrize("kind", ["limit", "market", "stop_limit"])
+@pytest.mark.parametrize("state", STATES)
+async def test_a_stopped_buy_leaves_no_submission(
+    hands: Hands, state: str, kind: str
+) -> None:
+    """거부한 매수는 제출의 기록과 증권사의 요청과 예약을 남기지 않는다(#2998). 매도와,
+    규칙을 끈 뒤의 같은 매수는 나간다."""
+    at = await revised(hands)
+    await at.desk.hold()
+    await ARRANGED[state](at, hands)
+    desk = at.desk
+    stop = {"stop_price": 990.0} if kind == "stop_limit" else {}
+    buy = replace(signal(kind, quantity=1.0, **stop), symbol=ELSEWHERE)
+
+    async def left() -> tuple[Any, dict[str, float], int]:
+        rows = await desk.db.fetch_all("SELECT * FROM order_submissions")
+        return rows, desk.reserved(), len(at.exchange.placed)
+
+    before = await left()
+    _loss_only(desk)
+    await desk.give(buy)
+    assert desk.seen[OrderRejectedEvent][-1].reason == state
+    assert await left() == before
+    await desk.give(signal("limit", side="sell", quantity=1.0))
+    assert len(at.exchange.placed) == before[2] + 1
+    desk.engine.clear_rules()
+    await desk.give(buy)
+    assert len(at.exchange.placed) == before[2] + 2
+
+
 # ── 사이의 바뀜 (T4) ──
 
 INPUTS = {

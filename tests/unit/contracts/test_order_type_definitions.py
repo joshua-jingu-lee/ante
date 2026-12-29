@@ -191,9 +191,9 @@ def builders(sources: _Sources, event: str) -> set[_Site]:
 
 
 def direct_submits(sources: _Sources) -> set[_Site]:
-    """규칙과 자금을 지나지 않는 ``APIGateway.submit_order`` 를 꺼내 쓰는 자리.
+    """규칙과 자금을 지나지 않는 제출의 옛 이름 ``submit_order`` 를 꺼내 쓰는 자리.
 
-    그 이름의 메서드는 이것뿐이라 속성의 이름만 본다.
+    그 메서드는 지웠다(#2998). 다시 생기지 않는지 속성의 이름만 본다.
     """
     return {
         site

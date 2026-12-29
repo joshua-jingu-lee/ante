@@ -487,11 +487,13 @@ def test_trade_list_does_not_depend_on_the_refused_order_id(
     assert shown == dict.fromkeys(_VARIANTS, base)
 
 
-@pytest.mark.parametrize("rule", LEDGER_QUERIES)
+@pytest.mark.parametrize("rule", [r for r in LEDGER_QUERIES if r != "R10"])
 def test_ledger_equations_do_not_depend_on_the_refused_order_id(
     variants: dict[str, Path], rule: str
 ) -> None:
-    """e2e의 공통 판정의 등식마다 행 전체를 견준다. 행이 있고 등식이 서는 장부다."""
+    """e2e의 공통 판정의 등식마다 행 전체를 견준다. 행이 있고 등식이 서는 장부다.
+
+    R10은 어긋날 때만 행이 있어 뺀다."""
     rows = {
         name: _rows(path, LEDGER_QUERIES[rule] + " ORDER BY 1")
         for name, path in variants.items()

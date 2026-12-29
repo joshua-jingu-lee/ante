@@ -48,6 +48,7 @@ WHOLE = Counter(
         (GATEWAY, _MODIFY, "self._begin_modify"): 1,
         (GATEWAY, _MODIFY, "self._finish_modify"): 1,
         (GATEWAY, "APIGateway._end_modify", "self._order_tracker.drop_modify"): 1,
+        (GATEWAY, "APIGateway._finish_closing", "asyncio.wait"): 1,
     }
 )
 "``run_to_end`` 를 부르는 (파일, 함수, 끝까지 도는 저장)."

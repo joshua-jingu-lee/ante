@@ -1,0 +1,209 @@
+"""보내기 전에 적는 새 주문의 제출. 행이 있으면 나갔을 수 있고 끝을 모른다.
+
+정본: ``docs/specs/broker-adapter/18-fill-recovery.md`` 4.5절."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import astuple, dataclass, replace
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from ante.core.database import Database
+
+logger = logging.getLogger(__name__)
+
+RECORD_LIMIT = 2.0
+"보내기 앞에서 적기를 기다리는 기한(초)."
+
+ORDER_SUBMISSIONS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS order_submissions (
+    order_id        TEXT PRIMARY KEY,
+    account_id      TEXT NOT NULL,
+    bot_id          TEXT NOT NULL,
+    strategy_id     TEXT NOT NULL,
+    symbol          TEXT NOT NULL,
+    side            TEXT NOT NULL,
+    order_type      TEXT NOT NULL,
+    quantity        REAL NOT NULL,
+    price           REAL,
+    stop_price      REAL,
+    exchange        TEXT,
+    submitted_at    TEXT NOT NULL,
+    submitted_date  TEXT NOT NULL,
+    broker_order_id TEXT,
+    absent_at       TEXT
+);
+"""
+
+_SAVE = """INSERT INTO order_submissions
+           (order_id, account_id, bot_id, strategy_id, symbol, side, order_type,
+            quantity, price, stop_price, exchange, submitted_at, submitted_date,
+            broker_order_id, absent_at)
+    SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15
+     WHERE NOT EXISTS (SELECT 1 FROM order_tracker WHERE order_id = ?1)
+        ON CONFLICT(order_id) DO UPDATE
+       SET broker_order_id = COALESCE(excluded.broker_order_id, broker_order_id)"""
+"행을 적는 하나뿐인 문장. 추적 기록이 있는 주문은 적지 않는다."
+
+
+@dataclass(frozen=True, slots=True)
+class Submission:
+    """제출 하나. 값은 증권사로 보낸 그대로다."""
+
+    order_id: str
+    account_id: str
+    bot_id: str
+    strategy_id: str
+    symbol: str
+    side: str
+    order_type: str
+    quantity: float
+    price: float | None
+    stop_price: float | None
+    exchange: str
+    submitted_at: str
+    submitted_date: str
+    broker_order_id: str | None = None
+    absent_at: str | None = None
+
+
+@dataclass(eq=False, slots=True)
+class _Sending:
+    """보내는 중인 제출. ``over`` 면 끝났고 행을 지우는 일만 남았다."""
+
+    submission: Submission
+    write: asyncio.Task[bool]
+    over: bool = False
+
+    @property
+    def written(self) -> bool:
+        """적기가 커밋까지 끝났는가."""
+        write = self.write
+        return write.done() and not write.cancelled() and write.result()
+
+
+class OrderSubmissions:
+    """제출 기록의 저장소. 이 표의 SQL은 이 파일에만 있다.
+
+    보내는 중인 주문은 메모리로 가른다. 행이 있고 메모리에 없으면 접수 여부를 모르는
+    주문이다.
+    """
+
+    def __init__(
+        self, db: Database, sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep
+    ) -> None:
+        self._db = db
+        self._sleep = sleep
+        self._sending: dict[str, _Sending] = {}
+
+    async def initialize(self) -> None:
+        """표를 만든다."""
+        await self._db.execute_script(ORDER_SUBMISSIONS_SCHEMA)
+
+    async def record(self, submission: Submission) -> bool:
+        """적고 커밋했으면 참이다. 기한을 넘긴 쓰기는 끊지 않고 거짓을 준다.
+
+        돌아온 뒤에도, 취소된 뒤에도 ``close`` 를 불러 끝내야 한다.
+        """
+        order_id = submission.order_id
+        saving = self._tried("제출을 적지 못함", self._save(submission), [order_id])
+        write = asyncio.create_task(saving)
+        self._sending[order_id] = sending = _Sending(submission, write)
+        limit = asyncio.ensure_future(self._sleep(RECORD_LIMIT))
+        try:
+            await asyncio.wait({write, limit}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            limit.cancel()
+        if not write.done():
+            logger.error("제출의 적기가 기한을 넘김: order=%s", order_id)
+        return sending.written
+
+    async def _save(self, submission: Submission) -> None:
+        """행을 적는다. 이미 있으면 번호만 채운다."""
+        await self._db.execute(_SAVE, astuple(submission))
+
+    async def _landed(self, order_id: str) -> None:
+        """그 주문의 끝나지 않은 적기를 기다린다. 없으면 기다리지 않는다."""
+        sending = self._sending.get(order_id)
+        if sending is not None and not sending.write.done():
+            await asyncio.wait({sending.write})
+
+    async def settle(self, order_id: str, number: str | None) -> None:
+        """**추적기의 트랜잭션 안에서만** 행을 지우거나, 받은 번호를 채워 남긴다."""
+        if number is None:
+            await self._db.execute(
+                "DELETE FROM order_submissions WHERE order_id = ?", (order_id,)
+            )
+        else:
+            await self._db.execute(
+                "UPDATE order_submissions SET broker_order_id = ? WHERE order_id = ?",
+                (number, order_id),
+            )
+
+    def tracked(self, order_id: str) -> None:
+        """**post-commit 전용** 추적 기록이 생긴 주문을 보내는 중에서 뺀다."""
+        self._sending.pop(order_id, None)
+
+    async def close(self, order_id: str, *, alive: bool, number: str | None) -> None:
+        """보내기를 마친 제출을 끝낸다. 추적 기록이 생긴 주문이면 할 일이 없다.
+
+        증권사에 있을 수 있으면(``alive``) 행을 남기고 받은 번호를 채우며, 적지 못한
+        것은 한 번 더 적는다. 아니면 지운다. 지우지 못한 행은 다음 끝에서 다시 지운다.
+        """
+        sending = self._sending.get(order_id)
+        if sending is not None and alive:
+            await self._keep(sending, number)
+        elif sending is not None:
+            sending.over = True
+        await self._sweep()
+
+    async def _keep(self, sending: _Sending, number: str | None) -> None:
+        """행을 남긴다. 더 적을 것이 있을 때만 저장한다."""
+        order_id = sending.submission.order_id
+        await self._landed(order_id)
+        if number is not None or not sending.written:
+            left = replace(sending.submission, broker_order_id=number)
+            await self._tried(
+                "증권사에 있을 수 있는 주문을 적지 못함", self._save(left), [order_id]
+            )
+        self._sending.pop(order_id, None)
+
+    async def _sweep(self) -> None:
+        """끝난 주문의 행을 지운다. 실패하면 메모리에 남긴다."""
+        over = [order_id for order_id, s in self._sending.items() if s.over]
+        if not over:
+            return
+        for order_id in over:
+            await self._landed(order_id)
+        dropping = self._db.execute(
+            """DELETE FROM order_submissions
+                WHERE order_id IN (SELECT value FROM json_each(?))""",
+            (json.dumps(over),),
+        )
+        if await self._tried("끝난 제출의 행을 지우지 못함", dropping, over):
+            for order_id in over:
+                self._sending.pop(order_id, None)
+
+    @staticmethod
+    async def _tried(what: str, saving: Awaitable[None], orders: list[str]) -> bool:
+        """저장하고 참을 준다. 실패하면 오류 로그를 남기고 거짓이다."""
+        try:
+            await saving
+        except Exception:
+            logger.exception("%s: orders=%s", what, orders)
+            return False
+        return True
+
+    async def unknown(self) -> list[Submission]:
+        """접수 여부를 모르는 주문. 보내는 중인 것과 ``absent_at`` 이 있는 것은 뺀다."""
+        sending = set(self._sending)
+        rows = await self._db.fetch_all(
+            "SELECT * FROM order_submissions WHERE absent_at IS NULL"
+            " ORDER BY submitted_at, order_id"
+        )
+        sending |= self._sending.keys()
+        return [Submission(**row) for row in rows if row["order_id"] not in sending]

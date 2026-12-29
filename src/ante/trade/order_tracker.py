@@ -25,12 +25,17 @@ from ante.core.fill_report import (
 from ante.core.time import UnreadableTimezoneError, business_date
 from ante.core.uncancelled import run_to_end
 from ante.trade.order_numbers import FoldedFills, NumberRow, fold_fills, living_number
+from ante.trade.order_submissions import OrderSubmissions, Submission
 
 if TYPE_CHECKING:
     from ante.broker.exceptions import IncompleteListError
     from ante.broker.models import LivingAnswer
     from ante.core.database import Database
-    from ante.eventbus.events import OrderFilledEvent, OrderSubmittedEvent
+    from ante.eventbus.events import (
+        OrderApprovedEvent,
+        OrderFilledEvent,
+        OrderSubmittedEvent,
+    )
     from ante.trade.fill_outbox import FillOutbox
 
 logger = logging.getLogger(__name__)
@@ -361,6 +366,7 @@ class OrderTracker:
         self._outbox = outbox
         self._day_zone = day_zone
         self._refunded = refunded
+        self.submissions = OrderSubmissions(db)
         self._open_cache: dict[tuple[str, str, str], OrderTrackerRecord] = {}
         self._last = (0, "")
         self._modifying: set[str] = set()
@@ -409,6 +415,7 @@ class OrderTracker:
         잔여 안전망은 reconciler).
         """
         await self._db.execute_script(ORDER_TRACKER_SCHEMA)
+        await self.submissions.initialize()
         await self._warm_open_cache()
         last = await self._db.fetch_one(
             "SELECT rowid AS row, order_id FROM order_tracker"
@@ -485,42 +492,57 @@ class OrderTracker:
     ) -> None:
         """``OrderSubmittedEvent`` 로 추적 주문 seed.
 
-        order_id PK 재제출(중복 이벤트)은 무시한다 (``ON CONFLICT DO NOTHING``).
+        order_id PK 재제출(중복 이벤트)은 무시한다. 열린 주문이면 쓰기 잠금도 기다리지
+        않는다 — 끊긴 제출의 기록을 마치는 길이 정지의 취소를 늦추지 않게 한다.
         같은 ``(account_id, broker_order_id, submitted_date)`` UNIQUE 충돌도
-        동일하게 무시되어 seed 멱등성을 보장한다.
+        저장하지 않고, 다른 주문이면 오류 로그를 남긴다. 제출 기록은 같은
+        트랜잭션에서 지우고, 저장하지 못한 다른 주문이면 번호를 채워 남긴다.
 
         **외부 ``Database.transaction()`` 안에서 호출 금지(자체 commit 소유)**.
         """
         validated = require_account_id(account_id, context="order_tracker.open")
-        inserted = await self._db.execute_fetch_one(
-            """INSERT INTO order_tracker
-                   (order_id, account_id, bot_id, strategy_id, broker_order_id,
-                    symbol, side, order_type, ordered_qty, order_price, exchange,
-                    stop_price, recorded_filled_qty, avg_fill_price, status,
-                    submitted_at, submitted_date)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.0, 0.0, ?, ?, ?)
-               ON CONFLICT DO NOTHING
-               RETURNING rowid AS row""",
-            (
-                order_id,
-                validated,
-                bot_id,
-                strategy_id,
-                broker_order_id,
-                symbol,
-                side,
-                order_type,
-                ordered_qty,
-                order_price,
-                exchange,
-                stop_price,
-                OrderStatus.OPEN,
-                submitted_at,
-                submitted_date,
-            ),
-        )
-        if inserted is not None:
-            self._last = max(self._last, (inserted["row"], order_id))
+        if (validated, bot_id, order_id) in self._open_cache:
+            return
+
+        async def write() -> tuple[int | None, bool]:
+            inserted = await self._db.execute_fetch_one(
+                """INSERT INTO order_tracker
+                       (order_id, account_id, bot_id, strategy_id, broker_order_id,
+                        symbol, side, order_type, ordered_qty, order_price, exchange,
+                        stop_price, recorded_filled_qty, avg_fill_price, status,
+                        submitted_at, submitted_date)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.0, 0.0, ?, ?, ?)
+                   ON CONFLICT DO NOTHING
+                   RETURNING rowid AS row""",
+                (
+                    order_id,
+                    validated,
+                    bot_id,
+                    strategy_id,
+                    broker_order_id,
+                    symbol,
+                    side,
+                    order_type,
+                    ordered_qty,
+                    order_price,
+                    exchange,
+                    stop_price,
+                    OrderStatus.OPEN,
+                    submitted_at,
+                    submitted_date,
+                ),
+            )
+            known = inserted is not None or await self._read(order_id) is not None
+            await self.submissions.settle(order_id, None if known else broker_order_id)
+            return None if inserted is None else int(inserted["row"]), known
+
+        def mirror(written: tuple[int | None, bool]) -> None:
+            row, known = written
+            if known:
+                self.submissions.tracked(order_id)
+            if row is None:
+                return
+            self._last = max(self._last, (row, order_id))
             record = OrderTrackerRecord(
                 order_id=order_id,
                 account_id=validated,
@@ -542,6 +564,14 @@ class OrderTracker:
                 number_unknown=False,
             )
             self._open_cache[self._cache_key(record)] = record
+
+        row, known = await self._saved(write, mirror)
+        if not known:
+            logger.error(
+                "다른 주문이 쓰는 번호라 추적 기록을 만들지 못함: order=%s odno=%s",
+                order_id,
+                broker_order_id,
+            )
         logger.debug(
             "주문 추적 seed: %s / odno=%s %s %s qty=%s (account=%s, inserted=%s)",
             order_id,
@@ -550,7 +580,7 @@ class OrderTracker:
             symbol,
             ordered_qty,
             validated,
-            inserted is not None,
+            row is not None,
         )
 
     async def open_submitted(self, event: OrderSubmittedEvent) -> None:
@@ -581,8 +611,32 @@ class OrderTracker:
             stop_price=event.stop_price,
         )
 
+    async def record_submission(self, event: OrderApprovedEvent) -> bool:
+        """승인된 주문을 증권사로 보내기 전에 적는다. 적고 커밋했으면 참이다."""
+        now = clock.now(UTC)
+        stop = event.stop_price if event.order_type == "stop_limit" else None
+        return await self.submissions.record(
+            Submission(
+                order_id=event.order_id,
+                account_id=event.account_id,
+                bot_id=event.bot_id,
+                strategy_id=event.strategy_id,
+                symbol=event.symbol,
+                side=event.side,
+                order_type=event.order_type,
+                quantity=event.quantity,
+                price=event.price,
+                stop_price=stop,
+                exchange=event.exchange,
+                submitted_at=now.isoformat(),
+                submitted_date=self._submitted_date(now, event),
+            )
+        )
+
     def _submitted_date(
-        self, moment: datetime, event: OrderSubmittedEvent | OrderTrackerRecord
+        self,
+        moment: datetime,
+        event: OrderSubmittedEvent | OrderApprovedEvent | OrderTrackerRecord,
     ) -> str:
         """제출일이나 정정으로 난 번호의 날짜. 하루를 얻지 못하면 UTC의 날짜다."""
         try:

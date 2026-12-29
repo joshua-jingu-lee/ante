@@ -6,7 +6,7 @@ Ante 시스템의 전체 데이터베이스 스키마를 정리한 문서입니�
 > Check 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_db_schema.py --check`
 > 마지막 갱신: 2026-12-29
 
-- 테이블: **27**개
+- 테이블: **28**개
 - 인덱스: **36**개
 
 ## 목차
@@ -58,17 +58,18 @@ erDiagram
 | 14 | [reports](#reports) | `report` | 전략 리포트 | 21 |
 | 15 | [strategies](#strategies) | `strategy` | 전략 등록 정보 | 13 |
 | 16 | [fill_outbox](#fill_outbox) | `trade` | 체결 이벤트 transactional outbox (#1949) | 6 |
-| 17 | [order_tracker](#order_tracker) | `trade` |  | 19 |
-| 18 | [order_broker_numbers](#order_broker_numbers) | `trade` |  | 9 |
-| 19 | [positions](#positions) | `trade` | 현재 포지션 | 7 |
-| 20 | [position_history](#position_history) | `trade` | 포지션 변동 이력 | 12 |
-| 21 | [trades](#trades) | `trade` | 체결 기록 | 17 |
-| 22 | [bot_budgets](#bot_budgets) | `treasury` | 봇별 예산 | 8 |
-| 23 | [treasury_transactions](#treasury_transactions) | `treasury` | 자금 트랜잭션 이력 | 7 |
-| 24 | [treasury_fill_dedup](#treasury_fill_dedup) | `treasury` | 체결 이벤트 멱등 dedup (#1957) | 4 |
-| 25 | [treasury_state](#treasury_state) | `treasury` | 계좌별 자산 상태 | 6 |
-| 26 | [treasury_daily_snapshots](#treasury_daily_snapshots) | `treasury` | 일간 자산 스냅샷 | 14 |
-| 27 | [treasury_reservations](#treasury_reservations) | `treasury` | 미종결 매수 주문의 잔여 예약 (#2770) | 5 |
+| 17 | [order_submissions](#order_submissions) | `trade` | 증권사로 보내기 전에 적는 새 주문의 제출 (#2998) | 15 |
+| 18 | [order_tracker](#order_tracker) | `trade` |  | 19 |
+| 19 | [order_broker_numbers](#order_broker_numbers) | `trade` |  | 9 |
+| 20 | [positions](#positions) | `trade` | 현재 포지션 | 7 |
+| 21 | [position_history](#position_history) | `trade` | 포지션 변동 이력 | 12 |
+| 22 | [trades](#trades) | `trade` | 체결 기록 | 17 |
+| 23 | [bot_budgets](#bot_budgets) | `treasury` | 봇별 예산 | 8 |
+| 24 | [treasury_transactions](#treasury_transactions) | `treasury` | 자금 트랜잭션 이력 | 7 |
+| 25 | [treasury_fill_dedup](#treasury_fill_dedup) | `treasury` | 체결 이벤트 멱등 dedup (#1957) | 4 |
+| 26 | [treasury_state](#treasury_state) | `treasury` | 계좌별 자산 상태 | 6 |
+| 27 | [treasury_daily_snapshots](#treasury_daily_snapshots) | `treasury` | 일간 자산 스냅샷 | 14 |
+| 28 | [treasury_reservations](#treasury_reservations) | `treasury` | 미종결 매수 주문의 잔여 예약 (#2770) | 5 |
 
 ## DDL
 
@@ -425,6 +426,30 @@ CREATE INDEX IF NOT EXISTS idx_fill_outbox_unpublished
     ON fill_outbox(published, id);
 ```
 
+### order_submissions
+
+모듈: `trade.order_submissions`
+
+```sql
+CREATE TABLE IF NOT EXISTS order_submissions (
+    order_id        TEXT PRIMARY KEY,
+    account_id      TEXT NOT NULL,
+    bot_id          TEXT NOT NULL,
+    strategy_id     TEXT NOT NULL,
+    symbol          TEXT NOT NULL,
+    side            TEXT NOT NULL,
+    order_type      TEXT NOT NULL,
+    quantity        REAL NOT NULL,
+    price           REAL,
+    stop_price      REAL,
+    exchange        TEXT,
+    submitted_at    TEXT NOT NULL,
+    submitted_date  TEXT NOT NULL,
+    broker_order_id TEXT,
+    absent_at       TEXT
+);
+```
+
 ### order_tracker
 
 모듈: `trade.order_tracker`
@@ -733,6 +758,7 @@ CREATE INDEX IF NOT EXISTS idx_treasury_reservations_account
 | `reports` | 영구 보존 |
 | `strategies` | 영구 보존 |
 | `fill_outbox` | 영구 보존 |
+| `order_submissions` | 끝나면 삭제. 접수 여부를 모르는 주문만 남는다 |
 | `order_tracker` | 영구 보존 |
 | `order_broker_numbers` | 영구 보존 |
 | `positions` | 영구 보존 |

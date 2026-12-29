@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 import sqlite3
 from datetime import UTC, datetime
@@ -481,15 +482,22 @@ async def test_recording_again_keeps_changed_row(chain: Chain, change: str) -> N
     assert open_ids == ([] if change == "terminal" else ["ord-1"])
 
 
-async def test_cancel_after_response_without_tracker_is_unchanged(
-    db: Database,
-) -> None:
-    """추적기를 받지 않은 게이트웨이는 지금처럼 취소만 올린다."""
+@pytest.mark.parametrize("side", ["buy", "sell"])
+async def test_cancel_after_response_without_tracker(db: Database, side: str) -> None:
+    """추적기를 받지 않은 게이트웨이는 매수를 내지 않고, 매도는 취소만 올린다."""
     c = Chain(db)
     await c.setup(with_tracker=False)
+    event = dataclasses.replace(c.validated(), side=side)
+    if side == "buy":
+        await c.bus.publish(event)
+        assert c.broker.calls == []
+        assert [f.error_code for f in c.seen.failed] == ["submission_not_recorded"]
+        assert c.budget() == (BUDGET, 0.0)
+        return
     calls = _spy_open_submitted(c.tracker)
     cut = Cut(c, "before-tracker")
     await cut.install()
+    c.validated = lambda: event  # type: ignore[method-assign, misc, assignment]
 
     await cut.run_and_cut()
 
@@ -497,10 +505,6 @@ async def test_cancel_after_response_without_tracker_is_unchanged(
     assert await c.tracker.get("ord-1") is None
     assert c.seen.failed == []
     assert c.seen.notes == []
-
-    await c.stopped()
-
-    assert c.budget() == (BUDGET, 0.0)
 
 
 async def test_second_cancel_while_recording_still_cancels(chain: Chain) -> None:
@@ -533,6 +537,8 @@ async def test_second_cancel_while_recording_still_cancels(chain: Chain) -> None
     assert task.cancelled()
     assert chain.seen.failed == []
     assert chain.seen.notes == []
+    record = await chain.tracker.get("ord-1")
+    assert record is not None and record.broker_order_id == "BRK-1"
 
 
 async def test_recording_error_still_reraises_cancel(

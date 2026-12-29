@@ -6,7 +6,7 @@
 **지우는 때**: 표지는 승인 이벤트의 발행이 돌아오면 지워진다. 그 이벤트의 구독자는
 ``EXPECTED_SUBSCRIBERS`` 의 둘이고, 두 처리기와 발행과 추적 기록의 처리기가 일을 다른
 태스크로 떼어 내지 않으며 코루틴을 모두 기다린다. 끝까지 기다리는 ``run_to_end`` 는
-떼어 냄이 아니다.
+떼어 냄이 아니다. 떼어 내는 것은 ``JOINED`` 하나이고 발행이 돌아오기 앞에 기다린다.
 
 **쓰고 읽는 자리**: 표지를 쓰는 자리는 ``_submitting`` 하나이고 ``finally`` 가 지운다.
 읽는 자리는 ``_order_still_open`` 의 첫 문장이다(추적기를 읽는 기다림의 앞).
@@ -104,6 +104,9 @@ ROOTS = [
     (_MAIN, "<module>", "_subscribe_order_tracker"),
 ]
 "발행이 돌아오기 전에 끝나야 하는 일의 시작의 (파일, 클래스, 함수)."
+JOINED = [(_GATEWAY, "_start_closing", "asyncio.create_task")]
+"""실패의 끝과 나란히 도는 제출의 기록의 지움(#2998). 예약을 건드리지 않고,
+``_finish_closing`` 이 기다린다(``test_order_submission_sites.py`` 가 잠근다)."""
 DETACHERS = frozenset(
     {
         "create_task",
@@ -301,7 +304,7 @@ def test_every_reservation_is_made_inside_the_mark() -> None:
 
 def test_the_approval_is_handled_before_the_publish_returns() -> None:
     assert subscribers(_sources()) == EXPECTED_SUBSCRIBERS
-    assert detached(_sources()) == []
+    assert list(dict.fromkeys(detached(_sources()))) == JOINED
 
 
 def test_the_walk_reaches_the_submit_and_the_fill() -> None:
@@ -458,7 +461,8 @@ def test_control_another_subscriber_is_caught() -> None:
     ],
 )
 def test_control_a_detached_step_is_caught(path: str, old: str, new: str) -> None:
-    assert detached(_changed(path, old, new)) != []
+    changed = detached(_changed(path, old, new))
+    assert list(dict.fromkeys(changed)) != JOINED
 
 
 def test_control_another_write_of_the_mark_is_caught() -> None:

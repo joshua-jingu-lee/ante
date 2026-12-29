@@ -510,7 +510,7 @@ def schema_db(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture
 def ledger(schema_db: Path, tmp_path: Path) -> Path:
-    """등식 열이 모두 서는 DB: 실전 봇 b1, 가상 봇 v1, 삭제된 봇 gone."""
+    """등식 열하나가 모두 서는 DB: 실전 봇 b1, 가상 봇 v1, 삭제된 봇 gone."""
     path = tmp_path / "ante.db"
     shutil.copy(schema_db, path)
     with closing(sqlite3.connect(path)) as conn:
@@ -569,7 +569,8 @@ def test_every_equation_holds(ledger: Path) -> None:
 
 
 def test_every_equation_sees_rows(ledger: Path) -> None:
-    """R9는 정산을 기다리는 체결이 있어야 행이 있다. 그 행은 아래의 칸이 넣고 본다."""
+    """R9와 R10은 정산을 기다리는 체결과 끝을 모르는 제출이 있어야 행이 있다. 그 행은
+    아래의 칸이 넣고 본다."""
     with closing(sqlite3.connect(ledger)) as conn:
         rows = {
             r: len(conn.execute(q).fetchall()) for r, q in judges.LEDGER_QUERIES.items()
@@ -584,7 +585,8 @@ def test_every_equation_sees_rows(ledger: Path) -> None:
         "R7": 4,
         "R8": 1,
         "R9": 0,
-        "R10": 1,
+        "R10": 0,
+        "R11": 1,
     }
 
 
@@ -749,12 +751,21 @@ BREAKS = [
         [("R9", "live/b1/o-full:3.0", "예약 없음 != 예약 있음")],
     ),
     (
+        "submission-of-unknown-outcome",
+        [
+            "INSERT INTO order_submissions (order_id, account_id, bot_id, strategy_id,"
+            " symbol, side, order_type, quantity, submitted_at, submitted_date)"
+            " VALUES ('o-lost', 'live', 'b1', 's', '1', 'buy', 'market', 1, '', '')",
+        ],
+        [("R10", "live/b1/o-lost", "모름 != 끝남")],
+    ),
+    (
         "buy-stopped-by-a-missing-fill",
         [
             "UPDATE trades SET reason = 'fills_unsettled: held_fill'"
             " WHERE trade_id = 't5'",
         ],
-        [("R10", "fills_unsettled", "1 != 0")],
+        [("R11", "fills_unsettled", "1 != 0")],
     ),
 ]
 
@@ -1060,10 +1071,18 @@ class TestUnreadableDatabase:
             ("DROP TABLE treasury_reservations", ["R2", "R4", "R8", "R9"]),
             ("DROP TABLE fill_outbox", ["R4", "R7", "R9"]),
             ("DROP TABLE treasury_fill_dedup", ["R9"]),
+            ("DROP TABLE order_submissions", ["R10"]),
             ("ALTER TABLE bot_budgets RENAME COLUMN returned TO back", ["R1", "R7"]),
             ("ALTER TABLE trades RENAME COLUMN order_id TO oid", ["R6"]),
         ],
-        ids=["no-table", "no-outbox", "no-dedup", "no-column", "no-trade-column"],
+        ids=[
+            "no-table",
+            "no-outbox",
+            "no-dedup",
+            "no-submissions",
+            "no-column",
+            "no-trade-column",
+        ],
     )
     def test_missing_table_or_column(
         self, ledger: Path, statement: str, rules: list[str]

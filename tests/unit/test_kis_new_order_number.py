@@ -12,7 +12,7 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -28,6 +28,7 @@ from ante.eventbus.events import (
     OrderSubmittedEvent,
 )
 from ante.gateway import APIGateway, RateLimitConfig
+from ante.trade.order_tracker import OrderTracker
 from ante.treasury import Treasury
 from tests.unit._readiness_gate_helpers import make_account, ready_registry
 from tests.unit.test_kis_non_object_body import UNKNOWN_PREFIX
@@ -253,12 +254,12 @@ async def _gateway_chain(body: bytes, db_path: Path) -> Chain:
     account_service = AsyncMock()
     account_service.get_broker = AsyncMock(return_value=adapter)
     account_service.get = AsyncMock(return_value=make_account("acc-001"))
-    tracker = AsyncMock()
-    tracker.get = AsyncMock(return_value=MagicMock())
     eventbus = EventBus()
     db = Database(str(db_path))
     await db.connect()
     try:
+        tracker = OrderTracker(db)
+        await tracker.initialize()
         treasury = Treasury(db=db, eventbus=eventbus, account_id="acc-001")
         await treasury.initialize()
         await treasury.set_account_balance(10_000_000.0)
