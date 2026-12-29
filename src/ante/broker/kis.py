@@ -20,9 +20,11 @@ from ante.broker.base import (
 )
 from ante.broker.circuit_breaker import CircuitBreaker
 from ante.broker.error_codes import (
+    GATEWAY_MSG_CODE_PREFIXES,
     PERMANENT_MSG_CODES,
     TOKEN_RATE_LIMIT_MSG_CODE,
     TRANSIENT_MSG_CODES,
+    UNSURE_MSG_CODES,
     describe_error_body,
     get_error_message,
     is_retryable_http_status,
@@ -118,6 +120,7 @@ _UNKNOWN_OUTCOME_HTTP_STATUSES = frozenset({500, 502, 503, 504})
 _ORDER_OUTCOME_UNKNOWN_PREFIX = "주문 접수 여부 미상 — 다시 보내지 않음: "
 
 _RT_CD_MISSING_ATTR = "_kis_rt_cd_missing"
+_ANSWERED_ATTR = "_kis_answered_refusal"
 
 _REGISTERED_MSG_CODES = (
     PERMANENT_MSG_CODES | TRANSIENT_MSG_CODES | {TOKEN_RATE_LIMIT_MSG_CODE}
@@ -268,7 +271,15 @@ def _described(
 
 
 def _order_outcome_unknown(error: Exception) -> bool:
-    """접수 여부를 알 수 없는 실패(무응답·끊김·미등록 코드 5xx·해석 못 한 200)인지."""
+    """접수 여부를 알 수 없는 실패인지. 직전 거래를 확인하라는 코드와 3xx도 든다."""
+    unsure = isinstance(error, APIError) and (
+        error.error_code in UNSURE_MSG_CODES or 300 <= error.status_code < 400
+    )
+    return unsure or _unanswered(error)
+
+
+def _unanswered(error: Exception) -> bool:
+    """답을 알 수 없는 실패(무응답·끊김·미등록 코드 5xx·해석 못 한 200)인지."""
     import aiohttp
 
     if isinstance(
@@ -294,6 +305,17 @@ def _order_outcome_unknown(error: Exception) -> bool:
     return False
 
 
+def _marked(error: APIError, resp: KISResponse) -> APIError:
+    """증권사가 답한 분명한 거부에 표지를 단다. 차단기의 실패로 세지 않는다."""
+    refused = isinstance(resp.rt_cd, str) and resp.rt_cd.strip() not in ("", "0")
+    coded = error.status_code == 0 or bool(resp.code.strip())
+    busy = error.status_code == 429 or resp.code in TRANSIENT_MSG_CODES
+    if refused and coded and not busy:
+        gateway = resp.code.startswith(GATEWAY_MSG_CODE_PREFIXES)
+        setattr(error, _ANSWERED_ATTR, not gateway)
+    return error
+
+
 def _refused_with_code(error: Exception) -> bool:
     """일시 코드와 토큰 코드가 아닌 오류 코드가 붙은 ``APIError``인지."""
     return (
@@ -307,6 +329,11 @@ def _refused_with_code(error: Exception) -> bool:
 def _clearly_refused(error: Exception) -> bool:
     """증권사가 분명히 거부한 응답인지(접수 여부를 모르는 실패는 아니다)."""
     return _refused_with_code(error) and not _order_outcome_unknown(error)
+
+
+def _second_cancel_refused(error: Exception) -> bool:
+    """취소의 둘째 바디가 거부된 응답인지."""
+    return _refused_with_code(error) and not _unanswered(error)
 
 
 def _cancel_refused(error: Exception) -> bool:
@@ -490,7 +517,8 @@ class KISBaseAdapter(BrokerAdapter):
         self._unfinished_lists = UnfinishedLists()
 
     def bind_account(self, account_id: str, eventbus: EventBus) -> None:
-        """목록 조회의 알림에 적을 계좌와 알림을 낼 버스를 묶는다."""
+        """목록 조회와 차단기의 알림에 적을 계좌와 알림을 낼 버스를 묶는다."""
+        self._circuit_breaker.bind(account_id, eventbus)
         self._unfinished_lists.bind(account_id, eventbus)
 
     async def tell_incomplete_list(self, error: IncompleteListError) -> None:
@@ -711,12 +739,13 @@ class KISBaseAdapter(BrokerAdapter):
                     retryable = False
                 elif msg_cd in TRANSIENT_MSG_CODES:
                     retryable = True
-                raise APIError(
+                coded = APIError(
                     f"KIS API Error [{msg_cd}]: {msg1}",
                     error_code=msg_cd,
                     status_code=response.status,
                     retryable=retryable,
                 )
+                raise _marked(coded, resp)
             summary = describe_error_body(payload)
             raise APIError(
                 f"HTTP {response.status}: {summary}",
@@ -747,7 +776,7 @@ class KISBaseAdapter(BrokerAdapter):
             )
             if parsed.rt_cd in (None, ""):
                 setattr(error, _RT_CD_MISSING_ATTR, True)
-            raise error
+            raise _marked(error, parsed)
         return parsed.body
 
     async def _request(
@@ -824,6 +853,7 @@ class KISBaseAdapter(BrokerAdapter):
                 if (
                     record_failure
                     and not call.past_breaker
+                    and (unknown or not getattr(e, _ANSWERED_ATTR, False))
                     and not (cb_exempt_timeout and isinstance(e, TimeoutError))
                 ):
                     self._circuit_breaker.record_failure()
@@ -861,7 +891,7 @@ class KISBaseAdapter(BrokerAdapter):
                     return body, resp.headers.get("tr_cont", "")
             else:
                 async with self._session.post(
-                    url, headers=headers, json=json_data
+                    url, headers=headers, json=json_data, allow_redirects=False
                 ) as resp:
                     body = await self._handle_response(resp)
                     return body, resp.headers.get("tr_cont", "")
@@ -1451,7 +1481,7 @@ class KISDomesticAdapter(KISBaseAdapter):
                     e,
                 )
             if not once:
-                call.refused = _clearly_refused
+                call.refused = _second_cancel_refused
         await self._request("POST", url, tr_id, json_data=plain, stop_limit=call)
 
     async def modify_order(

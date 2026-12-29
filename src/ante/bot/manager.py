@@ -15,6 +15,7 @@ from ante.account.models import AccountStatus, TradingMode
 from ante.account.presets import account_market
 from ante.account.scoping import require_account_id
 from ante.bot.bot import Bot
+from ante.bot.cancel_lanes import in_lanes
 from ante.bot.config import (
     BotConfig,
     BotStatus,
@@ -84,6 +85,7 @@ from ante.bot.supervisor import (
     BotSupervisor,
     in_supervisor,
 )
+from ante.broker.order_types import cancels_past_breaker
 from ante.core.account_id import AccountError, InvalidAccountIdError
 from ante.core.uncancelled import cancel_requested
 from ante.eventbus.events import (
@@ -1072,14 +1074,19 @@ class BotManager:
         except Exception:
             logger.exception("계좌 정지 — 열린 주문 조회 실패: account=%s", account_id)
             return dataclasses.replace(cleanup, lookup_failed=True)
-        for record in sorted(records, key=lambda r: r.number_unknown):
-            if self._sweep_skips(record):
-                cleanup = _tally(cleanup, "skipped")
-                continue
-            outcome = await self._request_cancel(
-                record, "account_suspended", skip=self._sweep_skips
-            )
-            cleanup = _tally(cleanup, outcome)
+
+        async def lane(orders: list[OrderTrackerRecord]) -> None:
+            nonlocal cleanup
+            for record in orders:
+                outcome = "skipped"
+                if not self._sweep_skips(record):
+                    outcome = await self._request_cancel(
+                        record, "account_suspended", skip=self._sweep_skips
+                    )
+                cleanup = _tally(cleanup, outcome)
+
+        ordered = sorted(records, key=lambda r: r.number_unknown)
+        await in_lanes(ordered, lambda r: cancels_past_breaker(r.order_type), lane)
         logger.info(
             "계좌 정지 주문 정리: account=%s 취소 %d건, 실패 %d건, 건너뜀 %d건",
             account_id,

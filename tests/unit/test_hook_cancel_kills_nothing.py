@@ -709,16 +709,17 @@ EVENT_CALLS = {
 
 LOOPS = {
     (DRAIN, "_publish_row"): "공용의 길: 제자리에서 가른다",
-    (("bot/manager.py", "BotManager._sweep_account"), "_request_cancel"): "출구",
+    (("bot/manager.py", "BotManager._sweep_account.lane"), "_request_cancel"): "출구",
     (("bot/manager.py", "BotManager._run_suspension_cleanup"), "_sweep_round"): "출구",
     (("bot/leftover_orders.py", "LeftoverOrders._sweep"), "_again"): "출구",
     (("bot/leftover_orders.py", "LeftoverOrders._tell"), "publish"): "알림",
-    (("bot/bot.py", "Bot._publish_actions"), "publish"): "그 봇의 태스크",
+    (("bot/bot.py", "Bot._publish_actions.lane"), "publish"): "그 봇의 태스크",
     (("bot/bot.py", "Bot._publish_signals"), "_send"): "그 봇의 태스크",
     (
         ("broker/fill_scheduler.py", "FillReconcileScheduler._tell_stop_limits"),
         "publish",
     ): "알림",
+    (("broker/circuit_breaker.py", "CircuitBreaker._tell"), "publish"): "알림",
     (("broker/unfit_fills.py", "UnfitFills.tell"), "_send"): "알림",
     (("main.py", "_init_gateway"), "publish"): "알림",
     (("main.py", "_init_treasury_sync"), "publish"): "알림",
@@ -759,10 +760,10 @@ def test_the_cancel_requests_leave_by_one_exit() -> None:
     sources = _sources()
     assert calls(sources, "OrderCancelEvent") == {
         EXIT: 1,
-        ("bot/bot.py", "Bot._publish_actions"): 1,
+        ("bot/bot.py", "Bot._publish_actions.lane"): 1,
     }
     assert calls(sources, "_request_cancel") == {
-        ("bot/manager.py", "BotManager._sweep_account"): 1,
+        ("bot/manager.py", "BotManager._sweep_account.lane"): 1,
         ("bot/manager.py", "BotManager.recancel"): 2,
         ("bot/manager.py", "BotManager._ports"): 1,
     }
@@ -781,6 +782,7 @@ def test_one_function_judges_where_a_cancel_came_from() -> None:
         ("notification/telegram_receiver.py", "TelegramCommandReceiver._work"): 1,
     }
     assert calls(sources, "cancel_requested") == {
+        ("broker/circuit_breaker.py", "CircuitBreaker._tell"): 1,
         DRAIN: 1,
         (DRAIN[0], "FillOutboxPublisher._run"): 1,
         EXIT: 1,

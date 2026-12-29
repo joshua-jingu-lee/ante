@@ -541,7 +541,9 @@ def test_nothing_in_the_source_copies_an_object() -> None:
 
 def test_a_modify_is_made_in_one_place_and_published_there() -> None:
     """정정의 이벤트는 한 자리에서 만들고, 만든 그 자리에서 한 번 발행한다."""
-    assert modify_makers(_sources()) == [("bot/bot.py", "Bot._publish_actions", True)]
+    assert modify_makers(_sources()) == [
+        ("bot/bot.py", "Bot._publish_actions.lane", True)
+    ]
 
 
 def test_no_received_event_is_published_again() -> None:

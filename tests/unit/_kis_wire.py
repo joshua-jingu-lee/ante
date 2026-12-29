@@ -39,7 +39,7 @@ class Wire:
         return [body for _, body in self.sent]
 
     def post(
-        self, url: str, headers: Mapping[str, str], json: Mapping[str, Any]
+        self, url: str, headers: Mapping[str, str], json: Mapping[str, Any], **_: Any
     ) -> _Ctx:
         self.sent.append((headers["tr_id"], dict(json)))
         answer = self.script.pop(0) if len(self.script) > 1 else self.script[0]

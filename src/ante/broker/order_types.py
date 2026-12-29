@@ -10,6 +10,11 @@ from ante.broker.registry import BROKER_REGISTRY
 _VIRTUAL_FILLABLE: frozenset[str] = frozenset({"market", "limit"})
 
 
+def cancels_past_breaker(order_type: str) -> bool:
+    """그 유형의 주문의 취소가 차단기를 보지 않는지."""
+    return order_type == "stop_limit"
+
+
 def account_order_types(
     broker_type: str, broker_config: object, trading_mode: str
 ) -> frozenset[str]:

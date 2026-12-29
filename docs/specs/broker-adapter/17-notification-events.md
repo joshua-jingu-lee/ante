@@ -39,9 +39,10 @@ category: broker
 
 > 소스: `src/ante/broker/circuit_breaker.py` — CircuitBreaker
 
-**트리거**: 연속 실패 횟수가 임계치(`failure_threshold`)에 도달하여 CLOSED/HALF_OPEN → OPEN으로 전환될 때
+**트리거**: 연속 실패([10](10-commission-info.md)의 「무엇을 세는가」)가 임계치(`failure_threshold`)에 도달하여 CLOSED → OPEN으로 전환될 때. 회복의 시험이 실패해 다시 열리면(HALF_OPEN → OPEN) 마지막 알림에서 6시간이 지났을 때만 다시 낸다. 닫힌 뒤 다시 열리면 다시 알리므로, 열리고 닫히기를 되풀이하면 그때마다 차단과 복구가 짝으로 온다. 이벤트 버스의 발행이 던지면 로그로 남기고 다음 열림에서 다시 낸다. 버스는 구독자의 예외를 삼키므로 전송의 실패는 여기서 알 수 없다.
 
 **데이터 수집**:
+- `CircuitBreaker.bind` → 계좌 ID와 이벤트 버스(계좌 서비스가 어댑터를 만들 때 묶는다)
 - `CircuitBreaker._name` → 브로커 이름
 - `old_state`, `new_state` → 상태 전환 정보
 - `reason` → 전환 사유
@@ -53,7 +54,7 @@ level: error
 title: 서킷 브레이커 차단
 category: broker
 
-브로커 `{broker_name}`
+계좌 `{account_id}` · 브로커 `{broker_name}`
 {old_state} → *{new_state}* ({reason})
 ```
 
@@ -61,9 +62,10 @@ category: broker
 
 > 소스: `src/ante/broker/circuit_breaker.py` — CircuitBreaker
 
-**트리거**: HALF_OPEN 상태에서 API 호출 성공하여 CLOSED로 전환될 때
+**트리거**: 차단을 알린 차단기가 HALF_OPEN 상태에서 API 호출에 성공하여 CLOSED로 전환될 때 한 번. 알린 기억은 메모리에만 있어, 서버를 다시 띄우거나 어댑터가 새로 만들어지면 복구를 알리지 않는다.
 
 **데이터 수집**:
+- `CircuitBreaker.bind` → 계좌 ID와 이벤트 버스(계좌 서비스가 어댑터를 만들 때 묶는다)
 - `CircuitBreaker._name` → 브로커 이름
 - `old_state`, `new_state` → 상태 전환 정보
 - `reason` → 전환 사유
@@ -75,7 +77,7 @@ level: info
 title: 서킷 브레이커 복구
 category: broker
 
-브로커 `{broker_name}`
+계좌 `{account_id}` · 브로커 `{broker_name}`
 {old_state} → *{new_state}* ({reason})
 ```
 
