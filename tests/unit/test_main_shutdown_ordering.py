@@ -84,6 +84,12 @@ async def test_shutdown_keeps_ipc_socket_alive_until_db_closed(
 
     # BotManager stub
     class _StubBotManager:
+        def end_hooks(self) -> None:
+            return None
+
+        async def close_hooks(self) -> None:
+            return None
+
         async def stop_all(self) -> None:
             events.append("bot_stop_all")
 
@@ -162,6 +168,12 @@ async def test_shutdown_sweeps_signal_channels_before_bots_and_db(
             await super().close_all(reason)
 
     class _StubBotManager:
+        def end_hooks(self) -> None:
+            return None
+
+        async def close_hooks(self) -> None:
+            return None
+
         async def stop_all(self) -> None:
             events.append("bot_stop_all")
 
@@ -209,6 +221,12 @@ async def test_shutdown_socket_file_present_during_bot_and_db_phase(
     db_close_socket_present: list[bool] = []
 
     class _StubBotManager:
+        def end_hooks(self) -> None:
+            return None
+
+        async def close_hooks(self) -> None:
+            return None
+
         async def stop_all(self) -> None:
             bot_stop_socket_present.append(Path(socket_path).exists())
 
@@ -254,6 +272,12 @@ async def test_shutdown_sets_shutting_down_before_bot_stop(
     state_at_bot_stop: list[IPCServerState] = []
 
     class _StubBotManager:
+        def end_hooks(self) -> None:
+            return None
+
+        async def close_hooks(self) -> None:
+            return None
+
         async def stop_all(self) -> None:
             state_at_bot_stop.append(server.state)
 
@@ -303,6 +327,12 @@ async def test_active_connection_mutating_command_rejected_during_shutdown(
     assert response_before_shutdown["status"] == "ok"
 
     class _StubBotManager:
+        def end_hooks(self) -> None:
+            return None
+
+        async def close_hooks(self) -> None:
+            return None
+
         async def stop_all(self) -> None:
             response = await server._dispatch(
                 {
@@ -354,6 +384,12 @@ async def test_active_connection_read_only_command_allowed_during_shutdown(
     responses: list[dict] = []
 
     class _StubBotManager:
+        def end_hooks(self) -> None:
+            return None
+
+        async def close_hooks(self) -> None:
+            return None
+
         async def stop_all(self) -> None:
             responses.append(
                 await server._dispatch(
@@ -415,6 +451,12 @@ async def test_read_only_command_rejected_before_db_close(
     states_at_db_close: list[IPCServerState] = []
 
     class _StubBotManager:
+        def end_hooks(self) -> None:
+            return None
+
+        async def close_hooks(self) -> None:
+            return None
+
         async def stop_all(self) -> None:
             pass
 
@@ -468,6 +510,12 @@ async def test_post_stopped_dispatch_rejected(
     await server.start()
 
     class _StubBotManager:
+        def end_hooks(self) -> None:
+            return None
+
+        async def close_hooks(self) -> None:
+            return None
+
         async def stop_all(self) -> None:
             pass
 
