@@ -15,7 +15,7 @@ import pytest
 from ante.broker.exceptions import ORDER_OUTCOME_UNKNOWN, APIError
 from ante.broker.kis import _StopLimitCall
 from tests.unit._breaker_matrix import MODEL, AnyWire, unpack
-from tests.unit._overseas_ends import BEFORE, domestic_ends, wide_answers
+from tests.unit._overseas_ends import BEFORE, EXTRAS, domestic_ends, wide_answers
 from tests.unit.kis_overseas_adapter_kit import overseas
 from tests.unit.test_kis_order_outcome_unknown import Outcome
 
@@ -26,7 +26,6 @@ MOST = 4
 
 RESENT, REFUSED, UNKNOWN, ACCEPTED = "다시 보냄", "거부", "미상", "받음"
 LIMITED = {
-    "429/nothing",
     "429/absent/absent",
     "429/absent/EGW00201",
     "429/one/absent",
@@ -35,8 +34,17 @@ LIMITED = {
     "500/one/EGW00201",
     "502/one/EGW00201",
     "503/one/EGW00201",
+    "429/upper-case-name",
+    *(
+        f"{status}/{shape}"
+        for status in (200, 429, 500, 502, 503)
+        for shape in ("two-names-limit", "empty-number")
+    ),
 }
-"증권사가 호출의 한도로 돌려보낸 답. 이 밖의 답 뒤에는 요청이 더 나가지 않는다."
+"""증권사가 호출의 한도로 돌려보낸 답. 이 밖의 답 뒤에는 요청이 더 나가지 않는다.
+
+이름이 대문자인 칸은 저장소가 코드로 읽지 않아 코드가 없는 답과 같다.
+"""
 REFUSALS = {
     "200/one/absent",
     "200/one/empty",
@@ -49,6 +57,8 @@ REFUSALS = {
     "400/one/APBK0919",
     f"403/one/{MODEL}",
     "403/one/APBK0919",
+    f"418/one/{MODEL}",
+    "418/one/APBK0919",
 }
 SHAPES: dict[str, Outcome] = {
     **wide_answers(),
@@ -75,7 +85,7 @@ def counted(name: str) -> int:
         text = code not in ("null", "number")
         refused = expected(name) in (REFUSED, ACCEPTED)
         plain = text and not permanent and code != "EGW00133"
-        return int(bool(rest) and plain and not refused)
+        return int((bool(rest) or result in EXTRAS) and plain and not refused)
     if status not in ("429", "500", "502", "503"):
         return 0
     read = rest and result not in ("absent", "empty", "zero")
@@ -140,14 +150,14 @@ async def test_only_a_limit_reply_sends_the_order_again() -> None:
                 wrong.append(f"{tr_id} {name}: {got}")
             ends[expected(name)] += 1
     assert not wrong, (len(wrong), wrong[:20])
-    assert ends == {RESENT: 36, REFUSED: 44, ACCEPTED: 72, UNKNOWN: 6468}
+    assert ends == {RESENT: 76, REFUSED: 52, ACCEPTED: 72, UNKNOWN: 7784}
 
 
 @pytest.mark.parametrize("limits", [1, 2, 3])
 async def test_the_reply_after_a_limit_decides_the_end(limits: int) -> None:
     """한도의 뒤에 온 답이 끝을 정한다. 한도의 답의 꼴은 가리지 않는다."""
     wrong = []
-    for limit in ("429/nothing", "200/one/EGW00201"):
+    for limit in ("429/absent/absent", "200/one/EGW00201"):
         for name, answer in SHAPES.items():
             got = await send("TTTT1002U", [*[SHAPES[limit]] * limits, answer])
             got.pop("error")
@@ -182,6 +192,17 @@ async def test_the_reply_after_a_limit_decides_the_end(limits: int) -> None:
         "400/one/absent",
         "200/one/APBK0600",
         "200/one/EGW00133",
+        "429/nothing",
+        "429/other-name-unsure",
+        "429/other-name-unknown",
+        "429/two-names-differ",
+        "429/numbered-limit",
+        "429/numbered-no-code",
+        "200/numbered-limit",
+        "500/numbered-by-int",
+        "200/padded-APBK0919",
+        "400/padded-APBK0919",
+        "200/padded-EGW00301",
         "timeout",
         "new-kind",
     ],
@@ -215,4 +236,4 @@ async def test_the_domestic_requests_end_as_before() -> None:
             for what, after in row.items():
                 assert after == before[name][what], f"{is_paper} {name} {what}"
                 cells += 1
-    assert cells == 21502
+    assert cells == 25935

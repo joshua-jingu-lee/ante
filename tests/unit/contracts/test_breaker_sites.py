@@ -99,6 +99,13 @@ def test_one_definition_decides_the_overseas_orders() -> None:
         OVERSEAS_REFUSED: 1,
     }
     assert _calls(sources, "_overseas_refused") == {UNKNOWN: 1, REQUEST: 1}
+    codes = {"TTTT1002U", "TTTT1006U", "VTTT1002U", "VTTT1001U"}
+    written = [
+        site
+        for site, node in _nodes({KIS: sources[KIS]})
+        if isinstance(node, ast.Constant) and node.value in codes
+    ]
+    assert written == [(KIS, "")] * len(codes)
 
 
 def test_every_breaker_is_made_once_and_bound() -> None:

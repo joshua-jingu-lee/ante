@@ -1,9 +1,10 @@
 """해외의 신규 주문의 응답의 격자와, 국내의 요청의 끝을 얼린 표의 틀 (#3963).
 
-격자는 ``_breaker_matrix`` 의 것에 상태 403과 408, 결과 코드 ``0`` , 오류 코드
-``APBK0013`` , 객체가 아닌 본문과 빈 본문을 더한 것이다. 국내의 표는 고치기 전의
-소스에서도 돌아서 새 이름을 쓰지 않는다. ``fixtures/domestic_ends_before_overseas.json``
-을 다시 뜨려면 고치기 전의 ``src`` 를 앞에 둔 ``PYTHONPATH`` 로
+격자는 ``_breaker_matrix`` 의 것에 상태 403과 408과 418, 결과 코드 ``0`` , 오류 코드
+``APBK0013`` , 객체가 아닌 본문과 빈 본문과 ``EXTRAS`` 를 더한 것이다. 국내의
+표는 고치기 전의 소스에서도 돌아서 새 이름을 쓰지 않는다.
+``fixtures/domestic_ends_before_overseas.json`` 을 다시 뜨려면 고치기 전의
+``src`` 를 앞에 둔 ``PYTHONPATH`` 로
 ``python -m tests.unit._overseas_ends <낼 파일>`` 을 돌린다.
 """
 
@@ -30,9 +31,28 @@ from tests.unit._breaker_matrix import (
 from tests.unit.test_kis_order_outcome_unknown import Outcome, _status
 
 BEFORE = Path(__file__).parents[1] / "fixtures" / "domestic_ends_before_overseas.json"
-WIDE_STATUSES = (*STATUSES, 403, 408)
+WIDE_STATUSES = (*STATUSES, 403, 408, 418)
 WIDE_RESULTS = {**RESULTS, "zero": "0"}
 WIDE_CODES = {**CODES, "APBK0013": "APBK0013"}
+LIMIT = {"rt_cd": "1", "msg_cd": "EGW00201"}
+EXTRAS: dict[str, dict[str, Any]] = {
+    "other-name-unsure": {"error_code": "EGW00301"},
+    "other-name-unknown": {"error_code": "ZZZZ0001"},
+    "other-name-limit": {"error_code": "EGW00201"},
+    "other-name-null": {"error_code": None},
+    "two-names-limit": {**LIMIT, "error_code": "EGW00201"},
+    "two-names-differ": {**LIMIT, "error_code": "EGW00301"},
+    "upper-case-name": {"MSG_CD": "EGW00301"},
+    "numbered-limit": {**LIMIT, "output": {"ODNO": "0000001"}},
+    "numbered-by-int": {**LIMIT, "output": {"ODNO": 1}},
+    "numbered-no-code": {"output": {"ODNO": "0000001"}},
+    "empty-number": {**LIMIT, "output": {"ODNO": ""}},
+    **{
+        f"padded-{code.strip()}": {"rt_cd": "1", "msg_cd": code}
+        for code in ("APBK0919 ", " APBK0013", " EGW00201", "EGW00301 ", " ZZZZ0001 ")
+    },
+}
+"코드의 다른 이름, 주문번호가 실린 답, 앞뒤에 공백이 붙은 코드."
 
 
 def _body(result: str, code: str) -> str:
@@ -47,6 +67,8 @@ def wide_answers() -> dict[str, Outcome]:
         made[f"{status}/not-json"] = _status(status, "<html>")
         made[f"{status}/array"] = _status(status, "[]")
         made[f"{status}/nothing"] = _status(status, "")
+        for shape, fields in EXTRAS.items():
+            made[f"{status}/{shape}"] = _status(status, json.dumps(fields))
         for result, code in product(WIDE_RESULTS, WIDE_CODES):
             made[f"{status}/{result}/{code}"] = _status(status, _body(result, code))
     return made

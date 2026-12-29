@@ -26,6 +26,7 @@ from ante.broker.error_codes import (
     TRANSIENT_MSG_CODES,
     UNSURE_MSG_CODES,
     describe_error_body,
+    error_code_values,
     get_error_message,
     is_retryable_http_status,
     is_retryable_msg_code,
@@ -300,6 +301,7 @@ def _overseas_refused(error: Exception, tr_id: str) -> bool:
         and error.status_code < 500
         and error.status_code != 408
         and error.error_code != _OVERSEAS_ACCEPTED_EXAMPLE_MSG_CODE
+        and error.error_code.strip() in ("", error.error_code)
     )
 
 
@@ -340,9 +342,12 @@ def _marked(error: APIError, resp: KISResponse) -> APIError:
         setattr(error, _ANSWERED_ATTR, not gateway)
     over = error.status_code == 429
     told = refused or (over and "rt_cd" not in resp.body)
-    named = resp.code == _CALL_LIMIT_MSG_CODE or (over and "msg_cd" not in resp.body)
+    codes = error_code_values(resp.body)
+    named = resp.code == _CALL_LIMIT_MSG_CODE or (over and not codes)
+    alone = all(code == _CALL_LIMIT_MSG_CODE for code in codes)
+    unplaced = KISOrderOutput.from_body(resp.body).odno in (None, "")
     heard = error.status_code == 0 or is_retryable_http_status(error.status_code)
-    setattr(error, _LIMITED_ATTR, told and named and heard)
+    setattr(error, _LIMITED_ATTR, told and named and alone and unplaced and heard)
     return error
 
 
@@ -782,7 +787,7 @@ class KISBaseAdapter(BrokerAdapter):
                 status_code=response.status,
                 retryable=retryable,
             )
-            raise plain if resp is None else _marked(plain, resp)
+            raise _marked(plain, resp) if resp is not None and text else plain
 
         decoded = True
         try:
