@@ -80,7 +80,8 @@ def _shown_prices(sources: _Sources) -> list[tuple[str, str]]:
 
 
 def test_the_average_is_written_in_a_closed_list() -> None:
-    assert _average_writers(_sources()) == {(TRACKER, "OrderTracker.open"), RECORD}
+    opened = (TRACKER, "OrderTracker.open.write")
+    assert _average_writers(_sources()) == {opened, RECORD}
 
 
 def test_the_unit_price_is_made_in_one_place() -> None:
