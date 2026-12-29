@@ -472,8 +472,8 @@ class BotEffects:
                     ends["failed"] += 1
 
         mine = [r for r in records if r.bot_id == self._bot.bot_id]
-        mine.sort(key=lambda r: r.number_unknown)
-        await in_lanes(mine, lambda r: cancels_past_breaker(r.order_type), lane)
+        ordered = sorted(mine, key=lambda r: r.number_unknown)
+        await in_lanes(ordered, lambda r: cancels_past_breaker(r.order_type), lane)
         return Tally(
             cancelled=ends["cancelled"], failed=ends["failed"], skipped=ends["skipped"]
         )

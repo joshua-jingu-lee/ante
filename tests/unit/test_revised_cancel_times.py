@@ -40,6 +40,11 @@ KINDS = ("ok", *FAILURES)
 CLOSE = 0.02
 
 
+def _questions(unknown: int, kind: str) -> int:
+    """거부된 취소의 되풀이가 1분을 넘기면 실패한 물음을 다시 묻는다(스펙 bot/03)."""
+    return 2 if unknown == 10 and kind in FAILURES else 1
+
+
 def _late(now: list[float], before: list[float]) -> float:
     return max(n - b for n, b in zip(now, before, strict=True))
 
@@ -69,7 +74,7 @@ async def test_a_stop_sends_the_known_numbers_first(
                         tmp_path / f"{cell}.db", hands, how, unknown, known, kind
                     )
                     assert now == BEFORE[f"{how}/0/{known}"], cell
-                    assert asked == 1, cell
+                    assert asked == _questions(unknown, kind), cell
                     before = BEFORE[f"{how}/{unknown}/{known}"]
                     assert _late(now, before) < 0, cell
                     blocked += NEVER in before and unknown == 3
@@ -89,7 +94,8 @@ async def test_two_bots_stopped_together_share_the_limit(
                     tmp_path / f"{cell}.db", hands, PAIR, unknown, known, kind
                 )
                 worst = _late(now, BEFORE[f"{PAIR}/{unknown}/{known}"])
-                assert (asked, NEVER in now) == (1, False), cell
+                assert asked == _questions(unknown, kind), cell
+                assert NEVER not in now, cell
                 assert worst <= SLOT + CLOSE, cell
                 late += worst > CLOSE
     assert late
@@ -130,7 +136,7 @@ async def test_a_failed_question_takes_one_slot_too(
                 tmp_path / f"{unknown}-{kind}.db", hands, BOTS, unknown, 12, kind
             )
             before = BEFORE[f"{BOTS}/{unknown}/12"]
-            assert asked == 1
+            assert asked == _questions(unknown, kind)
             assert _late(now, before) <= SLOT + CLOSE, (unknown, kind)
 
 
@@ -149,8 +155,9 @@ async def test_an_account_stopped_with_a_hanging_bot_waits_for_the_deadline(
                 before = BEFORE[f"{how}/{unknown}/{known}"]
                 late = _late(now, before)
                 assert asked == min(unknown, 1), cell
-                # 셋이면 옛 번호의 거부가 차단기를 연다. 고치기 전과 같은 칸이다
-                assert (NEVER in now) == (NEVER in before) == (unknown == 3), cell
+                # 셋이면 옛 번호의 거부가 차단기를 열었다. 이제 세지 않는다(#3951)
+                assert (NEVER in before) == (unknown == 3), cell
+                assert NEVER not in now, cell
                 assert late <= (DEADLINE if unknown else 0) + CLOSE, cell
                 worst = max(worst, late)
     assert worst == pytest.approx(3.85, abs=CLOSE)

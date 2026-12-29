@@ -92,8 +92,9 @@ KIS API 응답 코드를 영구 에러(재시도 불필요)와 일시 에러(재
 | `PERMANENT_MSG_CODES` | 재시도 불필요 코드 frozenset |
 | `TRANSIENT_MSG_CODES` | 재시도 필요 코드 frozenset |
 | `RETRYABLE_HTTP_STATUS_CODES` | 500, 502, 503, 429 |
-| `GATEWAY_MSG_CODE_PREFIXES` | 증권사의 게이트웨이의 코드의 접두사. 차단기의 셈만 읽는다 |
 | `UNSURE_MSG_CODES` | 증권사가 직전 거래를 확인하라고 적은 시간 초과의 코드. 접수 여부 미상이다 |
+
+`GATEWAY_MSG_CODE_PREFIXES`는 증권사의 게이트웨이의 코드의 접두사이고 차단기의 셈만 읽는다.
 
 ### 에러 처리 및 재시도
 

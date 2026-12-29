@@ -119,7 +119,7 @@ def judged_by_hand(sources: _Sources) -> list[str]:
 def test_a_cancel_event_is_made_in_two_places() -> None:
     assert calls(_sources(), "OrderCancelEvent") == {
         (MANAGER, "BotManager._request_cancel"): 1,
-        ("bot/bot.py", "Bot._publish_actions"): 1,
+        ("bot/bot.py", "Bot._publish_actions.lane"): 1,
     }
 
 

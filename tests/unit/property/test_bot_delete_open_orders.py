@@ -65,6 +65,7 @@ class Order:
     account_id: str = ACCT
     strategy_id: str = "s-p"
     number_unknown: bool = False
+    order_type: str = "limit"
 
 
 class FakeTracker:

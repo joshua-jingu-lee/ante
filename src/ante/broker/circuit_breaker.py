@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 from ante.broker.exceptions import CircuitOpenError
 from ante.core import clock
 from ante.core.notice_interval import NoticeInterval
+from ante.core.uncancelled import cancel_requested
 from ante.eventbus.events import CircuitBreakerEvent, NotificationEvent
 
 if TYPE_CHECKING:
@@ -176,31 +177,37 @@ class CircuitBreaker:
         """맡은 것을 차례로 낸다. 발행의 실패는 로그만 남기고 다음으로 간다."""
         while self._untold:
             event = self._untold.popleft()
-            try:
-                await self._eventbus.publish(event)  # type: ignore[union-attr]
-                await self._notify(event)
-            except Exception:
-                logger.exception("차단기의 알림 발행 실패: %s", self._account_id)
+            for publish in (self._eventbus.publish, self._notify):  # type: ignore[union-attr]
+                try:
+                    await publish(event)
+                except (Exception, asyncio.CancelledError):
+                    if cancel_requested():
+                        raise
+                    logger.exception("차단기의 알림 발행 실패: %s", self._account_id)
 
     async def _notify(self, event: CircuitBreakerEvent) -> None:
         """열림은 간격을 두고, 닫힘은 알린 열림에만 한 번 알린다."""
+        account = f"계좌 `{self._account_id}` · " if self._account_id else ""
+        said = (
+            f"{account}브로커 `{event.broker}`\n"
+            f"{event.old_state} → *{event.new_state}* ({event.reason})"
+        )
         if event.new_state == CircuitState.OPEN:
+            opened = NotificationEvent(
+                level="error",
+                title="서킷 브레이커 차단",
+                message=said,
+                category="broker",
+            )
             with self._interval.claim((self._name,)) as due:
                 if due:
-                    await self._send("error", "서킷 브레이커 차단", event)
+                    await self._eventbus.publish(opened)  # type: ignore[union-attr]
         elif event.new_state == CircuitState.CLOSED and len(self._interval):
             self._interval = NoticeInterval()
-            await self._send("info", "서킷 브레이커 복구", event)
-
-    async def _send(self, level: str, title: str, event: CircuitBreakerEvent) -> None:
-        account = f"계좌 `{self._account_id}` · " if self._account_id else ""
-        notice = NotificationEvent(
-            level=level,
-            title=title,
-            message=(
-                f"{account}브로커 `{event.broker}`\n"
-                f"{event.old_state} → *{event.new_state}* ({event.reason})"
-            ),
-            category="broker",
-        )
-        await self._eventbus.publish(notice)  # type: ignore[union-attr]
+            closed = NotificationEvent(
+                level="info",
+                title="서킷 브레이커 복구",
+                message=said,
+                category="broker",
+            )
+            await self._eventbus.publish(closed)  # type: ignore[union-attr]

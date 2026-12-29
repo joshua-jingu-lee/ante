@@ -153,6 +153,23 @@ async def test_a_failed_publish_is_told_at_the_next_opening(
     assert heard.titles() == [OPEN]
 
 
+@pytest.mark.parametrize("end", [RuntimeError, asyncio.CancelledError])
+async def test_a_broken_event_does_not_lose_the_notice(
+    heard: Heard, end: type[BaseException]
+) -> None:
+    """상태의 이벤트의 발행이 예외나 구독자의 취소로 끝나도 알림은 난다."""
+    publish = heard.bus.publish
+
+    async def failing(event: Any) -> None:
+        if isinstance(event, CircuitBreakerEvent):
+            raise end("fake")
+        await publish(event)
+
+    heard.bus.publish = failing  # type: ignore[method-assign]
+    await Seat("acct-1", heard.bus).send(TimeoutError, 5)
+    assert heard.titles() == [OPEN]
+
+
 async def test_a_slow_notice_does_not_hold_a_request(heard: Heard) -> None:
     """알림이 멈춰 있어도 요청은 제 답으로 끝나고, 그 뒤의 것이 차례로 난다."""
     gate = asyncio.Event()
