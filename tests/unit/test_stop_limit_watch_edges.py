@@ -726,3 +726,24 @@ async def test_the_mock_order_filled_before_the_first_poll_is_quiet(
     assert await bench.poll_as_is() == []
     record = await bench.tracker.get("ord-m")
     assert record is not None and record.status == OrderStatus.FILLED
+
+
+@pytest.mark.parametrize(
+    ("order_type", "expected"),
+    [("limit", 990.0), ("stop_limit", 990.0), ("market", None)],
+)
+@pytest.mark.parametrize("mode", [FillMode.DELAYED, FillMode.PARTIAL])
+async def test_the_mock_history_has_the_price_that_was_sent(
+    order_type: str, expected: float | None, mode: FillMode
+) -> None:
+    """시장가면 주문가가 없다. 정정한 주문의 새 행은 새 지정가다 (#3945)."""
+    made = MockBrokerAdapter({"prices": {SYMBOL: 1000.0}})
+    made.set_fill_mode(mode)
+    price = None if order_type == "market" else 990.0
+    stop = 980.0 if order_type == "stop_limit" else None
+    number = await made.place_order(SYMBOL, "buy", 10.0, order_type, price, stop)
+    assert [r["order_price"] for r in await made.get_order_history()] == [expected]
+    if order_type == "limit":
+        assert await made.modify_order(number, price=995.0)
+        rows = await made.get_order_history()
+        assert [r["order_price"] for r in rows] == [990.0, 995.0]
