@@ -28,14 +28,14 @@ from ante.eventbus.events import (
     OrderRejectedEvent,
 )
 from tests.unit._virtual_fee_rig import (
-    PRESET_TYPES,
     QUOTE,
+    RATED_TYPES,
     SYMBOL,
     Book,
     account,
     executor,
     order,
-    preset_account,
+    rated_account,
     rejects_buy,
 )
 
@@ -44,7 +44,7 @@ OLD_RATE = {"buy": 0.00015, "sell": 0.00015 + 0.0023}
 "고치기 전의 실행기가 모든 계좌에 쓰던 상수."
 
 ACCOUNTS: dict[str, tuple[Account, float, float]] = {
-    **{name: (preset_account(name), BUY, SELL) for name in PRESET_TYPES},
+    **{name: (rated_account(name), BUY, SELL) for name in RATED_TYPES},
     "won": (account("won", "kis-domestic", "0.0004", "0.0031"), 0.0004, 0.0031),
     "zero": (account("zero", "kis-domestic", "0", "0"), 0.0, 0.0),
     "dollar": (
@@ -94,9 +94,9 @@ async def test_the_fee_is_the_amount_times_the_account_rate(
     assert fee == (price or QUOTE) * 3.0 * rate(name, side)
 
 
-@pytest.mark.parametrize("name", PRESET_TYPES)
-async def test_the_preset_buy_is_the_same_and_the_sell_is_less(name: str) -> None:
-    """프리셋의 매수는 전과 비트까지 같고, 매도는 체결 금액의 0.05%만큼 준다."""
+@pytest.mark.parametrize("name", RATED_TYPES)
+async def test_the_domestic_buy_is_the_same_and_the_sell_is_less(name: str) -> None:
+    """국내의 율이면 매수는 전과 비트까지 같고, 매도는 체결 금액의 0.05%만큼 준다."""
     acct = ACCOUNTS[name][0]
     grid = [(q, p) for q in (1.0, 7.0, 130.0) for p in (995.0, 70_000.0, 412_500.0)]
 
@@ -260,7 +260,7 @@ async def test_a_usable_rate_fills(value: Any) -> None:
     assert await fees((acct, "sell", 1.0, 1_000.0)) == [1_000.0 * float(value)]
 
 
-@pytest.mark.parametrize("name", PRESET_TYPES)
+@pytest.mark.parametrize("name", RATED_TYPES)
 async def test_a_round_trip_of_one_share(db: Database, name: str) -> None:
     """한 주를 70,000원에 사서 71,000원에 판 왕복의 원장과 자금과 성과."""
     book = await Book(db, ACCOUNTS[name][0]).open(1_000_000.0)
@@ -284,7 +284,7 @@ PRICES = [float(price) for price in range(64_900, 65_301)]
 "10주를 70,000원에 샀을 때 손실이 전일 자산 1,000,000원의 5%가 되는 가격의 양옆."
 
 
-@pytest.mark.parametrize("name", PRESET_TYPES)
+@pytest.mark.parametrize("name", RATED_TYPES)
 async def test_the_daily_loss_limit_moves_only_by_the_fee(name: str) -> None:
     """답이 바뀐 칸은 모두 「거부에서 통과」이고 비용의 차이 안이다."""
     sold = await fees(*[(ACCOUNTS[name][0], "sell", LOT, p) for p in PRICES])

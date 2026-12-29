@@ -41,7 +41,9 @@ from tests.unit._fill_reports import apply_fill
 SYMBOL = "005930"
 QUOTE = 70_000.0
 DAY = "20261227"
-PRESET_TYPES = ("test", "mock", "kis-domestic")
+RATED_TYPES = ("test", "mock", "kis-domestic")
+BUY_RATE, SELL_RATE = "0.00015", "0.00195"
+"``rated_account`` 의 두 율."
 WATCHED = (OrderApprovedEvent, OrderFilledEvent, OrderFailedEvent, OrderRejectedEvent)
 
 
@@ -70,15 +72,9 @@ def account(
     )
 
 
-def preset_account(broker_type: str) -> Account:
-    """프리셋의 율로 만든 가상 계좌."""
-    preset = BROKER_PRESETS[broker_type]
-    return account(
-        f"virtual-{broker_type}",
-        broker_type,
-        preset.buy_commission_rate,
-        preset.sell_commission_rate,
-    )
+def rated_account(broker_type: str) -> Account:
+    """국내의 율을 넣은 가상 계좌."""
+    return account(f"virtual-{broker_type}", broker_type, BUY_RATE, SELL_RATE)
 
 
 def ready(*accounts: Account) -> RuntimeReadinessRegistry:

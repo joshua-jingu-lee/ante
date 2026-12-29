@@ -458,8 +458,6 @@ def account_create(
         broker_type=broker_type,
         credentials=credentials,
         broker_config=broker_config,
-        buy_commission_rate=preset.buy_commission_rate,
-        sell_commission_rate=preset.sell_commission_rate,
         market_order_reserve_buffer_rate=market_order_buffer,
     )
 
@@ -469,15 +467,28 @@ def account_create(
 
     created = _run(_do_create())
 
+    done = (
+        f'계좌 "{created.account_id}" 생성 완료 '
+        f"({created.exchange} / {created.currency} / {created.broker_type})"
+    )
+    rates = _commission_rates(created)
     return CommandResult(
-        message=f'계좌 "{created.account_id}" 생성 완료 '
-        f"({created.exchange} / {created.currency} / {created.broker_type})",
+        message=done,
         data={
             "account_id": created.account_id,
             "exchange": created.exchange,
             "currency": created.currency,
             "broker_type": created.broker_type,
+            **{name: str(float(rate)) for name, rate in rates.items()},
         },
+        text=(
+            done,
+            *(
+                f"  {label}: {_exact_percent(rates[name])}"
+                for name, label in _RATE_LABELS.items()
+            ),
+            "  수수료율은 서버를 멈춘 때 ante account set-commission으로 고친다",
+        ),
     )
 
 

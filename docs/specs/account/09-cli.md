@@ -95,6 +95,8 @@ runtime이 살아 있으면 `ACCOUNT_STRUCTURAL_CHANGE_REQUIRES_STOPPED_SERVER` 
 
 ### CLI 출력 예시
 
+`ante account create`는 저장된 두 요율과 그것을 고치는 명령의 이름을 보인다.
+
 ```
 $ ante account list
 
@@ -114,8 +116,8 @@ $ ante account info domestic
   거래소        : KRX
   통화          : KRW
   브로커        : kis-domestic
-  매수 수수료   : 0.015%
-  매도 수수료   : 0.195%
+  매수 수수료   : 0.000%
+  매도 수수료   : 0.000%
   거래 모드     : live
   상태          : active
   소속 봇       : 2개 (실행 중 1개)

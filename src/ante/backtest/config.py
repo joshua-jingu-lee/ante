@@ -19,11 +19,9 @@ class BacktestConfig:
     end_date: str = ""
     initial_balance: float = 10_000_000.0
     buy_commission_rate: float = 0.00015
-    """`kis-domestic` 프리셋(`account/presets.py`)의 값과 같은 리터럴이다.
-    계좌를 읽지 않는다."""
+    """백테스트의 기본값이다. 계좌를 읽지 않으므로 새 계좌의 요율(0)과 다르다."""
     sell_commission_rate: float = 0.00195
-    """`kis-domestic` 프리셋(`account/presets.py`)의 값과 같은 리터럴이다.
-    계좌를 읽지 않는다."""
+    """백테스트의 기본값이다. 계좌를 읽지 않으므로 새 계좌의 요율(0)과 다르다."""
     slippage_rate: float = 0.001
     data_paths: list[str] = field(default_factory=lambda: ["data/"])
     """첫 항목만 데이터 읽기와 결과 저장에 쓴다. 서비스의 경로에서는 설정에

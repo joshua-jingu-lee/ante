@@ -16,6 +16,7 @@ import logging
 import shutil
 from collections.abc import Awaitable, Callable, Iterator
 from datetime import UTC
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -24,7 +25,6 @@ from unittest.mock import AsyncMock
 import pytest
 
 from ante.account.models import TradingMode
-from ante.account.presets import BROKER_PRESETS
 from ante.bot.manager import StopCleanup
 from ante.bot.providers.virtual import VirtualExecutor
 from ante.broker.fill_scheduler import business_date_kst
@@ -174,11 +174,10 @@ class FakeDaemon:
             publisher=publisher,
         )
         if not cell.live:
-            preset = BROKER_PRESETS[_kind(cell)["broker_type"]]
             account = dataclasses.replace(
                 make_account(cell.account_id, **_kind(cell)),
-                buy_commission_rate=preset.buy_commission_rate,
-                sell_commission_rate=preset.sell_commission_rate,
+                buy_commission_rate=Decimal(str(harness.BUY_RATE)),
+                sell_commission_rate=Decimal(str(harness.SELL_RATE)),
             )
             accounts: Any = SimpleNamespace(
                 get=AsyncMock(return_value=account),
@@ -202,9 +201,7 @@ class FakeDaemon:
             db,
             bus,
             account_id=cell.account_id,
-            buy_commission_rate=float(
-                BROKER_PRESETS[kind["broker_type"]].buy_commission_rate
-            ),
+            buy_commission_rate=harness.BUY_RATE,
             order_tracker=tracker,
             runtime_readiness=ready_registry(cell.account_id, **kind),
         )

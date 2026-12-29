@@ -165,13 +165,11 @@ def test_the_exemptions_and_the_default_rules_are_as_before() -> None:
 
 
 def test_the_domestic_presets_are_as_before() -> None:
-    fees = (Decimal("0.00015"), Decimal("0.00195"))
-    all_day = ("Asia/Seoul", "00:00", "23:59", *fees, Decimal("0"))
+    all_day = ("Asia/Seoul", "00:00", "23:59", Decimal("0"))
     assert {
         name: (
             *(preset.exchange, preset.currency, preset.timezone),
             *(preset.trading_hours_start, preset.trading_hours_end),
-            *(preset.buy_commission_rate, preset.sell_commission_rate),
             preset.market_order_reserve_buffer_rate,
             *(preset.default_account_id, preset.default_name),
             tuple(preset.required_credentials),
@@ -182,7 +180,7 @@ def test_the_domestic_presets_are_as_before() -> None:
         "test": ("TEST", "KRW", *all_day, "test", "테스트", ("app_key", "app_secret")),
         "mock": ("TEST", "KRW", *all_day, "mock", "모의", ()),
         "kis-domestic": (
-            *("KRX", "KRW", "Asia/Seoul", "09:00", "15:30", *fees, Decimal("0.005")),
+            *("KRX", "KRW", "Asia/Seoul", "09:00", "15:30", Decimal("0.005")),
             *("domestic", "국내 주식", ("app_key", "app_secret", "account_no")),
         ),
     }

@@ -18,7 +18,7 @@ from datetime import time as wall_time
 from pathlib import Path
 from typing import Any
 
-from tests.e2e.harness import DaemonHarness, wait_until
+from tests.e2e.harness import SELL_RATE, DaemonHarness, set_rates, wait_until
 from tests.e2e.test_bot_lifecycle_overlap import assert_outcome, assert_outcome_rejects
 
 STRATEGY_PATH = Path(__file__).resolve().parent / "strategies" / "loss_round_trip.py"
@@ -34,8 +34,7 @@ ALLOCATION = 500_000
 TOTAL_ASSET = BALANCE - ALLOCATION
 TODAY_ASSET = 10_000_000
 LOSS_LIMIT = 0.05
-SELL_COST_RATE = 0.00195
-ROUND_TRIP_PNL = round(60_000 - 70_000 - 60_000 * SELL_COST_RATE)
+ROUND_TRIP_PNL = round(60_000 - 70_000 - 60_000 * SELL_RATE)
 OVER_LIMIT = "Daily loss limit exceeded: 10.12% > 5.00%"
 NO_ORDER = "no order"
 ORDER_SECONDS = 30.0
@@ -155,6 +154,7 @@ def test_yesterdays_snapshot_limits_todays_loss_after_a_restart(
     next_day, day_after = day + DAY, day + 2 * DAY
     daemon.set_clock(_at(next_day, PREPARE_TIME))
     daemon.init()
+    set_rates(daemon)
     _boot_before_the_report(daemon, _at(next_day, REPORT_TIME))
     _run_orders(daemon, 2)
     seen: dict[str, Any] = {

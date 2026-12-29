@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -57,7 +58,7 @@ CASH = 1e9
 
 
 def us_account(account_id: str = US, **more: Any) -> Account:
-    """명령이 프리셋에서 채우는 것과 같은 계좌."""
+    """명령이 프리셋에서 채우는 것과 같고 두 율만 정해 넣은 계좌."""
     preset = BROKER_PRESETS["kis-overseas"]
     values: dict[str, Any] = {
         "account_id": account_id,
@@ -71,8 +72,8 @@ def us_account(account_id: str = US, **more: Any) -> Account:
         "broker_type": "kis-overseas",
         "credentials": dict(KEYS),
         "broker_config": {"is_paper": False},
-        "buy_commission_rate": preset.buy_commission_rate,
-        "sell_commission_rate": preset.sell_commission_rate,
+        "buy_commission_rate": Decimal(str(BUY_RATE)),
+        "sell_commission_rate": Decimal(str(SELL_RATE)),
         "market_order_reserve_buffer_rate": preset.market_order_reserve_buffer_rate,
     }
     return Account(**{**values, **more})
