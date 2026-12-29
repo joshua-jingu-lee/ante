@@ -689,6 +689,7 @@ SITES: dict[tuple[str, str], frozenset[str]] = {
             "cursor_suffix",
             "object_row",
             "counted_as",
+            "call",
         }
     ),
 }
@@ -699,6 +700,7 @@ OVERSEAS_VALUES = {
     "cursor_suffix": "'200'",
     "object_row": "True",
     "counted_as": "counted_as",
+    "call": "call",
 }
 OVERSEAS_LIMIT = (
     "limit = query.paper_page_limit if self.is_paper else query.live_page_limit"
