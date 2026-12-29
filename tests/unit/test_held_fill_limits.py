@@ -6,6 +6,7 @@ from datetime import UTC
 
 from ante.broker.fill_scheduler import business_date_kst
 from ante.core import clock
+from ante.eventbus.events import NotificationEvent
 from ante.trade.reconciler import PositionReconciler
 from tests.unit._revised_rig import revised
 from tests.unit._stop_limit_rig import (
@@ -179,3 +180,16 @@ async def test_a_hold_of_today_is_asked_alone_when_many_days_were(
     await at.poll()
     assert (await seen(at))["trades"] == [[4.0, PRICE]]
     assert at.desk.titles().count(TOLD) == 1
+
+
+async def test_an_order_is_told_once_with_all_the_reasons(hands: Hands) -> None:
+    at = await revised(hands)
+    row = await place(at, "limit")
+    row["pdno"], row["ord_qty"] = "", ""
+    for quantity in (2.0, 3.0):
+        at.exchange.fill(quantity, PRICE)
+        await at.poll()
+    assert (await at.record()).recorded_filled_qty == 5.0
+    [told] = [n for n in at.desk.seen[NotificationEvent] if n.title == TOLD]
+    assert "종목을 모른다, 주문 수량을 모른다" in told.message
+    assert "1234567801" not in told.message

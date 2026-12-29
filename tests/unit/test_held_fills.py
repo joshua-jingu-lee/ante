@@ -203,6 +203,7 @@ async def test_days_of_a_hold_do_not_touch_the_others(
                 spans.clear()
             ends.append(days[1:])
             assert (at.order_id in desk.reserved()) is held
+            assert await desk.status(at.order_id) == ("open" if held else "expired")
     assert ends[0] == ends[1] == [(2, "expired", False)] * 3
 
 
@@ -217,6 +218,38 @@ def _spans(desk: Desk) -> list[int]:
 
     desk.broker.get_order_history = noted
     return spans
+
+
+async def test_a_held_order_never_expires(hands: Hands) -> None:
+    """사흘이 지나도 열린 채다. 풀린 뒤의 폴이 만료로 적는다."""
+    at, row = await _held(hands)
+    for _ in range(3):
+        hands.clock.advance(DAY)
+        await at.poll()
+        assert (await at.record()).status == "open"
+    row["tot_ccld_qty"], row["tot_ccld_amt"] = "0", "0"
+    await at.poll()
+    await at.poll()
+    assert (await at.record()).status == "expired"
+
+
+async def test_an_unsettled_fill_does_not_shrink_what_a_hold_keeps(
+    hands: Hands,
+) -> None:
+    """정산을 기다리는 2주와 보류가 함께 있어도 취소와 환수가 남은 예약 전부를 둔다."""
+    at = await revised(hands)
+    row = await place(at, "limit")
+    at.exchange.fill(2.0, PRICE)
+    await within(at.desk.poller._poll_and_apply())
+    at.exchange.fill(2.0, PRICE)
+    row["tot_ccld_qty"] = ""
+    await within(at.desk.poller._poll_and_apply())
+    assert len(await at.desk.outbox.fetch_unpublished()) == 1
+    await at.cancel()
+    assert at.desk.reserved() == {at.order_id: RESERVED}
+    before = at.desk.treasury.unallocated
+    await _delete(at.desk)
+    assert at.desk.treasury.unallocated == pytest.approx(before + CASH - RESERVED)
 
 
 async def test_a_failed_question_of_a_held_day_stops_nothing(hands: Hands) -> None:
