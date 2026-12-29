@@ -1,7 +1,8 @@
 """겹친 행이 있는 보유로 도는 잔고의 동기화의 표와 그 실행기 (#3958).
 
-자금과 장부의 캐시가 실제이고 증권사와 저장과 시계만 가짜다. ``raw`` 면 이 PR의 앞처럼
-받은 행을 그대로 셈한다(동기화의 다른 줄은 main과 같다).
+자금과 장부의 캐시가 실제이고 증권사와 저장과 시계만 가짜다. ``raw`` 면 이 PR의 앞
+(``4206fe31``)의 셈이다: 받은 행을 그대로 더하고 장부의 종목만 외부에서 뺀다. 그 소스를
+실제로 돌린 648칸의 값과 같은 것을 확인했다.
 """
 
 from __future__ import annotations
@@ -171,14 +172,25 @@ async def _seen(cell: Cell, hand: ManualClock) -> Seen:
     )
 
 
+def _external_before(self: Any) -> float:
+    """main(``4206fe31``)의 외부 평가액의 셈을 옮긴 것."""
+    if self._outside is None:
+        return float(self._external_eval_amount)
+    ledger, rows = self._outside
+    held = ledger.held_symbols_sync(self._account_id)
+    return float(
+        self._external_eval_amount
+        - sum(value for symbol, value in rows if symbol in held and value > 0)
+    )
+
+
 def seen(cell: Cell, *, raw: bool = False) -> Seen:
     hand = ManualClock(datetime(2026, 12, 30, 1, tzinfo=UTC))
     with clock.use_clock(hand):
         if not raw:
             return asyncio.run(_seen(cell, hand))
-        with patch.object(module, GUARD, lambda rows: rows):
+        with (
+            patch.object(module, "without_repeats", lambda rows: rows),
+            patch.object(Treasury, "_external_eval_now", _external_before),
+        ):
             return asyncio.run(_seen(cell, hand))
-
-
-GUARD = "one_row_each"
-"동기화가 겹친 행을 다루는 함수의 이름."

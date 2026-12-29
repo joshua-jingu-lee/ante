@@ -7,12 +7,13 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from contextlib import nullcontext
 from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
 
-from ante.broker.exceptions import APIError, IncompleteListError
+from ante.broker.exceptions import IncompleteListError
 from ante.broker.kis import KISDomesticAdapter
 from tests.unit._received_rows_table import HELD, WHOLE, bench, said
 from tests.unit._stop_limit_rig import SYMBOL, Hands, hands
@@ -26,7 +27,7 @@ from tests.unit._unfinished_rig import (
 )
 from tests.unit.ipc.test_broker_commands import _Harness
 from tests.unit.kis_pagination_before import FK, NK, Outcome, Wire, run_wire
-from tests.unit.test_unfinished_lists_consumers import OTHER, _valuation, holding
+from tests.unit.test_unfinished_lists_consumers import OTHER, holding
 
 __all__ = ["hands"]
 
@@ -225,27 +226,30 @@ async def test_the_manual_reconcile_of_a_split_symbol_ends_in_the_error(
 
 
 @pytest.mark.parametrize("shape", [WHOLE, NO_KEYS])
-async def test_the_balance_sync_of_a_split_symbol_keeps_the_values(
+async def test_the_balance_sync_of_a_split_symbol_adds_the_rows(
     hands: Hands, shape: str
 ) -> None:
-    """요청이 실패한 동기화와 같다: 평가의 입력과 동기화의 시각이 그대로다."""
+    """요약은 두 행의 합이고, 매수의 총 노출은 그 종목을 외부에서 빼지 않는다."""
     desk, exchange = await holding(hands)
+    exchange.hidden = set()
     desk.treasury._sync_interval_seconds = 300
-    await desk.treasury._do_sync(desk.broker, desk.positions)
-    before = _valuation(desk), desk.treasury.last_synced_at
-    hands.clock.advance(300)
-    _split(exchange, OTHER, FIRST, LAST)
+    _split(exchange, OTHER, FIRST, LAST, extra=[_row(SYMBOL, (LOT, 1000.0))])
     exchange.cut = {} if shape == WHOLE else {HOLDINGS: shape}
-    with pytest.raises(APIError, match=f"다른 값으로 두 번 왔다: {OTHER}") as caught:
+    with nullcontext() if shape == WHOLE else pytest.raises(IncompleteListError):
         await desk.treasury._do_sync(desk.broker, desk.positions)
-    assert not isinstance(caught.value, IncompleteListError)
-    assert (_valuation(desk), desk.treasury.last_synced_at) == before
-    assert desk.titles() == []
+    amount = sum(quantity * price for quantity, price in (FIRST, LAST))
+    summary = desk.treasury.get_summary()
+    assert summary["external_purchase_amount"] == amount
+    assert summary["external_eval_amount"] == amount
+    found = desk.treasury.get_exposure_inputs()
+    assert (found.total_exposure, found.unavailable) == (summary["eval_amount"], "")
 
     _split(exchange, OTHER, (3.0, 1000.0), (3.0, 1000.0))
     exchange.cut = {}
     await desk.treasury._do_sync(desk.broker, desk.positions)
     assert desk.treasury._external_purchase_amount == 3000.0
+    exposure = desk.treasury.get_exposure_inputs().total_exposure
+    assert exposure == desk.treasury._eval_amount - 3000.0
 
 
 async def test_a_zero_row_overlaps_only_in_the_reconcile_of_a_cut_list(

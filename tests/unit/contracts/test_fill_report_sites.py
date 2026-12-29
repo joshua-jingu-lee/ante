@@ -407,7 +407,11 @@ RECONCILED = {
         "sent_symbol(symbol)",
     ],
     (TRACKER, f"{TRACKED}._may_fill"): ["sent_symbol(o.symbol)", "sent_symbol(symbol)"],
-    ("broker/models.py", "one_row_each"): ["sent_symbol(row['symbol'])"],
+    ("broker/models.py", "without_repeats"): ["sent_symbol(r['symbol'])"],
+    ("broker/models.py", "one_row_each"): [
+        "sent_symbol(row['symbol'])",
+        "sent_symbol(row['symbol'])",
+    ],
     ("trade/reconciler.py", "_as_held"): [
         "sent_symbol(name)",
         "sent_symbol(name)",
@@ -433,7 +437,7 @@ def test_the_reconcile_compares_symbols_as_they_are_sent() -> None:
     assert reconciled(_sources()) == RECONCILED
     for path, old, new in (
         (TRACKER, "sent_symbol(h.record.symbol)", "h.record.symbol"),
-        ("broker/models.py", 'sent_symbol(row["symbol"])', 'row["symbol"]'),
+        ("broker/models.py", 'sent_symbol(r["symbol"])', 'r["symbol"]'),
     ):
         assert reconciled(_changed(path, old, new)) != RECONCILED
 

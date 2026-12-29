@@ -42,6 +42,7 @@ RECONCILE = ("bot/reconcile_scheduler.py", "ReconcileScheduler.run_once")
 MANUAL = ("ipc/registry.py", "_handle_broker_reconcile")
 OFFLINE = ("cli/commands/broker.py", "reconcile._run_reconcile")
 TRACKER = "trade/order_tracker.py"
+ONE_ROW = ("broker/models.py", "one_row_each")
 REGISTER = ("main.py", "_register_fill_scheduler_for_account")
 BUILD = ("account/service.py", "AccountService._build_broker_adapter")
 ERROR = "IncompleteListError"
@@ -189,7 +190,6 @@ VALUED = {
     "frozenset",
     "handled_symbols.add",
     "logger.info",
-    "one_row_each",
     "pos.get",
     "position_history.get_all_positions",
     "self._eventbus.publish",
@@ -199,6 +199,7 @@ VALUED = {
     "self.sync_balance",
     "set",
     "sum",
+    "without_repeats",
     "BalanceSyncedEvent",
 }
 "동기화가 부르는 모든 것. 포지션과 예약과 주문을 고치는 함수가 없다."
@@ -284,7 +285,8 @@ def test_a_symbol_that_comes_twice_is_judged_wherever_the_books_are_corrected() 
     assert called(_sources(), "get_account_positions") == sorted(
         [RECONCILE, MANUAL, OFFLINE]
     )
-    assert called(_sources(), "one_row_each") == sorted([RECONCILE, MANUAL, SYNC])
+    assert called(_sources(), "one_row_each") == sorted([RECONCILE, MANUAL])
+    assert called(_sources(), "without_repeats") == sorted([ONE_ROW, SYNC])
 
 
 CORRECTS = ("trade/reconciler.py", "PositionReconciler.reconcile")

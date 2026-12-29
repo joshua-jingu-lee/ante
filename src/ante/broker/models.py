@@ -85,20 +85,22 @@ def traced_numbers(number: str, originals: dict[str, str]) -> Sequence[str]:
     return chain
 
 
+def without_repeats(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """종목과 수량과 평단이 같은 행의 되풀이를 뒤의 것 하나로 센 보유의 목록."""
+    return list({(sent_symbol(r["symbol"]), *_held(r)): r for r in rows}.values())
+
+
 def one_row_each(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """보유의 목록을 종목마다 한 행으로 만든다(규칙은 broker-adapter/15).
 
-    수량과 평단까지 같은 행은 되풀이로 보고 뒤의 것 하나로 센다. 하나라도 다르면
-    어느 것이 그 종목의 전부인지 모르므로 ``APIError`` 다.
+    되풀이가 아닌데 두 번 온 종목은 어느 것이 전부인지 모르므로 ``APIError`` 다.
     """
-    seen: dict[str, dict[str, Any]] = {}
-    for row in rows:
-        symbol = sent_symbol(row["symbol"])
-        before = seen.setdefault(symbol, row)
-        if _held(before) != _held(row):
+    kept, seen = without_repeats(rows), set()
+    for row in kept:
+        if sent_symbol(row["symbol"]) in seen:
             raise APIError(f"보유의 한 종목이 다른 값으로 두 번 왔다: {row['symbol']}")
-        seen[symbol] = row
-    return list(seen.values())
+        seen.add(sent_symbol(row["symbol"]))
+    return kept
 
 
 def _held(row: dict[str, Any]) -> tuple[Any, Any]:
