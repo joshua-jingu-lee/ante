@@ -13,7 +13,12 @@ from typing import Any
 
 from ante.bot import BotConfig
 from ante.bot.providers.live import LiveOrderView, LivePortfolioView
-from ante.eventbus.events import ExternalSignalEvent, OrderFailedEvent
+from ante.eventbus.events import (
+    ExternalSignalEvent,
+    NotificationEvent,
+    OrderFailedEvent,
+    OrderRequestEvent,
+)
 from ante.main import _shutdown
 from ante.strategy import StrategyContext
 from tests.unit._async_test_utils import until
@@ -27,16 +32,28 @@ STATES = ["hooking", "sending"]
 "종료가 시작될 때: 앞의 훅이 돌고 뒤에 둘이 밀렸다, 후속 주문이 답을 기다린다."
 ANSWERS = ["at-once", "within", "beyond"]
 SETTLES = ["quick", "slow"]
+WITHOUT = "none"
+"``settle`` 의 값: 종료하지 않는다. 증권사가 답하지 않은 채 제한을 넘긴다."
+APPROVED = "approved"
+"``state`` 의 값: 예약을 잡았고 증권사에 내기 전이다."
 CELLS = list(product(STATES, [1, 2, 3], ANSWERS, SETTLES))
+
+
+type End = tuple[tuple[str, ...], bool, bool, tuple[str, ...], int]
 
 
 @dataclass(frozen=True)
 class Seen:
-    """종료의 시작 뒤에 나간 새 주문, 접수 여부를 모르는 주문, 증권사에만 있는 주문."""
+    """종료의 시작 뒤에 나간 새 주문, 접수 여부를 모르는 주문, 그것들의 끝.
+
+    ``flying`` 은 시작할 때 내는 중이던 주문의 수, ``ends`` 는 그 주문마다의 (실패의
+    코드들, 남은 예약, 추적, 거래의 행, 알림의 수)다.
+    """
 
     sent: int
     unknown: int
-    untracked: int
+    flying: int
+    ends: tuple[End, ...]
 
 
 async def _add(desk: Desk, bot_id: str, player: Player) -> Any:
@@ -128,9 +145,21 @@ async def run_cell(
         await within(desk.poller._poll_and_apply())
     if state == "sending" and answer != "at-once":
         exchange.gate.clear()
+    asked: list[str] = []
+    desk.bus.subscribe(OrderRequestEvent, lambda e: asked.append(str(e.event_id)), 3000)
+    hold = asyncio.Event()
+    if state == APPROVED:
+        prepare = desk.gateway._prepare_submit
+
+        async def held(*given: Any, **more: Any) -> Any:
+            going.append(1)
+            await hold.wait()
+            return await prepare(*given, **more)
+
+        desk.gateway._prepare_submit = held  # type: ignore[method-assign]
     await desk.publisher.start()
     desk.publisher.notify()
-    if state == "hooking":
+    if state in ("hooking", APPROVED):
         await until(lambda: going, "훅의 시작", seconds=5)
     elif answer == "at-once":
         await until(
@@ -141,7 +170,17 @@ async def run_cell(
     await asyncio.sleep(0.03)
     if answer != "at-once":
         exchange.gate.clear()
-    before = len(exchange.placed)
+    before, flying = len(exchange.placed), list(asked)
+    if settle == WITHOUT:
+        exchange.refusals = [TimeoutError] * 2 * bots
+        exchange.gate.set()
+        await until(
+            lambda: {f.order_id for f in desk.seen[OrderFailedEvent]} >= set(flying),
+            "제한을 넘긴 제출의 끝",
+            seconds=10,
+        )
+        await asyncio.sleep(0.03)
+        return _seen(desk, before, flying)
     ending = asyncio.ensure_future(_shutdown(desk.services()))
     try:
         await asyncio.sleep(0.02)
@@ -165,15 +204,37 @@ async def run_cell(
         ending.result()
     finally:
         hook.set()
+        hold.set()
         step.set()
         exchange.gate.set()
         await asyncio.wait({ending}, timeout=10)
+    return _seen(desk, before, flying)
+
+
+def _seen(desk: Desk, before: int, flying: list[str]) -> Seen:
+    failed = [f for f in desk.seen[OrderFailedEvent] if f.order_id in flying]
+    held = {o for b in (BOT, "bot1", "bot2") for o in desk.treasury.get_reservations(b)}
+
+    def end(order_id: str) -> End:
+        mine = f"WHERE order_id = '{order_id}'"
+        statuses = ("failed", "submitted", "filled", "rejected", "cancelled")
+        return (
+            tuple(f.error_code for f in failed if f.order_id == order_id),
+            order_id in held,
+            count(desk.path, f"order_tracker {mine}") > 0,
+            tuple(
+                s
+                for s in statuses
+                if count(desk.path, f"trades {mine} AND status='{s}'")
+            ),
+            sum(order_id in n.message for n in desk.seen[NotificationEvent]),
+        )
+
     return Seen(
-        sent=len(exchange.placed) - before,
-        unknown=sum(
-            f.error_code == "order_outcome_unknown" for f in desk.seen[OrderFailedEvent]
-        ),
-        untracked=len(exchange.orders) - count(desk.path, "order_tracker"),
+        sent=len(desk.exchange.placed) - before,
+        unknown=sum(f.error_code == "order_outcome_unknown" for f in failed),
+        flying=len(flying),
+        ends=tuple(end(o) for o in flying),
     )
 
 

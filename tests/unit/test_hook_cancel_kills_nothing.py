@@ -702,6 +702,7 @@ EVENT_CALLS = {
     "_sweep_round",
     "recancel",
     "_again",
+    "_send",
 }
 
 LOOPS = {
@@ -711,7 +712,7 @@ LOOPS = {
     (("bot/leftover_orders.py", "LeftoverOrders._sweep"), "_again"): "출구",
     (("bot/leftover_orders.py", "LeftoverOrders._tell"), "publish"): "알림",
     (("bot/bot.py", "Bot._publish_actions"), "publish"): "그 봇의 태스크",
-    (("bot/bot.py", "Bot._publish_signals"), "publish"): "그 봇의 태스크",
+    (("bot/bot.py", "Bot._publish_signals"), "_send"): "그 봇의 태스크",
     (
         ("broker/fill_scheduler.py", "FillReconcileScheduler._tell_stop_limits"),
         "publish",
