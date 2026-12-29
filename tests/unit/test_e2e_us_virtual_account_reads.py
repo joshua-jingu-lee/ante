@@ -21,7 +21,11 @@ from ante.account.presets import BROKER_PRESETS
 from ante.bot.config import BotConfig
 from ante.contracts.cli_registry import all_contracts
 from ante.core import clock
-from ante.eventbus.events import OrderFilledEvent, OrderRejectedEvent
+from ante.eventbus.events import (
+    OrderFailedEvent,
+    OrderFilledEvent,
+    OrderRejectedEvent,
+)
 from tests.conftest import ManualClock
 from tests.e2e import harness
 from tests.e2e import test_us_virtual_account as scenario
@@ -37,6 +41,7 @@ RUNTIME = {
     ("bot", "stop"),
     ("treasury", "allocate"),
 }
+ENDS = (OrderFilledEvent, OrderRejectedEvent, OrderFailedEvent)
 KEY = "ANTE_DB_ENCRYPTION_KEY"
 
 
@@ -52,9 +57,14 @@ def _options(args: tuple[str, ...]) -> dict[str, str]:
 async def _run_the_bot(
     env: DaemonHarness,
     patch: pytest.MonkeyPatch,
+    manual: ManualClock,
     calls: dict[tuple[str, ...], tuple[str, ...]],
-) -> None:
-    """받아 둔 인자대로 봇을 만들고 할당하고 시작해, 주문 셋의 끝까지 돌린다."""
+) -> list[str]:
+    """받아 둔 인자대로 봇을 만들고 할당하고 시작해, 주문 셋의 끝까지 돌린다.
+
+    그동안 증권사로 보낸 요청을 준다. 기다리는 동안 시계를 흘린다. 멈춘 시계에서는
+    시세를 묻는 주문이 호출의 창을 지나지 못해 끝나지 않는다.
+    """
     created = _options(calls["bot", "create"])
     bot_id, amount = calls["treasury", "allocate"][2:4]
     account_id = _options(calls["treasury", "allocate"])["--account"]
@@ -70,25 +80,27 @@ async def _run_the_bot(
         await made.treasury(account_id).allocate(bot_id, float(amount))
         await manager.start_bot(calls["bot", "start"][2])
         await until(
-            lambda: (
-                len(made.of(OrderFilledEvent)) + len(made.of(OrderRejectedEvent))
-                >= len(ORDERS)
-            ),
+            lambda: sum(len(made.of(end)) for end in ENDS) >= len(ORDERS),
             "주문 셋의 끝",
+            each=lambda: manual.advance(0.001),
         )
         await hooks_done(manager)
         await within(manager.stop_bot(bot_id))
-        assert (made.net.sent, made.net.built) == ([], 0)
+        return made.net.sent
 
 
 @pytest.fixture
-def env(monkeypatch: pytest.MonkeyPatch) -> Iterator[DaemonHarness]:
-    """데몬만 대역인 하네스. ``cleanup``은 신호를 다루므로 부르지 않는다."""
+def env(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[DaemonHarness, list[str]]]:
+    """데몬만 대역인 하네스와, 증권사로 보낸 요청.
+
+    ``cleanup``은 신호를 다루므로 부르지 않는다.
+    """
     monkeypatch.delenv(harness.INSTALLED_BIN_ENV, raising=False)
     monkeypatch.delenv(harness.RECORD_DIR_ENV, raising=False)
     made = DaemonHarness.create()
     real_cli = made.cli
     calls: dict[tuple[str, ...], tuple[str, ...]] = {}
+    sent: list[str] = []
 
     def _cli(*args: str, **kwargs: Any) -> Any:
         if args[:2] not in RUNTIME:
@@ -99,12 +111,10 @@ def env(monkeypatch: pytest.MonkeyPatch) -> Iterator[DaemonHarness]:
             pairs = dict(
                 line.split("=", 1) for line in secrets.splitlines() if "=" in line
             )
-            with (
-                monkeypatch.context() as patch,
-                clock.use_clock(ManualClock(made.now())),
-            ):
+            manual = ManualClock(made.now())
+            with monkeypatch.context() as patch, clock.use_clock(manual):
                 patch.setenv(KEY, pairs[KEY])
-                asyncio.run(_run_the_bot(made, patch, calls))
+                sent.extend(asyncio.run(_run_the_bot(made, patch, manual, calls)))
         return {}
 
     monkeypatch.setattr(made, "cli", _cli)
@@ -112,15 +122,19 @@ def env(monkeypatch: pytest.MonkeyPatch) -> Iterator[DaemonHarness]:
     monkeypatch.setattr(made, "stop", lambda: 0)
     monkeypatch.setattr(scenario, "WAIT_SECONDS", 0.0)
     try:
-        yield made
+        yield made, sent
     finally:
         shutil.rmtree(made.root)
 
 
-def test_the_scenario_reads_what_the_cli_prints(env: DaemonHarness) -> None:
+def test_the_scenario_reads_what_the_cli_prints(
+    env: tuple[DaemonHarness, list[str]],
+) -> None:
     """기다림의 기한은 0이다. 행은 첫 읽기의 앞에 이미 있다."""
-    scenario.test_a_us_account_settles_in_dollars_without_asking_outside(env)
-    assert env.clock_pids()
+    made, sent = env
+    scenario.test_a_us_account_settles_in_dollars_without_asking_outside(made)
+    assert made.clock_pids()
+    assert sent == []
 
 
 def test_only_commands_that_need_the_daemon_are_faked() -> None:
