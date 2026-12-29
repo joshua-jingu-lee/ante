@@ -108,13 +108,16 @@ ante account set-credentials <account_id> \
   [--credential-env key=ENV_NAME ...] \
   [--credential-file key=PATH ...] \
   [--format json]                             # 인증 정보 재설정 (cold-path 전용)
+ante account set-commission <account_id> \
+  [--buy-rate <비율>] [--sell-rate <비율>] \
+  [--format json]                             # 매수·매도 수수료율 고치기 (cold-path 전용)
 ante account suspend <account_id> --reason <사유>  # 계좌 거래 정지
 ante account activate <account_id>            # 계좌 거래 재개
 ante account delete <account_id> --yes        # 계좌 삭제 (cold-path 전용, 연결된 봇이 없을 때만)
 ante account repair-timezone <account_id> <new_timezone>  # 계좌의 시간대 고치기. 실제 시장에 붙는 증권사 타입은 프리셋의 시간대만 받는다 (cold-path 전용)
 ```
 
-`account create/delete/set-credentials`는 계좌 topology 또는 브로커 초기화 입력을 바꾸므로
+`account create/delete/set-credentials/set-commission`은 계좌 topology 또는 브로커 초기화 입력을 바꾸므로
 서버 실행 중에는 차단된다. 실행 전 active Ante runtime guard를 확인하고,
 runtime이 살아 있으면 `ACCOUNT_STRUCTURAL_CHANGE_REQUIRES_STOPPED_SERVER`로 종료한다.
 `account.delete`는 IPC 런타임 커맨드가 아니므로 cold-path CLI에서 직접
@@ -190,6 +193,19 @@ ante account set-credentials <account_id> \
 - "재설정" 의미에 맞춰 대상 account의 `BrokerPreset.required_credentials`를 **모두**
   충족해야 한다(부분 갱신 허용 안 함).
 - 그 외 검증 규칙(중복 key, env/file 해석 실패, unknown key)은 `account create`와 동일하다.
+
+#### `account set-commission` 입력 계약
+
+옵션: [CLI 레퍼런스의 `ante account set-commission`](../../../guide/cli.md#ante-account-set-commission) (코드에서 생성된다).
+
+- 서버를 멈추고 명령을 낸 뒤 다시 띄운다. 바뀐 요율은 다음 기동부터 쓰인다. 서버와 같은 사용자로 실행한다([실행 잠금](../config/03-design-decisions.md#10-단일-active-runtime-정책)).
+- 매수와 매도를 따로 받고, 준 것만 바꾼다. 둘 다 없으면 `CLI_MISSING_REQUIRED_INPUT`으로 실패한다.
+- 단위는 저장된 값과 `account info`의 JSON과 같은 비율이다(0.014%는 `0.00014`). 매도의 값에는 세금과 제비용을 더해 넣는다.
+- 유한한 0 이상 1 미만의 수만 받는다. 범위의 밖과 수가 아닌 글은 사용법 오류로 끝나고 저장된 값은 그대로다.
+- 한쪽만 주었는데 다른 쪽의 저장된 값이 그 범위의 밖이면 `CLI_MISSING_REQUIRED_INPUT`으로 실패한다. 두 요율을 함께 주면 고쳐진다.
+- 예약이 남은 매수가 있는데 매수 요율이 달라지면 `ACCOUNT_HAS_OPEN_RESERVATIONS`로 거부한다([판정](../account/04-account-service.md#예약이-남은-매수와-매수-요율)). 서버를 띄워 계좌를 정지하고(열린 주문을 거래 없이 취소한다. 이미 정지된 계좌면 정지는 오류로 답하고, 서버를 띄운 것만으로 그 정리가 돈다) 서버를 멈춘 뒤 다시 낸다. 요율을 바꾼 뒤 거래를 이으려면 서버를 띄워 계좌를 활성화한다. 그래도 거부되면 계좌를 활성화하고 그 봇들을 시작한 뒤 정지한다(쉬는 봇의 정지로는 풀리지 않는다 — [취소가 닿는 길](../bot/03-design-decisions.md#봇-상태-머신)).
+- 한계: 복원되지 않아 목록에 없는 봇의, 추적 기록이 없거나 정산이 끝나지 못한 예약은 이 차례로도 풀리지 않는다. 그동안 그 계좌의 매수 요율은 바꿀 수 없고 매도 요율은 바꿀 수 있다.
+- JSON은 `account_id`와 두 요율과 바꾸기 전의 두 요율(`previous`)이고, 요율은 `account info`의 JSON과 같은 글이다. text는 두 요율의 앞과 뒤를 자릿수를 줄이지 않은 퍼센트로 보인다.
 
 #### 위험 명령 — `--yes` 필수
 

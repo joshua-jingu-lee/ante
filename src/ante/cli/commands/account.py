@@ -13,12 +13,17 @@ from typing import TYPE_CHECKING, Any
 
 import click
 
-from ante.account.errors import AccountStructuralChangeRequiresStoppedServerError
-from ante.account.models import AccountStatus, is_blank_credential
+from ante.account.errors import (
+    AccountDeletedError,
+    AccountStructuralChangeRequiresStoppedServerError,
+)
+from ante.account.models import AccountStatus, is_blank_credential, is_storable_rate
+from ante.audit import AuditLogger
 from ante.cli import cold_path
 from ante.cli._validators import (
     reject_invalid_account_id,
     reject_invalid_new_account_id,
+    validate_commission_rate,
     validate_nonnegative_finite_amount,
 )
 from ante.cli.cold_path import ACCOUNT_COLD_PATH_BLOCKED_CODE
@@ -62,10 +67,14 @@ _COLD_PATH_BLOCKED_CODE = ACCOUNT_COLD_PATH_BLOCKED_CODE
 def _assert_no_active_runtime() -> None:
     """active Ante runtime이 있으면 cold-path 명령을 차단한다."""
     if cold_path.is_active_runtime(kill=os.kill):
-        raise AccountStructuralChangeRequiresStoppedServerError(
-            f"{_COLD_PATH_BLOCKED_CODE}: 서버가 실행 중입니다. "
-            "cold-path 명령은 서버 정지 상태에서만 실행할 수 있습니다."
-        )
+        raise _server_running_error()
+
+
+def _server_running_error() -> AccountStructuralChangeRequiresStoppedServerError:
+    return AccountStructuralChangeRequiresStoppedServerError(
+        f"{_COLD_PATH_BLOCKED_CODE}: 서버가 실행 중입니다. "
+        "cold-path 명령은 서버 정지 상태에서만 실행할 수 있습니다."
+    )
 
 
 @asynccontextmanager
@@ -628,8 +637,6 @@ def account_delete(
         account_id, fmt, context="cli.account.delete"
     )
 
-    from ante.account.errors import AccountDeletedError
-
     async def _do_delete() -> None:
         async with _create_account_service(ctx) as svc:
             await svc.delete(validated_account_id, deleted_by=member_id)
@@ -773,6 +780,140 @@ def account_set_credentials(
     return result
 
 
+_RATE_LABELS = {
+    "buy_commission_rate": "매수 수수료",
+    "sell_commission_rate": "매도 수수료",
+}
+
+
+def _commission_rates(acct: Account) -> dict[str, Decimal]:
+    return {
+        "buy_commission_rate": acct.buy_commission_rate,
+        "sell_commission_rate": acct.sell_commission_rate,
+    }
+
+
+def _exact_percent(rate: Decimal) -> str:
+    """자릿수를 줄이지 않은 퍼센트."""
+    return f"{(rate * 100).normalize():f}%"
+
+
+async def _audit_commission_update(
+    ctx: click.Context, account_id: str, detail: str
+) -> None:
+    """바뀐 요율의 감사를 한 건 남긴다(실패는 로그만)."""
+    try:
+        async with open_cli_db(ctx) as db:
+            audit_logger = AuditLogger(db=db)
+            await audit_logger.initialize()
+            await audit_logger.log(
+                member_id=get_member_id(ctx),
+                action="account.commission.update",
+                resource=f"account:{account_id}",
+                detail=detail,
+            )
+    except Exception:
+        logger.exception(
+            "수수료율은 저장했으나 감사 기록 실패: %s (%s)", account_id, detail
+        )
+
+
+@account.command("set-commission")
+@click.argument("account_id")
+@click.option(
+    "--buy-rate",
+    type=float,
+    default=None,
+    callback=validate_commission_rate,
+    help="매수 수수료율. 비율이다 (0.014%는 0.00014)",
+)
+@click.option(
+    "--sell-rate",
+    type=float,
+    default=None,
+    callback=validate_commission_rate,
+    help="매도 수수료율. 비율이고, 세금과 제비용을 더해 넣는다",
+)
+@format_option
+@click.pass_context
+@require_auth
+@require_scope("account:write")
+def account_set_commission(
+    ctx: click.Context,
+    account_id: str,
+    buy_rate: Decimal | None,
+    sell_rate: Decimal | None,
+) -> CommandResult:
+    """계좌의 매수·매도 수수료율을 고친다 (cold-path 전용).
+
+    준 것만 바꾸고 바뀐 요율은 다음 서버 기동부터 쓰인다. 서버와 같은 사용자로
+    실행한다. 예약이 남은 매수가 있으면 매수 요율은 바꿀 수 없다.
+    """
+    fmt = get_formatter(ctx)
+
+    _assert_no_active_runtime()
+
+    validated_account_id = reject_invalid_account_id(
+        account_id, fmt, context="cli.account.set-commission"
+    )
+    if buy_rate is None and sell_rate is None:
+        raise CliMissingRequiredInputError(
+            "CLI_MISSING_REQUIRED_INPUT: "
+            "--buy-rate와 --sell-rate 중 하나 이상을 주어야 합니다."
+        )
+
+    async def _do_set_commission() -> tuple[dict[str, Decimal], dict[str, Decimal]]:
+        async with _create_account_service(ctx) as svc:
+            before = _commission_rates(await svc.get(validated_account_id))
+            buy = before["buy_commission_rate"] if buy_rate is None else buy_rate
+            sell = before["sell_commission_rate"] if sell_rate is None else sell_rate
+            if not (is_storable_rate(buy) and is_storable_rate(sell)):
+                raise CliMissingRequiredInputError(
+                    "CLI_MISSING_REQUIRED_INPUT: 주지 않은 쪽의 저장된 요율이 "
+                    f"0 이상 1 미만의 유한한 수가 아닙니다 (매수 {buy}, 매도 {sell}). "
+                    "--buy-rate와 --sell-rate를 함께 주세요."
+                )
+            updated = await svc.update(
+                validated_account_id,
+                buy_commission_rate=buy,
+                sell_commission_rate=sell,
+            )
+            after = _commission_rates(updated)
+        changes = [
+            f"{name}: {before[name]} -> {after[name]}"
+            for name in _RATE_LABELS
+            if before[name] != after[name]
+        ]
+        if changes:
+            await _audit_commission_update(
+                ctx, validated_account_id, ", ".join(changes)
+            )
+        return before, after
+
+    with cold_path.runtime_lock() as held:
+        if not held:
+            raise _server_running_error()
+        before, after = _run(_do_set_commission())
+
+    done = f'계좌 "{validated_account_id}" 수수료율 변경 완료'
+    return CommandResult(
+        message=done,
+        data={
+            "account_id": validated_account_id,
+            **{name: str(rate) for name, rate in after.items()},
+            "previous": {name: str(rate) for name, rate in before.items()},
+        },
+        text=(
+            done,
+            *(
+                f"  {label}: {_exact_percent(before[name])} → "
+                f"{_exact_percent(after[name])}"
+                for name, label in _RATE_LABELS.items()
+            ),
+        ),
+    )
+
+
 @account.command("repair-timezone")
 @click.argument("account_id")
 @click.argument("new_timezone")
@@ -808,8 +949,6 @@ def account_repair_timezone(
     validated_account_id = reject_invalid_account_id(
         account_id, fmt, context="cli.account.repair-timezone"
     )
-
-    from ante.account.errors import AccountDeletedError
 
     async def _do_repair() -> Account:
         async with _create_account_service(ctx) as svc:

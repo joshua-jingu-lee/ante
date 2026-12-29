@@ -120,6 +120,10 @@ OrderTracker가 주입되지 않은 Treasury는 이 회수를 하지 않는다. 
 소스: `src/ante/treasury/treasury.py` (`_on_order_filled` buy 분기 · `_settle_buy_fill`),
 `src/ante/trade/order_tracker.py`
 
+### 예약과 체결의 요율
+
+매수의 예약은 잡을 때의 계좌의 매수 요율로 셈한다. 예약이 남아 있는 동안 그 계좌의 쓸 수 있는 매수 요율은 바꿀 수 없다([판정](../account/04-account-service.md#예약이-남은-매수와-매수-요율)). 그래서 예약이 남은 매수의 가상의 체결은 재시작을 지나도 예약과 같은 요율로 셈한다. 요율이 갈리면 그 체결에서 예약이 모자라거나 남는다. 증권사를 거친 체결의 수수료는 0으로 적힌다(위의 한계 3).
+
 ### 재시작 뒤의 예약 (#2770)
 
 주문별 잔여 예약(`remaining_reserved`)은 Treasury 소유 테이블 `treasury_reservations`에

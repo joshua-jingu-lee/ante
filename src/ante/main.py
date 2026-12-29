@@ -120,8 +120,8 @@ def _runtime_lock_path(config: Config) -> Path:
     return pid_path.with_name(pid_path.name + ".lock")
 
 
-def _acquire_runtime_lock(config: Config) -> int:
-    """실행 잠금을 잡아 fd를 돌려주고, 남이 쥐고 있으면 종료 코드 1로 끝낸다."""
+def take_runtime_lock(config: Config) -> int | None:
+    """실행 잠금을 배타로 잡아 fd를 돌려준다. 남이 쥐고 있으면 ``None`` 이다."""
     path = _runtime_lock_path(config)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
@@ -129,11 +129,21 @@ def _acquire_runtime_lock(config: Config) -> int:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         os.close(fd)
-        logger.error("시스템이 이미 실행 중입니다 (lock=%s)", path)
-        raise SystemExit(1) from None
+        return None
     except OSError:
         os.close(fd)
         raise
+    return fd
+
+
+def _acquire_runtime_lock(config: Config) -> int:
+    """실행 잠금을 잡아 fd를 돌려주고, 남이 쥐고 있으면 종료 코드 1로 끝낸다."""
+    fd = take_runtime_lock(config)
+    if fd is None:
+        logger.error(
+            "시스템이 이미 실행 중입니다 (lock=%s)", _runtime_lock_path(config)
+        )
+        raise SystemExit(1)
     return fd
 
 

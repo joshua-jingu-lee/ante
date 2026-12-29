@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -83,6 +84,28 @@ def read_server_state(
         if socket_answers_sync(socket_path):
             proof = f"socket={socket_path}"
     return ServerState(proof, pid, False)
+
+
+@contextmanager
+def runtime_lock() -> Iterator[bool]:
+    """Hold the server's runtime lock of the current CLI ``config_dir``.
+
+    Yields ``False`` when another process holds it. Call it after
+    ``is_active_runtime``, which reads a held lock as a running server. Raises
+    ``OSError`` when the lock file cannot be opened or locked.
+    """
+    from ante.cli.main import get_config_dir
+    from ante.config import Config
+    from ante.main import _release_runtime_lock, take_runtime_lock
+
+    fd = take_runtime_lock(Config.load(config_dir=get_config_dir()))
+    if fd is None:
+        yield False
+        return
+    try:
+        yield True
+    finally:
+        _release_runtime_lock(fd)
 
 
 def is_active_runtime(
