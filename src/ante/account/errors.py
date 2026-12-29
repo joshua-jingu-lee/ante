@@ -199,8 +199,11 @@ class AccountHasOpenReservationsError(AccountError):
             f"있어 매수 요율을 바꿀 수 없습니다. 봇: {', '.join(reservations)}. "
             "다음 순서로 진행하세요:\n"
             "  1) ante system start\n"
-            "  2) ante bot stop <bot_id>  "
-            "(각 봇에 대해 반복, 주문을 취소하고 예약을 푼다)\n"
+            "  2) ante bot start <bot_id> 다음에 ante bot stop <bot_id>  "
+            "(각 봇에 대해 반복. 다시 띄운 뒤 쉬는 봇은 시작하지 않고 정지하면 "
+            "예약이 풀리지 않는다)\n"
+            f"     봇이 목록에 없으면 ante account suspend {account_id}  "
+            "(그 계좌의 열린 주문을 취소한다)\n"
             "  3) ante system stop\n"
             "  4) 같은 명령을 다시 실행"
         )

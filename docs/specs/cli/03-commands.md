@@ -203,7 +203,7 @@ ante account set-credentials <account_id> \
 - 단위는 저장된 값과 `account info`의 JSON과 같은 비율이다(0.014%는 `0.00014`). 매도의 값에는 세금과 제비용을 더해 넣는다.
 - 유한한 0 이상 1 미만의 수만 받는다. 범위의 밖과 수가 아닌 글은 사용법 오류로 끝나고 저장된 값은 그대로다.
 - 한쪽만 주었는데 다른 쪽의 저장된 값이 그 범위의 밖이면 `CLI_MISSING_REQUIRED_INPUT`으로 실패한다. 두 요율을 함께 주면 고쳐진다.
-- 예약이 남은 매수가 있는데 매수 요율이 달라지면 `ACCOUNT_HAS_OPEN_RESERVATIONS`로 거부한다([판정](../account/04-account-service.md#예약이-남은-매수와-매수-요율)). 서버를 띄워 그 봇들을 멈추고(주문을 취소하고 예약을 푼다) 서버를 멈춘 뒤 다시 낸다.
+- 예약이 남은 매수가 있는데 매수 요율이 달라지면 `ACCOUNT_HAS_OPEN_RESERVATIONS`로 거부한다([판정](../account/04-account-service.md#예약이-남은-매수와-매수-요율)). 서버를 띄워 그 봇들을 시작한 뒤 정지하고(쉬는 봇의 정지로는 풀리지 않고, 목록에 없는 봇의 열린 주문은 계좌를 정지해 취소한다 — [취소가 닿는 길](../bot/03-design-decisions.md#봇-상태-머신)) 서버를 멈춘 뒤 다시 낸다.
 - JSON은 `account_id`와 두 요율과 바꾸기 전의 두 요율(`previous`)이고, 요율은 `account info`의 JSON과 같은 글이다. text는 두 요율의 앞과 뒤를 자릿수를 줄이지 않은 퍼센트로 보인다.
 
 #### 위험 명령 — `--yes` 필수
