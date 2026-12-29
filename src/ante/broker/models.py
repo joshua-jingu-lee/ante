@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ante.broker.exceptions import APIError
-from ante.core.fill_report import order_number_key
+from ante.core.fill_report import order_number_key, sent_symbol
 from ante.core.price import is_valid_price
 
 
@@ -93,10 +93,11 @@ def one_row_each(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """
     seen: dict[str, dict[str, Any]] = {}
     for row in rows:
-        before = seen.setdefault(row["symbol"], row)
+        symbol = sent_symbol(row["symbol"])
+        before = seen.setdefault(symbol, row)
         if _held(before) != _held(row):
             raise APIError(f"보유의 한 종목이 다른 값으로 두 번 왔다: {row['symbol']}")
-        seen[row["symbol"]] = row
+        seen[symbol] = row
     return list(seen.values())
 
 

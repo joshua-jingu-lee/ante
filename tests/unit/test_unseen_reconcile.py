@@ -14,11 +14,12 @@ from ante.broker.exceptions import IncompleteListError
 from ante.eventbus.events import NotificationEvent, PositionMismatchEvent
 from ante.trade.order_tracker import FillDoubt
 from tests.unit._received_rows_table import DAY, HELD, NEW, WHOLE, Bench, bench
-from tests.unit._stop_limit_rig import SYMBOL, Hands, hands
+from tests.unit._stop_limit_rig import BOT, SYMBOL, Hands, hands
 from tests.unit._unfinished_rig import ACCOUNT, HISTORY, NO_KEYS, NOTICE, bind
 from tests.unit._unseen_reconcile_table import (
     BOOTED,
     FILLED,
+    MISSPELLED,
     NAMELESS,
     OUTSIDE,
     Cell,
@@ -26,7 +27,15 @@ from tests.unit._unseen_reconcile_table import (
     counted,
     line,
 )
-from tests.unit.unseen_reconcile_before import MAIN, NOT_HELD, UNSEEN, Rows
+from tests.unit.unseen_reconcile_before import (
+    MAIN,
+    MISSPELLED_MAIN,
+    MISSPELLED_NOT_HELD,
+    MISSPELLED_RAW,
+    NOT_HELD,
+    UNSEEN,
+    Rows,
+)
 
 __all__ = ["hands"]
 
@@ -63,6 +72,111 @@ async def test_a_fill_not_read_yet_is_counted_once(
     for walk in found:
         assert walk.last == walk.actual
         assert walk.first == walk.second in (HELD, walk.actual)
+
+
+async def test_a_misspelled_symbol_of_a_nameless_fill_rests_too(tmp_path: Path) -> None:
+    """앞의 0이 없거나 공백뿐이거나 앞뒤에 공백이 있는 108칸."""
+    rows = (MISSPELLED_NOT_HELD, MISSPELLED_MAIN, MISSPELLED_RAW)
+    assert all(list(r) == MISSPELLED for r in rows)
+    assert [counted(_read(r, MISSPELLED)) for r in rows] == [
+        (42, 42, 9),
+        (30, 30, 9),
+        (57, 57, 9),
+    ]
+    found = [walk for cell in MISSPELLED for walk in await line(tmp_path, cell)]
+    assert counted(found) == (0, 0, 0)
+    assert all(walk.last == walk.actual for walk in found)
+
+
+@pytest.mark.parametrize(
+    ("said", "asked", "doubted"),
+    [
+        ("5930", "005930", True),
+        ("005930", "5930", True),
+        ("0005a0", "0005A0", True),
+        (" aapl", "AAPL", True),
+        ("005931", "005930", False),
+    ],
+)
+async def test_symbols_are_compared_as_they_are_sent(
+    hands: Hands, said: str, asked: str, doubted: bool
+) -> None:
+    ready = await bench(hands)
+    error = IncompleteListError("fake", query="q", received=[])
+    error.nameless = frozenset({said})
+    ready.desk.tracker.list_cut(ACCOUNT, error)
+    found = await ready.desk.tracker.fill_doubt(ACCOUNT, asked)
+    assert found is (FillDoubt.NAMELESS if doubted else None)
+
+
+@pytest.mark.parametrize("shape", [WHOLE, NO_KEYS])
+@pytest.mark.parametrize("actual", [10.0, 7.0, 12.0])
+async def test_the_book_keeps_its_own_spelling(
+    hands: Hands, actual: float, shape: str
+) -> None:
+    """전략이 앞의 0 없이 낸 종목의 장부도 증권사의 같은 종목과 견준다."""
+    ready = await bench(hands)
+    await ready.put(0.0)
+    await ready.put(HELD, "5930")
+    ready.exchange.positions = {SYMBOL: actual}
+    told = await ready.reconcile(shape)
+    assert (await ready.book("5930"))[0] == actual
+    assert (await ready.book())[0] == 0.0
+    assert (told == []) is (actual == HELD)
+    ready.bots = "two"
+    assert await ready.reconcile(shape) == []
+
+
+@pytest.mark.parametrize("held", [True, False])
+async def test_a_short_symbol_of_our_order_rests_the_same_symbol(
+    hands: Hands, held: bool
+) -> None:
+    """보류된 주문과 기동 뒤 못 본 주문의 종목도 보낸 꼴로 견준다."""
+    ready = await bench(hands, polled=held)
+    odno = await ready.order("buy", symbol="5930")
+    ready.exchange.fill(FILLED, odno=odno)
+    ready.exchange.orders[odno].row.update(pdno=SYMBOL, ord_qty="9")
+    await ready.poll(failed=not held)
+    found = await ready.desk.tracker.fill_doubt(ACCOUNT, SYMBOL)
+    assert found is (FillDoubt.HELD if held else FillDoubt.UNSEEN)
+
+
+async def test_limit_a_manual_fix_before_the_poller_is_registered(
+    hands: Hands,
+) -> None:
+    """폴러가 등록되지 못해 이력을 물은 적이 없는 계좌의 수동 대사는 고친다."""
+    before = await bench(hands)
+    odno = await before.order("buy")
+    before.exchange.fill(FILLED, odno=odno)
+    await before.desk.shut()
+    ready = Bench(await hands.boot(start=False), before.exchange)
+    held = [{"symbol": SYMBOL, "quantity": 16.0, "avg_price": 1000.0}]
+    await ready.reconciler.reconcile(BOT, held, account_id=ACCOUNT)
+    assert (await ready.book())[0] == 16.0
+    await ready.poll()
+    assert (await ready.book())[0] == 20.0
+    await ready.reconciler.reconcile(BOT, held, account_id=ACCOUNT)
+    assert (await ready.book())[0] == 16.0
+
+
+async def test_limit_a_nameless_fill_of_a_past_order_outlives_the_day(
+    hands: Hands,
+) -> None:
+    """종목을 모르는 행이 지난 날의 열린 주문의 것이면 그 주문이 끝나야 풀린다."""
+    ready = await bench(hands)
+    odno = await ready.order("buy", symbol=NEW)
+    ready.exchange.orders[odno].row.update(odno="", tot_ccld_qty="4", pdno="")
+    ready.exchange.positions = {SYMBOL: 1.0}
+    for _ in range(4):
+        await ready.poll()
+        await ready.reconcile(WHOLE)
+        assert (await ready.book())[0] == HELD
+        hands.clock.advance(DAY)
+    await ready.desk.tracker.mark_terminal(odno, "expired")
+    hands.clock.advance(2 * DAY)
+    await ready.poll()
+    await ready.reconcile(WHOLE)
+    assert (await ready.book())[0] == 1.0
 
 
 async def _booted(hands: Hands, side: str, *, failed: bool = False) -> Bench:

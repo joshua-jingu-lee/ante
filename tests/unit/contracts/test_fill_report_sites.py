@@ -399,6 +399,43 @@ def test_control_a_raw_comparison_is_found() -> None:
     assert ("trade/fill_applier.py", "f") in comparisons(more).keys() - COMPARED.keys()
 
 
+RECONCILED = {
+    (TRACKER, f"{TRACKED}.fill_doubt"): [
+        "sent_symbol(h.record.symbol)",
+        "sent_symbol(name.strip())",
+        "sent_symbol(symbol)",
+        "sent_symbol(symbol)",
+    ],
+    (TRACKER, f"{TRACKED}._may_fill"): ["sent_symbol(o.symbol)", "sent_symbol(symbol)"],
+    ("broker/models.py", "one_row_each"): ["sent_symbol(row['symbol'])"],
+    ("trade/reconciler.py", "_spelled_as_held"): [
+        "sent_symbol(name)",
+        "sent_symbol(row['symbol'])",
+    ],
+}
+"대사가 종목을 견주는 자리(#3958)와, 보낸 꼴로 바꾸는 식. 하나라도 원문이면 줄어든다."
+
+
+def reconciled(sources: _Sources) -> dict[_Site, list[str]]:
+    return {
+        site: sorted(
+            ast.unparse(call)
+            for where, call in calls(sources, "sent_symbol")
+            if where == site
+        )
+        for site in RECONCILED
+    }
+
+
+def test_the_reconcile_compares_symbols_as_they_are_sent() -> None:
+    assert reconciled(_sources()) == RECONCILED
+    for path, old, new in (
+        (TRACKER, "sent_symbol(h.record.symbol)", "h.record.symbol"),
+        ("broker/models.py", 'sent_symbol(row["symbol"])', 'row["symbol"]'),
+    ):
+        assert reconciled(_changed(path, old, new)) != RECONCILED
+
+
 def test_control_a_second_stripper_is_found() -> None:
     extra = dict(_sources())
     extra["new.py"] = "def f(n):\n    return n.lstrip('0')\n"

@@ -6,6 +6,8 @@ import logging
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
+from ante.core.fill_report import sent_symbol
+
 if TYPE_CHECKING:
     from ante.account.service import AccountService
     from ante.eventbus.bus import EventBus
@@ -30,6 +32,17 @@ def _compared(
     """견줄 종목. 끝까지 오지 않은 목록이면 받은 행에 있는 종목뿐이다."""
     named = {row["symbol"] for row in rows}
     return named if received_only else named | set(internal)
+
+
+def _spelled_as_held(
+    rows: list[dict[str, Any]], held: Iterable[str]
+) -> list[dict[str, Any]]:
+    """같은 종목이면 장부의 표기로 바꾼 보유의 행(견주는 꼴은 ``sent_symbol``)."""
+    names = {sent_symbol(name): name for name in sorted(held, key=len)}
+    return [
+        {**row, "symbol": names.get(sent_symbol(row["symbol"]), row["symbol"])}
+        for row in rows
+    ]
 
 
 class PositionReconciler:
@@ -109,6 +122,7 @@ class PositionReconciler:
             if p.quantity > 0
         }
 
+        broker_positions = _spelled_as_held(broker_positions, internal_map)
         broker_map: dict[str, dict[str, float]] = {
             p["symbol"]: {
                 "quantity": p["quantity"],
@@ -324,6 +338,7 @@ class PositionReconciler:
                     internal_totals.get(p.symbol, 0.0) + p.quantity
                 )
 
+        broker_positions = _spelled_as_held(broker_positions, internal_totals)
         broker_totals: dict[str, float] = {}
         for bp in broker_positions:
             qty = float(bp.get("quantity", 0.0))

@@ -39,6 +39,13 @@ NAMELESS = list(
         ("nameless",), ("buy", "sell"), LIVES[:3], ("nameless",), (WHOLE, NO_KEYS)
     )
 )
+SPELLED = {"short": "5930", "blank": "  ", "spaced": f" {SYMBOL} "}
+"번호 없는 체결의 종목의 표기. 앞의 0이 없음, 공백뿐, 앞뒤의 공백."
+MISSPELLED = list(
+    itertools.product(
+        ("nameless",), ("buy", "sell"), LIVES[:3], SPELLED, (WHOLE, NO_KEYS)
+    )
+)
 type Cell = tuple[str, str, str, str, str]
 
 
@@ -84,7 +91,7 @@ async def walk(made: Hands, cell: Cell, outside: float) -> Walk:
         row["ord_qty"] = "9"
         await ready.poll()
     if kind == "nameless":
-        row["odno"] = ""
+        row["odno"], row["pdno"] = "", SPELLED.get(catch_up, SYMBOL)
         await ready.poll()
     else:
         await ready.desk.shut()
@@ -100,7 +107,7 @@ async def walk(made: Hands, cell: Cell, outside: float) -> Walk:
     for skip in (catch_up in ("cut", "failed"), False):
         await ready.reconcile(shape, skip_external_buy=skip)
         books.append((await ready.book())[0])
-    row["ord_qty"], row["odno"] = "5", odno
+    row.update(ord_qty="5", odno=odno, pdno=SYMBOL)
     made.clock.advance(61)
     await ready.poll()
     await ready.poll()
@@ -134,7 +141,11 @@ def counted(found: list[Walk]) -> tuple[int, int, int]:
 
 
 async def _main() -> None:
-    for name, cells in (("BOOTED", BOOTED), ("NAMELESS", NAMELESS)):
+    for name, cells in (
+        ("BOOTED", BOOTED),
+        ("NAMELESS", NAMELESS),
+        ("MISSPELLED", MISSPELLED),
+    ):
         print(name)
         every = []
         for cell in cells:
