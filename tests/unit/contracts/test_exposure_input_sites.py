@@ -2,6 +2,9 @@
 
 - 외부 평가액에 대입하는 함수는 닫힌 집합이고, 실전의 자리는 바로 다음 문장이 짝의
   대입이다. 짝을 적는 자리는 그 하나다.
+- 종목마다의 외부 평가액은 외부 평가액의 바로 앞에서 함께 적고, 읽는 자리는 매수의 총
+  노출의 입력 하나다. 그 읽기는 장부의 메모리만 보고 기다리지 않는다 (#4000).
+- 장부의 캐시는 체결이 푸는 보류보다 먼저 고쳐진다 (#4000).
 - 새 주문의 문맥의 총 노출과 총 자산은 ``_exposure_inputs`` 에서만 오고, 그 함수가
   매수에 주는 것은 ``get_exposure_inputs`` 뿐이다.
 - 기한의 식은 ``_sync_overdue`` 하나에만 있다.
@@ -21,6 +24,7 @@ import pytest
 
 _SRC = Path(__file__).resolve().parents[3] / "src" / "ante"
 TREASURY, ENGINE = "treasury/treasury.py", "rule/engine.py"
+LEDGER, APPLIER = "trade/position.py", "trade/fill_applier.py"
 EXTERNAL, PAIR = "_external_eval_amount", "_whole_sync"
 type Functions = dict[str, ast.FunctionDef | ast.AsyncFunctionDef]
 
@@ -89,6 +93,86 @@ def check_pair(source: str) -> None:
     assert _sets(body[at + 1], PAIR)
     for statement in body[at : at + 2]:
         assert not any(isinstance(node, ast.Await) for node in ast.walk(statement))
+
+
+def _uses(functions: Functions, name: str) -> set[str]:
+    return {
+        where
+        for where, function in functions.items()
+        for node in ast.walk(function)
+        if isinstance(node, ast.Attribute) and node.attr == name
+    }
+
+
+def check_outside(source: str) -> None:
+    functions = _functions(source)
+    assert _setters(functions, "_outside") == {"__init__", "_do_sync"}
+    kept = [n for n in ast.walk(functions["_do_sync"]) if isinstance(n, ast.stmt)]
+    assert sum(_sets(statement, "_outside") for statement in kept) == 1
+    assert _uses(functions, "_outside") == {
+        "__init__",
+        "_do_sync",
+        "_external_eval_now",
+    }
+    assert _uses(functions, "_external_eval_now") == {"get_exposure_inputs"}
+    assert _uses(functions, "held_symbols_sync") == {"_external_eval_now"}
+    body = functions["_do_sync"].body
+    [at] = [n for n, statement in enumerate(body) if _sets(statement, EXTERNAL)]
+    assert ast.unparse(body[at - 1]) == "self._outside = (position_history, outside)"
+    for name in ("_external_eval_now", "get_exposure_inputs"):
+        assert isinstance(functions[name], ast.FunctionDef)
+
+
+def check_ledger_read(source: str) -> None:
+    """장부의 종목의 읽기는 동기이고 캐시만 본다."""
+    read = _functions(source)["held_symbols_sync"]
+    assert isinstance(read, ast.FunctionDef)
+    assert {
+        node.attr
+        for node in ast.walk(read)
+        if isinstance(node, ast.Attribute) and ast.unparse(node.value) == "self"
+    } == {"_position_cache"}
+
+
+def check_cache_before_release(source: str) -> None:
+    """체결의 반영은 캐시를 미룬 블록 안에서 적고, 블록이 끝난 뒤에만 보류를 푼다."""
+    functions = _functions(source)
+    apply = functions["_apply_locked"]
+    [at] = [
+        n
+        for n, statement in enumerate(apply.body)
+        if isinstance(statement, ast.With) and "defer_cache" in _calls(statement)
+    ]
+    assert _calls(apply.body[at]).count("on_trade") == 1
+    freeing = ("mirror_fill_to_cache", "release_fill")
+    for name in freeing:
+        assert name not in _calls(ast.Module(apply.body[: at + 1], []))
+    assert "mirror_fill_to_cache" in _calls(ast.Module(apply.body[at + 1 :], []))
+    whole = functions["_apply_whole"]
+    [applied] = [
+        n
+        for n, statement in enumerate(whole.body)
+        if "_apply_locked" in _calls(statement)
+    ]
+    assert isinstance(whole.body[applied], ast.Assign)
+    assert isinstance(whole.body[applied].value, ast.Await)
+    released = [
+        n
+        for n, statement in enumerate(whole.body)
+        if "release_fill" in _calls(statement)
+    ]
+    assert released == [r for r in released if r > applied] != []
+    assert _uses(functions, "mirror_fill_to_cache") == {"_apply_locked"}
+    assert _uses(functions, "release_fill") == {"_apply_whole"}
+
+
+def check_cache_on_exit(source: str) -> None:
+    """미룬 캐시는 블록이 정상으로 끝나는 자리에서 기다림 없이 적용된다."""
+    defer = _functions(source)["defer_cache"]
+    assert isinstance(defer, ast.FunctionDef)
+    assert isinstance(defer.body[-2], ast.Try)
+    assert isinstance(defer.body[-1], ast.For)
+    assert _calls(defer.body[-1]) == ["_update_cache"]
 
 
 def check_deadline(source: str) -> None:
@@ -212,6 +296,10 @@ def check_context(source: str) -> None:
 type Check = Callable[[str], None]
 CHECKS: tuple[tuple[Check, str], ...] = (
     (check_pair, TREASURY),
+    (check_outside, TREASURY),
+    (check_ledger_read, LEDGER),
+    (check_cache_on_exit, LEDGER),
+    (check_cache_before_release, APPLIER),
     (check_deadline, TREASURY),
     (check_snapshot, TREASURY),
     (check_no_overlap, TREASURY),
@@ -225,8 +313,56 @@ def test_the_sources_keep_the_sites(check: Check, path: str) -> None:
 
 
 _SET = "        self._external_eval_amount = external_eval\n"
+_OUTSIDE = "        self._outside = (position_history, outside)\n"
+_LOCKED = (
+    "        delta = await self._apply_locked(order_id=order_id, seen=seen, **given)\n"
+)
+_RELEASE = (
+    "        if frees is not None:\n"
+    "            self._tracker.release_fill(order_id, frees)\n"
+)
 CONTROLS: tuple[tuple[Check, str, str, str], ...] = (
     (check_pair, TREASURY, _SET, f"{_SET}        await self._save_state()\n"),
+    (check_outside, TREASURY, _OUTSIDE, ""),
+    (
+        check_outside,
+        TREASURY,
+        "        balance_data = await broker.get_account_balance()\n",
+        "        self._outside = None\n"
+        "        balance_data = await broker.get_account_balance()\n",
+    ),
+    (
+        check_outside,
+        TREASURY,
+        "        external = self._external_eval_now()\n",
+        "        external = self._external_eval_amount\n",
+    ),
+    (
+        check_ledger_read,
+        LEDGER,
+        "    def held_symbols_sync(",
+        "    async def held_symbols_sync(",
+    ),
+    (
+        check_cache_before_release,
+        APPLIER,
+        f"{_LOCKED}",
+        f"{_RELEASE}{_LOCKED}",
+    ),
+    (
+        check_cache_before_release,
+        APPLIER,
+        "                await self._position_history.on_trade(trade)\n\n",
+        "                self._tracker.mirror_fill_to_cache(order_id, 0.0, '')\n"
+        "                await self._position_history.on_trade(trade)\n\n",
+    ),
+    (
+        check_cache_on_exit,
+        LEDGER,
+        "        finally:\n            self._deferred = None\n        for ",
+        "        finally:\n            self._deferred = None\n"
+        "        return\n        for ",
+    ),
     (
         check_pair,
         TREASURY,
