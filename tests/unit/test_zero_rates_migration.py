@@ -113,8 +113,12 @@ def migrate() -> Any:
     return found
 
 
+FROM_NINTH = [f"{seq:03d}_{version}" for seq, version, _ in MIGRATIONS if seq >= SEQ]
+"아홉째와 그 뒤의 이행."
+
+
 def test_the_ninth_migration_is_registered() -> None:
-    assert [(seq, version) for seq, version, _ in MIGRATIONS if seq > 8] == [
+    assert [(seq, version) for seq, version, _ in MIGRATIONS if seq == 9] == [
         (SEQ, VERSION)
     ]
 
@@ -123,7 +127,7 @@ async def test_only_the_inherited_zeros_move(db: Database) -> None:
     before = await rows(db)
     assert (len(before), len(MOVED)) == (168, 15)
 
-    assert await run_migrations(db) == [f"{SEQ:03d}_{VERSION}"]
+    assert await run_migrations(db) == FROM_NINTH
 
     after = await rows(db)
     changed = {
@@ -147,7 +151,7 @@ async def test_running_it_again_changes_nothing(db: Database) -> None:
     await migrate()(db)
 
     assert await rows(db) == once
-    assert max(await get_applied_seqs(db)) == SEQ
+    assert SEQ in await get_applied_seqs(db)
 
 
 async def test_it_says_which_accounts_moved(
@@ -170,7 +174,7 @@ async def test_a_database_without_accounts(tmp_path: Path, table: bool) -> None:
     try:
         if table:
             await AccountService(made, EventBus()).initialize()
-        assert (await run_migrations(made))[-1] == f"{SEQ:03d}_{VERSION}"
+        assert f"{SEQ:03d}_{VERSION}" in await run_migrations(made)
         assert await run_migrations(made) == []
     finally:
         await made.close()
@@ -199,7 +203,7 @@ async def test_a_failure_rolls_back_the_rates_and_the_record(
     assert await rows(db) == before
     assert SEQ not in await get_applied_seqs(db)
     await db.execute("DROP TRIGGER stop")
-    assert await run_migrations(db) == [f"{SEQ:03d}_{VERSION}"]
+    assert await run_migrations(db) == FROM_NINTH
 
 
 async def test_a_zero_set_after_the_move_stays(db: Database) -> None:

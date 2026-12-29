@@ -207,7 +207,8 @@ src/ante/
 │   │   ├── v006_order_tracker_order_price.py
 │   │   ├── v007_order_tracker_exchange.py
 │   │   ├── v008_order_tracker_stop_price.py
-│   │   └── v009_zero_commission_rates.py
+│   │   ├── v009_zero_commission_rates.py
+│   │   └── v010_order_broker_numbers.py
 │   ├── __init__.py
 │   ├── backup.py
 │   └── migrations.py
@@ -319,6 +320,7 @@ src/ante/
 │   ├── fill_outbox.py
 │   ├── market.py
 │   ├── models.py                     # TradeRecord, PositionSnapshot, PerformanceMetrics
+│   ├── order_numbers.py
 │   ├── order_tracker.py
 │   ├── performance.py                # PerformanceCalculator — 성과 산출
 │   ├── position.py                   # PositionTracker — 포지션 추적

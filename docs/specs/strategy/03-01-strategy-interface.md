@@ -102,7 +102,7 @@
 | `failed` | 주문 발행 실패 (네트워크/시스템 오류 / 끊긴 처리) | `OrderFailedEvent` | `order_id`, `status`, `symbol`, `side`, `reason` |
 | `cancel_failed` | 취소 실패. 끊긴 처리면 취소됐을 수도 있다. 멈춘 봇의 남은 주문을 다시 낸 취소의 실패에서는 오지 않는다 | `OrderCancelFailedEvent` | `order_id`, `status`, `symbol`, `side`, `reason` |
 | `modified` | 정정 완료 (v1=price-only, broker 위임 성공, #2391) | `OrderModifyExecutedEvent` | `order_id`, `status`, `symbol`, `side`, `quantity`(원주문 수량 유지), `reason` |
-| `modify_rejected` | 정정 거부 (룰 거부 / 판정의 길의 예외 / 계좌 상태 / v1 fail-closed 사유 / 끊긴 처리). `modify_interrupted`면 정정됐을 수도 있다 | `OrderModifyRejectedEvent` | `order_id`, `status`, `symbol`, `side`, `reason` |
+| `modify_rejected` | 정정 거부 (룰 거부 / 판정의 길의 예외 / 계좌 상태 / v1 fail-closed 사유 / 끊긴 처리). `modify_interrupted`면 정정됐을 수도 있다. `modify_outcome_unknown`이면 정정이 들어갔는지 모른다: 원주문이 끝난 것이 아니고, 뒤에 번호를 찾아도 `modified`가 다시 오지 않는다 | `OrderModifyRejectedEvent` | `order_id`, `status`, `symbol`, `side`, `reason` |
 
 ##### 스톱지정가 (#3867)
 

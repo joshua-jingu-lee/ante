@@ -64,6 +64,7 @@ class Order:
     bot_id: str = BOT
     account_id: str = ACCT
     strategy_id: str = "s-p"
+    number_unknown: bool = False
 
 
 class FakeTracker:

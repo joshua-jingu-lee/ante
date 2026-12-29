@@ -4,10 +4,10 @@ Ante 시스템의 전체 데이터베이스 스키마를 정리한 문서입니�
 
 > 생성 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_db_schema.py`
 > Check 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_db_schema.py --check`
-> 마지막 갱신: 2026-12-26
+> 마지막 갱신: 2026-12-28
 
-- 테이블: **26**개
-- 인덱스: **33**개
+- 테이블: **27**개
+- 인덱스: **34**개
 
 ## 목차
 
@@ -59,15 +59,16 @@ erDiagram
 | 15 | [strategies](#strategies) | `strategy` | 전략 등록 정보 | 13 |
 | 16 | [fill_outbox](#fill_outbox) | `trade` | 체결 이벤트 transactional outbox (#1949) | 6 |
 | 17 | [order_tracker](#order_tracker) | `trade` |  | 19 |
-| 18 | [positions](#positions) | `trade` | 현재 포지션 | 7 |
-| 19 | [position_history](#position_history) | `trade` | 포지션 변동 이력 | 12 |
-| 20 | [trades](#trades) | `trade` | 체결 기록 | 17 |
-| 21 | [bot_budgets](#bot_budgets) | `treasury` | 봇별 예산 | 8 |
-| 22 | [treasury_transactions](#treasury_transactions) | `treasury` | 자금 트랜잭션 이력 | 7 |
-| 23 | [treasury_fill_dedup](#treasury_fill_dedup) | `treasury` | 체결 이벤트 멱등 dedup (#1957) | 4 |
-| 24 | [treasury_state](#treasury_state) | `treasury` | 계좌별 자산 상태 | 6 |
-| 25 | [treasury_daily_snapshots](#treasury_daily_snapshots) | `treasury` | 일간 자산 스냅샷 | 14 |
-| 26 | [treasury_reservations](#treasury_reservations) | `treasury` | 미종결 매수 주문의 잔여 예약 (#2770) | 5 |
+| 18 | [order_broker_numbers](#order_broker_numbers) | `trade` |  | 9 |
+| 19 | [positions](#positions) | `trade` | 현재 포지션 | 7 |
+| 20 | [position_history](#position_history) | `trade` | 포지션 변동 이력 | 12 |
+| 21 | [trades](#trades) | `trade` | 체결 기록 | 17 |
+| 22 | [bot_budgets](#bot_budgets) | `treasury` | 봇별 예산 | 8 |
+| 23 | [treasury_transactions](#treasury_transactions) | `treasury` | 자금 트랜잭션 이력 | 7 |
+| 24 | [treasury_fill_dedup](#treasury_fill_dedup) | `treasury` | 체결 이벤트 멱등 dedup (#1957) | 4 |
+| 25 | [treasury_state](#treasury_state) | `treasury` | 계좌별 자산 상태 | 6 |
+| 26 | [treasury_daily_snapshots](#treasury_daily_snapshots) | `treasury` | 일간 자산 스냅샷 | 14 |
+| 27 | [treasury_reservations](#treasury_reservations) | `treasury` | 미종결 매수 주문의 잔여 예약 (#2770) | 5 |
 
 ## DDL
 
@@ -457,6 +458,28 @@ CREATE INDEX IF NOT EXISTS idx_order_tracker_open
     ON order_tracker(account_id, status);
 ```
 
+### order_broker_numbers
+
+모듈: `trade.order_tracker`
+
+```sql
+CREATE TABLE IF NOT EXISTS order_broker_numbers (
+    order_id        TEXT NOT NULL,
+    seq             INTEGER NOT NULL,
+    account_id      TEXT NOT NULL,
+    broker_order_id TEXT,
+    number_date     TEXT NOT NULL,
+    row_qty         REAL NOT NULL DEFAULT 0.0,
+    filled_qty      REAL NOT NULL DEFAULT 0.0,
+    filled_amount   REAL NOT NULL DEFAULT 0.0,
+    recorded_at     TEXT NOT NULL,
+    PRIMARY KEY (order_id, seq)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_order_broker_numbers_number
+    ON order_broker_numbers(account_id, broker_order_id, number_date);
+```
+
 ### positions
 
 모듈: `trade.position`
@@ -672,16 +695,17 @@ CREATE INDEX IF NOT EXISTS idx_treasury_reservations_account
 | 21 | `idx_fill_outbox_unpublished` | `fill_outbox` | `published, id` |
 | 22 | `idx_order_tracker_broker` | `order_tracker` | `account_id, broker_order_id, submitted_date` |
 | 23 | `idx_order_tracker_open` | `order_tracker` | `account_id, status` |
-| 24 | `idx_position_history_bot` | `position_history` | `bot_id, timestamp` |
-| 25 | `idx_position_history_account` | `position_history` | `account_id, bot_id, timestamp` |
-| 26 | `idx_trades_account` | `trades` | `account_id, timestamp` |
-| 27 | `idx_trades_bot` | `trades` | `bot_id, timestamp` |
-| 28 | `idx_trades_strategy` | `trades` | `strategy_id, timestamp` |
-| 29 | `idx_trades_symbol` | `trades` | `symbol, timestamp` |
-| 30 | `idx_trades_status` | `trades` | `status` |
-| 31 | `idx_bot_budgets_account` | `bot_budgets` | `account_id` |
-| 32 | `idx_treasury_reservations_account` | `treasury_reservations` | `account_id` |
-| 33 | `idx_treasury_transactions_account` | `treasury_transactions` | `account_id` |
+| 24 | `idx_order_broker_numbers_number` | `order_broker_numbers` | `account_id, broker_order_id, number_date` |
+| 25 | `idx_position_history_bot` | `position_history` | `bot_id, timestamp` |
+| 26 | `idx_position_history_account` | `position_history` | `account_id, bot_id, timestamp` |
+| 27 | `idx_trades_account` | `trades` | `account_id, timestamp` |
+| 28 | `idx_trades_bot` | `trades` | `bot_id, timestamp` |
+| 29 | `idx_trades_strategy` | `trades` | `strategy_id, timestamp` |
+| 30 | `idx_trades_symbol` | `trades` | `symbol, timestamp` |
+| 31 | `idx_trades_status` | `trades` | `status` |
+| 32 | `idx_bot_budgets_account` | `bot_budgets` | `account_id` |
+| 33 | `idx_treasury_reservations_account` | `treasury_reservations` | `account_id` |
+| 34 | `idx_treasury_transactions_account` | `treasury_transactions` | `account_id` |
 
 ## 보존 정책
 
@@ -704,6 +728,7 @@ CREATE INDEX IF NOT EXISTS idx_treasury_reservations_account
 | `strategies` | 영구 보존 |
 | `fill_outbox` | 영구 보존 |
 | `order_tracker` | 영구 보존 |
+| `order_broker_numbers` | 영구 보존 |
 | `positions` | 영구 보존 |
 | `position_history` | 영구 보존 |
 | `trades` | 영구 보존 |

@@ -148,7 +148,16 @@ class CircuitOpenError(BrokerError):
     code: str = "BROKER_CIRCUIT_OPEN"
 
 
-class ModifyOrgnoUnavailableError(BrokerError):
+class ModifyNotAppliedError(BrokerError):
+    """정정이 들어가지 않은 것이 분명함 — 보내지 않았거나 증권사가 거부했다.
+
+    원주문은 그대로다. 정정의 다른 예외는 들어갔는지 모르는 것이다.
+    """
+
+    code: str = "BROKER_MODIFY_NOT_APPLIED"
+
+
+class ModifyOrgnoUnavailableError(ModifyNotAppliedError):
     """주문 정정 KRX_FWDG_ORD_ORGNO 미상 — 정정 요청 전송 불가.
 
     KIS 국내주식 정정(order-rvsecncl)은 원주문별 ``KRX_FWDG_ORD_ORGNO``

@@ -191,7 +191,7 @@
       "C901": 1
     },
     "src/ante/trade/order_tracker.py": {
-      "S608": 4
+      "S608": 1
     },
     "src/ante/trade/performance.py": {
       "S608": 4

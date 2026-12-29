@@ -8,7 +8,8 @@
   ``OrderModifyExecutedEvent`` 발행 (ordered_qty 유지, 신규 price).
 - v1 fail-closed: 수량 변경·예산증가 buy·부분체결/터미널·무효 인자·orgno 미상
   각각 거부 사유 + broker 미호출. ``event.quantity==0.0`` price-only 허용.
-- broker False → ``modify_failed``, 기타 예외 → str(e).
+- broker None → ``modify_failed``, 들어갔는지 모르는 답과 예외 →
+  ``modify_outcome_unknown`` (#3946).
 - Rule + Gateway end-to-end: Rule BLOCK → 1건만(룰 사유), Rule 예외 → 1건만
   (``Rule evaluation error``), Rule pass → Gateway 위임.
 """
@@ -34,6 +35,7 @@ from ante.gateway import APIGateway, RateLimitConfig
 from ante.rule import RuleEngine
 from ante.rule.base import Rule, RuleAction, RuleContext, RuleEvaluation, RuleResult
 from ante.trade.order_tracker import OrderTrackerRecord
+from tests.unit._number_fakes import tells_numbers
 
 
 class _BlockingRule(Rule):
@@ -87,13 +89,13 @@ def _make_record(
 def _make_tracker(record: OrderTrackerRecord | None) -> AsyncMock:
     tracker = AsyncMock()
     tracker.get = AsyncMock(return_value=record)
-    return tracker
+    return tells_numbers(tracker, record)
 
 
 @pytest.fixture
 def broker() -> AsyncMock:
     b = AsyncMock()
-    b.modify_order = AsyncMock(return_value=True)
+    b.modify_order = AsyncMock(return_value="brk-2")
     return b
 
 
@@ -553,12 +555,12 @@ async def test_gateway_orgno_unavailable_rejected(
     assert rejected[0].reason == "modify_orgno_unavailable"
 
 
-async def test_gateway_broker_false_rejected(
+async def test_gateway_broker_none_rejected(
     account_service: AsyncMock, eventbus: EventBus
 ) -> None:
-    """broker 가 False 반환 → ``modify_failed``."""
+    """broker 가 None 반환 → ``modify_failed``."""
     broker = AsyncMock()
-    broker.modify_order = AsyncMock(return_value=False)
+    broker.modify_order = AsyncMock(return_value=None)
     account_service.get_broker = AsyncMock(return_value=broker)
     record = _make_record(order_price=50000.0)
     gateway = _make_gateway(account_service, eventbus, _make_tracker(record))
@@ -576,7 +578,7 @@ async def test_gateway_broker_false_rejected(
 async def test_gateway_broker_exception_rejected(
     account_service: AsyncMock, eventbus: EventBus
 ) -> None:
-    """broker 가 기타 예외 → str(e) 거부 사유."""
+    """broker 의 기타 예외 → 들어갔는지 모르므로 ``modify_outcome_unknown``."""
     broker = AsyncMock()
     broker.modify_order = AsyncMock(side_effect=RuntimeError("boom"))
     account_service.get_broker = AsyncMock(return_value=broker)
@@ -590,7 +592,7 @@ async def test_gateway_broker_exception_rejected(
     await gateway._on_order_modify(event)
 
     assert len(rejected) == 1
-    assert rejected[0].reason == "boom"
+    assert rejected[0].reason == "modify_outcome_unknown"
 
 
 # ── Rule + Gateway 통합 시퀀스 ─────────────────────────

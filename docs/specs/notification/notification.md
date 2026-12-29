@@ -128,6 +128,8 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 | 스톱지정가의 조건 가격이 다름 — 직접 확인 필요 (주문마다 한 번) | broker (FillReconcileScheduler) | ERROR | trade |
 | 스톱지정가가 증권사의 주문 내역에 없음 — 직접 확인 필요 (주문마다 한 번) | broker (FillReconcileScheduler) | ERROR | trade |
 | 스톱지정가가 증권사에서 거부되거나 취소됨 — 직접 확인 필요 (주문마다 한 번) | broker (FillReconcileScheduler) | ERROR | trade |
+| 정정한 주문의 번호를 모름 — 직접 확인 필요 (주문마다 한 번) | broker (FillReconcileScheduler) | ERROR | trade |
+| 정정한 주문의 체결이 겹쳐 보임 — 직접 확인 필요 (주문마다 한 번) | trade (FillApplier) | ERROR | trade |
 | 서킷 브레이커 차단 | broker (CircuitBreaker) | ERROR | broker |
 | 증권사의 목록 조회가 끝까지 오지 않음 — 직접 확인 필요 (같은 조회가 세 번 이어서, 기동 카치업이면 한 번에. 이어지는 동안 6시간마다 다시) | broker (UnfinishedLists) | ERROR | broker |
 | Broker 연결 실패 (기동 시) | core (main) | ERROR | system |

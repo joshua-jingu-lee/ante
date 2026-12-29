@@ -1060,7 +1060,7 @@ class BotManager:
         except Exception:
             logger.exception("계좌 정지 — 열린 주문 조회 실패: account=%s", account_id)
             return dataclasses.replace(cleanup, lookup_failed=True)
-        for record in records:
+        for record in sorted(records, key=lambda r: r.number_unknown):
             if self._sweep_skips(record):
                 cleanup = _tally(cleanup, "skipped")
                 continue

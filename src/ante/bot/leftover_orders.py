@@ -135,7 +135,8 @@ class LeftoverOrders:
             seen: set[tuple[str, str]] = set()
             if self._manager.is_cleaning(account_id):
                 return
-            for record in await self._tracker.get_open_orders(account_id):
+            records = await self._tracker.get_open_orders(account_id)
+            for record in sorted(records, key=lambda r: r.number_unknown):
                 if self._manager.is_cleaning(account_id):
                     return
                 if await self._again(record, number, seen):

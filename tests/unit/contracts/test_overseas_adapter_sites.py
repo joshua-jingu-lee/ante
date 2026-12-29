@@ -192,6 +192,8 @@ INHERITED = {
     "circuit_breaker",
     "bind_account",
     "tell_incomplete_list",
+    "living_orders",
+    "ask_living_orders",
 }
 LABELS = {
     "broker_id",

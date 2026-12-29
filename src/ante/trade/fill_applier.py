@@ -8,14 +8,16 @@ import math
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import UTC
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 from uuid import uuid4
 
 from ante.account.presets import Market, account_market
 from ante.account.scoping import require_account_id
 from ante.core import clock
 from ante.core.uncancelled import run_to_end
+from ante.eventbus.events import NotificationEvent
 from ante.trade.fill_outbox import make_fill_dedup_key
 from ante.trade.market import market_or_default
 from ante.trade.models import TradeRecord, TradeStatus
@@ -23,16 +25,27 @@ from ante.trade.models import TradeRecord, TradeStatus
 if TYPE_CHECKING:
     from datetime import datetime
 
+    from ante.broker.models import FillRow
     from ante.core.database import Database
     from ante.eventbus.bus import EventBus
     from ante.eventbus.events import OrderFilledEvent
     from ante.trade.fill_outbox import FillOutbox, FillOutboxPublisher
-    from ante.trade.order_tracker import OrderTracker
+    from ante.trade.order_tracker import OrderTracker, OrderTrackerRecord
     from ante.trade.position import PositionHistory
 
 logger = logging.getLogger(__name__)
 
 _VIRTUAL_TRADE_NAMESPACE = uuid.UUID("5b0c7f3e-2611-4a5e-9d1c-7f3a2b8e6c41")
+
+
+@dataclass(slots=True)
+class _Seen:
+    """관측 하나의 날짜와 주문 수량과 붙일 번호. ``overlapping`` 는 셈이 적는다."""
+
+    date: str
+    row_qty: float
+    adopted: list[str] = field(default_factory=list)
+    overlapping: bool = False
 
 
 class InsufficientHoldingsError(Exception):
@@ -65,6 +78,7 @@ class FillApplier:
         self._publisher = publisher
         self._market = market
         self._lock = asyncio.Lock()
+        self._told_overlaps: set[str] = set()
 
     async def apply_cumulative(
         self,
@@ -74,10 +88,12 @@ class FillApplier:
         observed_cumulative: float,
         avg_price: float,
         submitted_date: str,
+        row: FillRow | None = None,
     ) -> float:
         """관측 누적 체결량을 멱등 적용. 적용된 delta 를 반환 (no-op이면 0).
 
-        1. ``lookup_order_id`` 로 추적 주문 확인 — 없으면 무시(self/external 경계).
+        1. ``lookup_order_id`` 로 추적 주문 확인 — 없으면 ``row`` 의 원주문번호로 찾고,
+           그래도 없으면 무시(self/external 경계).
         2. 단일 트랜잭션: CAS advance → delta>0 이면 TradeRecord + position 적용 +
            OrderFilledEvent payload 를 outbox 에 INSERT(동일 원자 커밋).
         3. commit 이후 publisher 워커가 outbox 미발행분을 at-least-once 발행한다
@@ -91,6 +107,11 @@ class FillApplier:
             order_id = await self._tracker.lookup_order_id(
                 validated, broker_order_id, submitted_date
             )
+            seen = _Seen(submitted_date, row.quantity if row is not None else 0.0)
+            if order_id is None and row is not None:
+                order_id, seen.adopted = await self._trace(
+                    validated, row, submitted_date
+                )
             if order_id is None:
                 logger.debug(
                     "추적되지 않는 체결 무시: account=%s odno=%s date=%s",
@@ -104,14 +125,45 @@ class FillApplier:
             if record is None:
                 return 0.0
 
-            return await self._apply_locked(
-                record=record,
-                order_id=order_id,
-                broker_order_id=broker_order_id,
-                observed_cumulative=observed_cumulative,
-                avg_price=avg_price,
-                account_id=validated,
+            delta = await run_to_end(
+                self._apply_whole(
+                    record=record,
+                    order_id=order_id,
+                    broker_order_id=broker_order_id,
+                    observed_cumulative=observed_cumulative,
+                    avg_price=avg_price,
+                    account_id=validated,
+                    seen=seen,
+                )
             )
+            if seen.overlapping and order_id not in self._told_overlaps:
+                self._told_overlaps.add(order_id)
+                await self._eventbus.publish(_overlap_notice(record))
+            return delta
+
+    async def _apply_whole(self, *, order_id: str, seen: _Seen, **given: Any) -> float:
+        """체결을 적고 메모리에 옮기는 한 덩어리."""
+        delta = await self._apply_locked(order_id=order_id, seen=seen, **given)
+        if seen.adopted:
+            self._tracker.mirror_adopted(order_id)
+        return delta
+
+    async def _trace(
+        self, account_id: str, row: FillRow, date: str
+    ) -> tuple[str | None, list[str]]:
+        """원주문번호를 따라가 닿은 우리 지정가 주문과, 붙일 번호(앞의 것부터)."""
+        for at, number in enumerate(row.chain[1:], 1):
+            order_id = await self._tracker.lookup_order_id(account_id, number, date)
+            if order_id is None:
+                continue
+            record = await self._tracker.get(order_id)
+            if record is None or record.order_type != "limit":
+                return None, []
+            same = (record.symbol, record.side, record.submitted_date)
+            if same != (row.symbol, row.side, date):
+                return None, []
+            return order_id, list(reversed(row.chain[:at]))
+        return None, []
 
     async def _apply_locked(
         self,
@@ -122,6 +174,7 @@ class FillApplier:
         observed_cumulative: float,
         avg_price: float,
         account_id: str,
+        seen: _Seen,
     ) -> float:
         """Lock 보유 상태의 공통 코어: 단일 트랜잭션 적용, delta 반환(0 이하면 0.0)."""
         from ante.trade.order_tracker import OrderTrackerRecord
@@ -129,10 +182,32 @@ class FillApplier:
         assert isinstance(record, OrderTrackerRecord)
         fill_dedup_key = ""
         currency = market_or_default(self._market, account_id).currency
+        counted, average = observed_cumulative, avg_price
         with self._position_history.defer_cache():
             async with self._db.transaction():
+                if numbers := seen.adopted:
+                    seen.adopted = []
+                    attached = await self._tracker.adopt_numbers(
+                        record, numbers, seen.date
+                    )
+                    if attached is None:
+                        return 0.0
+                    seen.adopted = numbers if attached else []
+                folded = await self._tracker.record_number_fill(
+                    order_id,
+                    broker_order_id,
+                    filled_qty=observed_cumulative,
+                    price=avg_price,
+                    row_qty=seen.row_qty,
+                    ordered_qty=record.ordered_qty,
+                )
+                if folded is not None and folded.quantity > 0:
+                    counted, average = folded.quantity, folded.average
+                    seen.overlapping = folded.overlapping
                 result = await self._tracker.record_fill(
-                    order_id, observed_cumulative, avg_price
+                    order_id,
+                    counted,
+                    average,
                 )
                 delta = result.delta
                 if delta <= 0:
@@ -161,7 +236,12 @@ class FillApplier:
                         order_id, result.confirmed_cumulative
                     )
                     payload = self._build_payload(
-                        record, order_id, delta, avg_price, fill_dedup_key
+                        record,
+                        order_id,
+                        broker_order_id,
+                        delta,
+                        avg_price,
+                        fill_dedup_key,
                     )
                     await self._outbox.enqueue(
                         fill_dedup_key=fill_dedup_key, payload=payload
@@ -175,7 +255,9 @@ class FillApplier:
             if self._publisher is not None:
                 self._publisher.notify()
         else:
-            await self._publish_filled(record, order_id, delta, avg_price)
+            await self._publish_filled(
+                record, order_id, broker_order_id, delta, avg_price
+            )
         logger.info(
             "체결 반영: order=%s odno=%s %s %s delta=%s @ %s (cumulative=%s)",
             order_id,
@@ -184,7 +266,7 @@ class FillApplier:
             record.symbol,
             delta,
             avg_price,
-            observed_cumulative,
+            result.confirmed_cumulative,
         )
         return delta
 
@@ -220,6 +302,7 @@ class FillApplier:
         self,
         record: object,
         order_id: str,
+        broker_order_id: str,
         delta: float,
         avg_price: float,
         fill_dedup_key: str,
@@ -231,7 +314,7 @@ class FillApplier:
         return {
             "account_id": record.account_id,
             "order_id": order_id,
-            "broker_order_id": record.broker_order_id,
+            "broker_order_id": broker_order_id,
             "bot_id": record.bot_id,
             "strategy_id": record.strategy_id,
             "symbol": record.symbol,
@@ -247,6 +330,7 @@ class FillApplier:
         self,
         record: object,
         order_id: str,
+        broker_order_id: str,
         delta: float,
         avg_price: float,
     ) -> None:
@@ -259,7 +343,7 @@ class FillApplier:
             OrderFilledEvent(
                 account_id=record.account_id,
                 order_id=order_id,
-                broker_order_id=record.broker_order_id,
+                broker_order_id=broker_order_id,
                 bot_id=record.bot_id,
                 strategy_id=record.strategy_id,
                 symbol=record.symbol,
@@ -445,3 +529,20 @@ def _direct_payload(trade: TradeRecord) -> dict[str, object]:
         "fill_dedup_key": make_fill_dedup_key(order_id, trade.quantity),
         "exchange": trade.exchange,
     }
+
+
+def _overlap_notice(record: OrderTrackerRecord) -> NotificationEvent:
+    """두 번호의 체결이 겹친 것인지 가르지 못한 주문의 알림."""
+    side = "매수" if record.side == "buy" else "매도"
+    return NotificationEvent(
+        level="error",
+        title="정정한 주문의 체결이 겹쳐 보임 — 직접 확인 필요",
+        message=(
+            f"계좌 `{record.account_id}` · 봇 `{record.bot_id}` · "
+            f"주문 `{record.order_id}`\n"
+            f"{side} `{record.symbol}` {record.ordered_qty:g}주. 정정 앞과 뒤의 번호의 "
+            "체결이 겹친 것인지 가를 수 없어 큰 쪽만 셌습니다. 증권사의 체결 내역과 "
+            "포지션을 견주세요."
+        ),
+        category="trade",
+    )

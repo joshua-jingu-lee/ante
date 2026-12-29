@@ -7,13 +7,17 @@ import math
 import random
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
 from ante.broker.base import BrokerAdapter, ensure_order_side, ensure_order_type
-from ante.broker.exceptions import BrokerError, OrderNotFoundError
-from ante.broker.models import CommissionInfo, StopLimitTerms
+from ante.broker.exceptions import (
+    BrokerError,
+    ModifyNotAppliedError,
+    OrderNotFoundError,
+)
+from ante.broker.models import CommissionInfo, LivingOrder, StopLimitTerms
 from ante.core import clock
 
 logger = logging.getLogger(__name__)
@@ -180,6 +184,7 @@ class _TestOrder:
     order_type: str
     status: str
     created_at: datetime = field(default_factory=lambda: clock.now(UTC))
+    original_order_id: str = ""
 
 
 class TestBrokerAdapter(BrokerAdapter):
@@ -421,7 +426,7 @@ class TestBrokerAdapter(BrokerAdapter):
         order = self._orders.get(order_id)
         if order is None:
             raise OrderNotFoundError(f"주문을 찾을 수 없음: {order_id}")
-        if order.status in ("filled", "cancelled"):
+        if order.status in ("filled", "cancelled", "modified"):
             return False
         order.status = "cancelled"
         return True
@@ -433,16 +438,34 @@ class TestBrokerAdapter(BrokerAdapter):
         quantity: float | None = None,
         price: float | None = None,
         order_type: str = "limit",
-    ) -> bool:
-        """주문 정정 (v1=price-only). 미체결 주문 가격만 갱신."""
+    ) -> str | None:
+        """주문 정정 (v1=price-only). 남은 수량을 새 번호의 주문으로 옮긴다."""
         order = self._orders.get(order_id)
         if order is None:
-            raise OrderNotFoundError(f"주문을 찾을 수 없음: {order_id}")
-        if order.status in ("filled", "cancelled"):
-            return False
-        if price is not None:
-            order.price = price
-        return True
+            raise ModifyNotAppliedError(f"주문을 찾을 수 없음: {order_id}")
+        if order.status in ("filled", "cancelled", "modified"):
+            return None
+        number = str(uuid.uuid4())[:8]
+        self._orders[number] = replace(
+            order,
+            order_id=number,
+            quantity=order.quantity - order.filled_quantity,
+            filled_quantity=0.0,
+            price=order.price if price is None else price,
+            status="pending",
+            created_at=clock.now(UTC),
+            original_order_id=order_id,
+        )
+        order.status = "modified"
+        return number
+
+    async def living_orders(self) -> list[LivingOrder] | None:
+        """미체결 주문."""
+        return [
+            LivingOrder(o.order_id, o.original_order_id, o.quantity - o.filled_quantity)
+            for o in self._orders.values()
+            if o.status in ("pending", "partially_filled")
+        ]
 
     async def get_order_status(self, order_id: str) -> dict[str, Any]:
         """주문 상태 조회."""

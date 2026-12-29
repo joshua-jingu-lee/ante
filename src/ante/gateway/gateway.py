@@ -14,9 +14,15 @@ from ante.account.gate import (
     ACCOUNT_STATUS_UNAVAILABLE_REASON,
     ACCOUNT_SUSPENDED_REASON,
 )
-from ante.broker.exceptions import ORDER_OUTCOME_UNKNOWN, APIError
+from ante.broker.exceptions import (
+    ORDER_OUTCOME_UNKNOWN,
+    APIError,
+    ModifyNotAppliedError,
+    ModifyOrgnoUnavailableError,
+)
 from ante.broker.models import StopLimitTerms
 from ante.core.notice_interval import NOTICE_INTERVAL_HOURS, NoticeInterval
+from ante.core.uncancelled import run_to_end
 from ante.eventbus.ending import Ending, always_ends
 from ante.eventbus.events import (
     NotificationEvent,
@@ -39,6 +45,7 @@ if TYPE_CHECKING:
     from ante.account.service import AccountService
     from ante.broker.base import BrokerAdapter
     from ante.eventbus.bus import EventBus
+    from ante.trade.order_tracker import OrderTrackerRecord
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +73,7 @@ _CANCEL_CUT_REASON = (
     "아닐 수도 있습니다. 열린 주문을 확인하세요"
 )
 _MODIFY_CUT_REASON = "modify_interrupted"
+_MODIFY_UNKNOWN_REASON = "modify_outcome_unknown"
 _VIRTUAL_NOT_HANDLED_REASON = "virtual_order_not_handled"
 
 
@@ -90,6 +98,21 @@ class _Submit:
     told: object = None
     handed: bool = False
     answered: bool = False
+
+
+@dataclass(slots=True)
+class _Modify:
+    """정정 하나. ``number`` 는 적기를 마친 정정이 보낼 번호이고, ``doubtful`` 은
+    증권사에 넘겨 정정이 들어갔는지 모른다는 표지다."""
+
+    number: str | None = None
+    doubtful: bool = False
+
+    def departing(self) -> str:
+        """증권사에 넘기는 번호. 이때부터 들어갔는지 모른다."""
+        assert self.number is not None
+        self.doubtful = True
+        return self.number
 
 
 def _code_span(value: object, limit: int = _NOTIFY_REASON_MAX) -> str:
@@ -256,6 +279,7 @@ class APIGateway:
         self._runtime_readiness = runtime_readiness
         self._bot_gate = bot_gate
         self._submits: set[_Submit] = set()
+        self._modifies: dict[str, _Modify] = {}
         self._stop_failures_told = NoticeInterval()
 
     async def _get_broker(self, account_id: str) -> BrokerAdapter:
@@ -594,7 +618,8 @@ class APIGateway:
         broker_order_id(증권사 주문번호, KIS ``odno`` 등)를 요구한다.
         OrderTracker 로 ``order_id → broker_order_id`` 를 변환한 뒤 broker 에
         전달한다. 변환 불가/검증 실패 시 **fail-closed** 로 ``False`` 를 반환하고
-        broker 를 호출하지 않는다. 지난 날의 주문이면 보내지 않고 ``APIError`` 다.
+        broker 를 호출하지 않는다. 지난 날의 주문이면 보내지 않고, 살아 있는 번호를
+        모르는 채 보낸 취소가 성공했으면 취소됨으로 답하지 않고 ``APIError`` 다.
         """
         from ante.account.scoping import require_account_id
 
@@ -643,13 +668,47 @@ class APIGateway:
                 "",
             )
 
+        alive = ""
+        if self._unsure(record):
+            record, alive = await self._ask_number(record)
         rate_limiter = self._get_rate_limiter(account_id)
         await rate_limiter.acquire()
         broker = await self._get_broker(account_id)
+        record = self._order_tracker.current(record)
         terms: dict[str, Any] = {"once": True} if retry else {}
         if record.order_type == "stop_limit":
             terms["stop_limit"] = StopLimitTerms(record.order_price, record.stop_price)
-        return await broker.cancel_order(record.broker_order_id, **terms)
+        unsure = self._unsure(record) and record.broker_order_id != alive
+        done = await broker.cancel_order(record.broker_order_id, **terms)
+        if done is True and unsure:
+            raise _api_error(
+                "정정한 주문의 살아 있는 번호를 모르는 채 보낸 취소라 취소됨으로 적지 "
+                f"않았다 (보낸 번호 {record.broker_order_id})",
+                "",
+            )
+        return done
+
+    def _unsure(self, record: OrderTrackerRecord) -> bool:
+        """살아 있는 번호를 모르는지. 적기만 하고 아직 넘기지 않은 정정이면 안다."""
+        modify = self._modifies.get(record.order_id)
+        return record.number_unknown and (modify is None or modify.doubtful)
+
+    async def _ask_number(
+        self, record: OrderTrackerRecord
+    ) -> tuple[OrderTrackerRecord, str]:
+        """증권사에 물어 적은 뒤의 기록과, 살아 있다고 답한 번호(실패는 로그만)."""
+        tracker = self._order_tracker
+        assert tracker is not None
+        with _logging_failure("정정한 주문의 번호를 묻지 못함", record.order_id):
+            broker = await self._get_broker(record.account_id)
+            since = tracker.unknown_since(record.order_id)
+            answer = await broker.ask_living_orders(since)
+            alive = await tracker.settle_numbers(
+                record.account_id, answer, polled=False
+            )
+            now = await tracker.get(record.order_id) or record
+            return now, alive.get(record.order_id, "")
+        return record, ""
 
     async def _skips_broker_submit(self, event: OrderApprovedEvent) -> bool:
         """실전이 아닌 것으로 확인된 계좌의 주문이면 참이다."""
@@ -977,8 +1036,6 @@ class APIGateway:
         """주문 정정 요청 → broker 위임 (v1=price-only)."""
         import math
 
-        from ante.broker.exceptions import ModifyOrgnoUnavailableError
-
         def _is_finite_number(x: object) -> bool:
             """비-bool 유한 숫자 여부 — 예외 무전파(float 범위 밖 큰 정수도 False)."""
             if isinstance(x, bool) or not isinstance(x, (int, float)):
@@ -1110,44 +1167,65 @@ class APIGateway:
                 )
                 return
 
+        if record.number_unknown and not self._order_tracker.is_past_day(record):
+            record, _ = await self._ask_number(record)
+        if record.number_unknown:
+            logger.warning("주문 정정 거부(번호 미상): %s", event.order_id)
+            await self._fail_modify(event, ending, _MODIFY_UNKNOWN_REASON)
+            return
+
         status_block: tuple[str, NotificationEvent] | None = None
-        ok = False
+        refused = ""
+        modify = _Modify()
         try:
-            rate_limiter = self._get_rate_limiter(account_id)
-            await rate_limiter.acquire()
-            broker = await self._get_broker(account_id)
-            status_block = await self._account_status_block(
-                account_id, side=ending.side
-            )
-            if status_block is None:
-                self._ask_bot_gate(event.bot_id, "modify")
-                ok = await broker.modify_order(
-                    record.broker_order_id,
-                    quantity=record.ordered_qty,
-                    price=new_price,
-                    order_type="limit",
+            await run_to_end(self._begin_modify(record, modify))
+            if modify.number is not None:
+                rate_limiter = self._get_rate_limiter(account_id)
+                await rate_limiter.acquire()
+                broker = await self._get_broker(account_id)
+                status_block = await self._account_status_block(
+                    account_id, side=ending.side
                 )
+                if status_block is None:
+                    self._ask_bot_gate(event.bot_id, "modify")
+                    answer = await broker.modify_order(
+                        modify.departing(),
+                        quantity=record.ordered_qty,
+                        price=new_price,
+                        order_type="limit",
+                    )
+                    if answer is None:
+                        modify.doubtful = False
+                        refused = "modify_failed"
+                    else:
+                        number = _order_number(answer)
+                        await run_to_end(self._finish_modify(event.order_id, number))
         except ModifyOrgnoUnavailableError as e:
+            modify.doubtful = False
             logger.warning("주문 정정 거부(orgno 미상): %s — %s", event.order_id, e)
-            await self._fail_modify(event, ending, "modify_orgno_unavailable")
-            return
+            refused = "modify_orgno_unavailable"
         except Exception as e:
+            modify.doubtful &= not isinstance(e, ModifyNotAppliedError)
             _log_failure("주문 정정 실패", event.order_id, e)
-            await self._fail_modify(event, ending, str(e))
-            return
+            refused = str(e) or type(e).__name__
+            if modify.doubtful:
+                refused = _MODIFY_UNKNOWN_REASON
+        finally:
+            await self._end_modify(event.order_id, modify)
 
         if status_block is not None:
-            status_reason, notification = status_block
+            refused, notification = status_block
             logger.warning(
-                "주문 정정 거부(계좌 상태): %s — %s", event.order_id, status_reason
+                "주문 정정 거부(계좌 상태): %s — %s", event.order_id, refused
             )
             await self._eventbus.publish(notification)
-            await self._fail_modify(event, ending, status_reason)
-            return
-
-        if ok is not True:
-            logger.warning("주문 정정 실패(broker False 반환): %s", event.order_id)
-            await self._fail_modify(event, ending, "modify_failed")
+        elif modify.number is None and not refused:
+            logger.warning("주문 정정 거부(그 사이에 바뀐 주문): %s", event.order_id)
+            refused = "modify_partial_or_terminal_unsupported"
+            if self._order_tracker.current(record).number_unknown:
+                refused = _MODIFY_UNKNOWN_REASON
+        if refused:
+            await self._fail_modify(event, ending, refused)
             return
 
         logger.info("주문 정정 완료: %s → 신규가격 %s", event.order_id, new_price)
@@ -1165,6 +1243,29 @@ class APIGateway:
                 exchange=record.exchange or "KRX",
             )
         )
+
+    async def _begin_modify(self, record: OrderTrackerRecord, modify: _Modify) -> None:
+        """보내기 전에 번호를 모르는 정정을 적고, 적었으면 보낼 번호를 둔다."""
+        assert self._order_tracker is not None
+        modify.number = await self._order_tracker.begin_modify(record.order_id)
+        if modify.number is not None:
+            self._modifies[record.order_id] = modify
+
+    async def _finish_modify(self, order_id: str, number: str) -> None:
+        """받은 번호를 적는다. 적지 못하면 로그를 남기고 번호를 모르는 채로 둔다."""
+        assert self._order_tracker is not None
+        with _logging_failure("정정한 주문의 새 번호를 적지 못함", order_id):
+            await self._order_tracker.finish_modify(order_id, number)
+
+    async def _end_modify(self, order_id: str, modify: _Modify) -> None:
+        """적은 정정을 닫는다. 나가지 않은 것이 분명할 때만 모름의 행을 지운다."""
+        if modify.number is None or self._order_tracker is None:
+            return
+        self._modifies.pop(order_id, None)
+        self._order_tracker.end_modify(order_id)
+        if not modify.doubtful:
+            with _logging_failure("나가지 않은 정정의 기록을 지우지 못함", order_id):
+                await run_to_end(self._order_tracker.drop_modify(order_id))
 
     async def _on_order_filled(self, event: object) -> None:
         """체결 시 해당 account_id 범위 내 캐시 무효화."""

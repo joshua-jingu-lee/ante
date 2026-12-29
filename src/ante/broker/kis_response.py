@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Literal
 
+from ante.broker.models import LivingOrder
 from ante.core.price import is_valid_price
 
 if TYPE_CHECKING:
@@ -837,6 +838,23 @@ def require_one_bar_each(bars: list[KISOverseasBar], minutes: int) -> None:
     spans = {int(bar.timestamp.timestamp()) // (minutes * 60) for bar in bars}
     if len(spans) != len(bars):
         raise _malformed()
+
+
+class KISLivingRow:
+    """``inquire-psbl-rvsecncl`` 의 행을 살아 있는 주문으로 읽는 입구."""
+
+    @staticmethod
+    def from_row(row: object) -> LivingOrder | None:
+        """살아 있는 주문의 세 칸만 읽는다. 하나라도 읽지 못하면 ``None``."""
+        if not isinstance(row, dict):
+            return None
+        number, original = row.get("odno"), row.get("orgn_odno")
+        left = _amount_or_none(row.get("psbl_qty"))
+        if not isinstance(number, str) or not isinstance(original, str):
+            return None
+        if not number or left is None:
+            return None
+        return LivingOrder(number, original, left)
 
 
 @dataclass(frozen=True, slots=True, eq=False)

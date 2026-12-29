@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Coroutine
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, tzinfo
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
@@ -15,8 +15,11 @@ from ante.account.scoping import require_account_id
 from ante.account.timezone import day_zone
 from ante.core import clock
 from ante.core.time import UnreadableTimezoneError, business_date
+from ante.core.uncancelled import run_to_end
+from ante.trade.order_numbers import FoldedFills, NumberRow, fold_fills, living_number
 
 if TYPE_CHECKING:
+    from ante.broker.models import LivingAnswer
     from ante.core.database import Database
     from ante.eventbus.events import OrderFilledEvent, OrderSubmittedEvent
     from ante.trade.fill_outbox import FillOutbox
@@ -110,7 +113,30 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_order_tracker_broker
     ON order_tracker(account_id, broker_order_id, submitted_date);
 CREATE INDEX IF NOT EXISTS idx_order_tracker_open
     ON order_tracker(account_id, status);
+CREATE TABLE IF NOT EXISTS order_broker_numbers (
+    order_id        TEXT NOT NULL,
+    seq             INTEGER NOT NULL,
+    account_id      TEXT NOT NULL,
+    broker_order_id TEXT,
+    number_date     TEXT NOT NULL,
+    row_qty         REAL NOT NULL DEFAULT 0.0,
+    filled_qty      REAL NOT NULL DEFAULT 0.0,
+    filled_amount   REAL NOT NULL DEFAULT 0.0,
+    recorded_at     TEXT NOT NULL,
+    PRIMARY KEY (order_id, seq)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_order_broker_numbers_number
+    ON order_broker_numbers(account_id, broker_order_id, number_date);
 """
+
+_BY_NUMBER = """JOIN (
+    SELECT order_id, submitted_date AS number_date FROM order_tracker
+     WHERE account_id = ?1 AND broker_order_id = ?2
+    UNION
+    SELECT order_id, number_date FROM order_broker_numbers
+     WHERE account_id = ?1 AND broker_order_id = ?2
+) m ON m.order_id = t.order_id"""
+"증권사의 번호로 주문을 찾는 유일한 자리. 번호는 받은 글자 그대로 견준다."
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,6 +178,7 @@ class OrderTrackerRecord:
     order_price: float | None = None
     exchange: str | None = None
     stop_price: float | None = None
+    number_unknown: bool = False
 
     @classmethod
     def from_row(cls, row: dict[str, Any]) -> OrderTrackerRecord:
@@ -175,6 +202,7 @@ class OrderTrackerRecord:
             order_price=float(raw_price) if raw_price is not None else None,
             exchange=row.get("exchange"),
             stop_price=float(raw_stop) if raw_stop is not None else None,
+            number_unknown=bool(row.get("number_unknown", False)),
         )
 
     def to_open_order_dict(self) -> dict[str, object]:
@@ -203,6 +231,16 @@ class OrderTrackerRecord:
         }
 
 
+@dataclass(frozen=True, slots=True)
+class _Judged:
+    """살아 있는 주문의 답을 주문에 댄 결과. ``used`` 가 아니면 쓰지 않은 답이다."""
+
+    number: str | None = None
+    settled: bool = False
+    old: bool = False
+    used: bool = True
+
+
 class OrderTracker:
     """추적 주문 영속 저장소 + 누적 체결 단조 advance.
 
@@ -226,6 +264,9 @@ class OrderTracker:
         self._day_zone = day_zone
         self._open_cache: dict[tuple[str, str, str], OrderTrackerRecord] = {}
         self._last = (0, "")
+        self._modifying: set[str] = set()
+        self._unknown_since: dict[str, float] = {}
+        self._old_answers: dict[str, str] = {}
 
     def day_zone(self, account_id: str) -> tzinfo:
         """그 계좌의 하루의 시간대. 제출일과 체결의 폴이 함께 쓴다."""
@@ -270,17 +311,28 @@ class OrderTracker:
             self._last = (last["row"], last["order_id"])
         logger.info("OrderTracker 초기화 완료 (open 캐시 %d건)", len(self._open_cache))
 
+    async def _records(
+        self, tail: str, params: tuple[Any, ...], *, inside: bool = False
+    ) -> list[OrderTrackerRecord]:
+        """추적 기록의 조회. 번호를 모르는지도 읽는다. ``inside`` 면 트랜잭션 안이다."""
+        sql = f"""SELECT t.*, EXISTS (
+                      SELECT 1 FROM order_broker_numbers n
+                       WHERE n.order_id = t.order_id AND n.broker_order_id IS NULL
+                  ) AS number_unknown FROM order_tracker t {tail}"""
+        if inside:
+            rows = await self._db.execute_fetch_all(sql, params)
+        else:
+            rows = await self._db.fetch_all(sql, params)
+        return [OrderTrackerRecord.from_row(row) for row in rows]
+
     async def _warm_open_cache(self) -> None:
         """DB 의 non-terminal 주문을 인메모리 open 캐시에 적재."""
         placeholders = ", ".join("?" for _ in OPEN_STATUSES)
-        rows = await self._db.fetch_all(
-            f"""SELECT * FROM order_tracker
-                 WHERE status IN ({placeholders})""",
-            tuple(sorted(OPEN_STATUSES)),
+        records = await self._records(
+            f"WHERE status IN ({placeholders})", tuple(sorted(OPEN_STATUSES))
         )
         self._open_cache.clear()
-        for row in rows:
-            record = OrderTrackerRecord.from_row(row)
+        for record in records:
             self._open_cache[self._cache_key(record)] = record
 
     @staticmethod
@@ -289,9 +341,11 @@ class OrderTracker:
         return (record.account_id, record.bot_id, record.order_id)
 
     def _evict_open_cache(self, order_id: str) -> None:
-        """terminal 전이 공통 헬퍼 — order_id 의 캐시 엔트리를 제거."""
+        """terminal 전이 공통 헬퍼 — order_id 의 캐시 엔트리와 물음의 기억을 제거."""
         for key in [k for k in self._open_cache if k[2] == order_id]:
             del self._open_cache[key]
+        self._unknown_since.pop(order_id, None)
+        self._old_answers.pop(order_id, None)
 
     async def open(
         self,
@@ -367,6 +421,7 @@ class OrderTracker:
                 order_price=order_price,
                 exchange=exchange,
                 stop_price=stop_price,
+                number_unknown=False,
             )
             self._open_cache[self._cache_key(record)] = record
         logger.debug(
@@ -408,8 +463,10 @@ class OrderTracker:
             stop_price=event.stop_price,
         )
 
-    def _submitted_date(self, moment: datetime, event: OrderSubmittedEvent) -> str:
-        """그 계좌의 하루의 제출일. 하루를 얻지 못하면 UTC의 날짜로 남긴다."""
+    def _submitted_date(
+        self, moment: datetime, event: OrderSubmittedEvent | OrderTrackerRecord
+    ) -> str:
+        """제출일이나 정정으로 난 번호의 날짜. 하루를 얻지 못하면 UTC의 날짜다."""
         try:
             return business_date(moment, self.day_zone(event.account_id))
         except (AccountNotFoundError, UnreadableTimezoneError):
@@ -525,28 +582,313 @@ class OrderTracker:
             if key[2] != order_id:
                 continue
             if new_status == OrderStatus.FILLED or new_status in TERMINAL_STATUSES:
-                del self._open_cache[key]
+                self._evict_open_cache(order_id)
                 return
-            self._open_cache[key] = OrderTrackerRecord(
-                order_id=record.order_id,
-                account_id=record.account_id,
-                bot_id=record.bot_id,
-                strategy_id=record.strategy_id,
-                broker_order_id=record.broker_order_id,
-                symbol=record.symbol,
-                side=record.side,
-                order_type=record.order_type,
-                ordered_qty=record.ordered_qty,
+            self._open_cache[key] = replace(
+                record,
                 recorded_filled_qty=confirmed_cumulative,
-                avg_fill_price=record.avg_fill_price,
                 status=new_status or record.status,
-                submitted_at=record.submitted_at,
-                submitted_date=record.submitted_date,
-                order_price=record.order_price,
-                exchange=record.exchange,
-                stop_price=record.stop_price,
             )
             return
+
+    def _mirror(self, order_id: str, **changes: Any) -> None:
+        """커밋한 값을 캐시의 그 주문에 옮긴다(없으면 하지 않는다)."""
+        for key, record in self._open_cache.items():
+            if key[2] == order_id:
+                self._open_cache[key] = replace(record, **changes)
+                return
+
+    def current(self, record: OrderTrackerRecord) -> OrderTrackerRecord:
+        """열린 주문의 지금 기록을 기다림 없이 준다(캐시에 없으면 받은 것)."""
+        return self._open_cache.get(self._cache_key(record), record)
+
+    def unknown_since(self, order_id: str) -> float:
+        """이때 뒤에 묻기 시작한 답만 그 주문의 번호를 정한다(``clock.monotonic``)."""
+        return self._unknown_since.get(order_id, float("-inf"))
+
+    async def _read(self, order_id: str) -> OrderTrackerRecord | None:
+        """그 주문의 기록. 트랜잭션 안에서 부른다."""
+        found = await self._records("WHERE order_id = ?", (order_id,), inside=True)
+        return found[0] if found else None
+
+    async def _numbers(self, order_id: str) -> list[NumberRow]:
+        """그 주문의 번호의 행. 트랜잭션 안에서 부른다."""
+        rows = await self._db.execute_fetch_all(
+            "SELECT * FROM order_broker_numbers WHERE order_id = ? ORDER BY seq",
+            (order_id,),
+        )
+        return [NumberRow.from_row(row) for row in rows]
+
+    async def _add_numbers(
+        self, record: OrderTrackerRecord, numbers: list[str | None], date: str
+    ) -> None:
+        """번호의 행을 더한다. 첫 행이면 처음의 번호와 그때까지의 누적을 먼저 적는다."""
+        rows = await self._numbers(record.order_id)
+        filled = record.recorded_filled_qty
+        values: list[tuple[Any, ...]] = []
+        if not rows:
+            first = (record.broker_order_id, record.submitted_date, record.ordered_qty)
+            values.append((*first, filled, filled * record.avg_fill_price))
+        values += [(number, date, 0.0, 0.0, 0.0) for number in numbers]
+        start = rows[-1].seq + 1 if rows else 0
+        for seq, value in enumerate(values, start):
+            await self._db.execute(
+                """INSERT INTO order_broker_numbers
+                       (order_id, seq, account_id, recorded_at, broker_order_id,
+                        number_date, row_qty, filled_qty, filled_amount)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (record.order_id, seq, record.account_id, _utc_now_text(), *value),
+            )
+
+    async def begin_modify(self, order_id: str) -> str | None:
+        """정정을 보내기 전에 번호를 모르는 행을 적고, 보낼 번호를 준다.
+
+        ``open`` 이 아니거나 이미 번호를 모르면 적지 않고 ``None`` 이다. 적었으면
+        ``end_modify`` 를 부를 때까지 그 정정을 보내는 중으로 센다.
+        """
+
+        async def write() -> str | None:
+            record = await self._read(order_id)
+            if (
+                record is None
+                or record.status != OrderStatus.OPEN
+                or record.number_unknown
+            ):
+                return None
+            await self._add_numbers(
+                record, [None], self._submitted_date(clock.now(UTC), record)
+            )
+            return record.broker_order_id
+
+        def mirror(number: str | None) -> None:
+            if number is not None:
+                self._modifying.add(order_id)
+                self._now_unknown(order_id)
+
+        return await self._saved(write, mirror)
+
+    async def _saved[T](
+        self, write: Callable[[], Coroutine[Any, Any, T]], mirror: Callable[[T], None]
+    ) -> T:
+        """번호를 적는 트랜잭션과 메모리에 옮기기를 한 덩어리로 끝까지 돌린다."""
+
+        async def whole() -> T:
+            async with self._db.transaction():
+                written = await write()
+            mirror(written)
+            return written
+
+        return await run_to_end(whole())
+
+    def end_modify(self, order_id: str) -> None:
+        """그 정정을 보내기를 마쳤다. 이 뒤에 물은 답부터 번호를 정한다."""
+        self._modifying.discard(order_id)
+        if order_id in self._unknown_since:
+            self._unknown_since[order_id] = clock.monotonic()
+
+    def _now_unknown(self, order_id: str) -> None:
+        """번호를 모르게 된 것을 메모리에 적는다(열린 주문이 아니면 적지 않는다)."""
+        if any(key[2] == order_id for key in self._open_cache):
+            self._unknown_since[order_id] = clock.monotonic()
+            self._old_answers.pop(order_id, None)
+            self._mirror(order_id, number_unknown=True)
+
+    async def finish_modify(self, order_id: str, number: str) -> bool:
+        """모르던 번호를 채워 살아 있는 번호로 삼는다. 적지 못하면 거짓이다."""
+        return await self._saved(
+            lambda: self._settle_number(order_id, number),
+            lambda settled: self._mirror_number(order_id, number, settled),
+        )
+
+    async def _settle_number(self, order_id: str, number: str) -> bool:
+        """트랜잭션 안에서 그 번호를 살아 있는 번호로 적고 모름의 행을 없앤다."""
+        rows = await self._numbers(order_id)
+        unknown = next((row.seq for row in rows if row.number is None), None)
+        last = max((row.seq for row in rows), default=0)
+        record = await self._read(order_id)
+        if unknown is None or record is None:
+            return False
+        date = self._submitted_date(clock.now(UTC), record)
+        known = number in {row.number for row in rows}
+        if not known and await self._taken(record, number, date):
+            logger.error(
+                "다른 주문이 쓰는 번호라 살아 있는 번호로 적지 않음: order=%s odno=%s",
+                order_id,
+                number,
+            )
+            return False
+        if known:
+            await self._db.execute(
+                "DELETE FROM order_broker_numbers WHERE order_id = ? AND seq = ?",
+                (order_id, unknown),
+            )
+        else:
+            await self._db.execute(
+                """UPDATE order_broker_numbers
+                      SET broker_order_id = ?, number_date = ?, recorded_at = ?,
+                          seq = ?
+                    WHERE order_id = ? AND seq = ?""",
+                (number, date, _utc_now_text(), last + 1, order_id, unknown),
+            )
+        await self._db.execute(
+            "UPDATE order_tracker SET broker_order_id = ? WHERE order_id = ?",
+            (number, order_id),
+        )
+        return True
+
+    async def _taken(self, record: OrderTrackerRecord, number: str, date: str) -> bool:
+        """그 번호를 그날의 다른 주문이 쓰는지. 트랜잭션 안에서 부른다."""
+        found = await self._records(
+            f"""{_BY_NUMBER}
+                 WHERE m.number_date IN (?3, ?4) AND t.order_id != ?5""",
+            (
+                record.account_id,
+                number,
+                date,
+                record.submitted_date,
+                record.order_id,
+            ),
+            inside=True,
+        )
+        return bool(found)
+
+    def _mirror_number(self, order_id: str, number: str, settled: bool) -> None:
+        """커밋한 살아 있는 번호를 메모리에 옮긴다."""
+        if settled:
+            self._old_answers.pop(order_id, None)
+            self._mirror(order_id, broker_order_id=number, number_unknown=False)
+
+    async def drop_modify(self, order_id: str) -> None:
+        """나가지 않은 정정의 모름의 행을 지운다. 처음의 번호만 남으면 그것도 지운다.
+
+        그 사이에 원주문번호로 붙은 번호가 있으면 살아 있는 번호를 모르므로 둔다.
+        """
+
+        async def write() -> bool:
+            rows = await self._numbers(order_id)
+            if not rows or rows[-1].number is not None:
+                return False
+            await self._db.execute(
+                "DELETE FROM order_broker_numbers WHERE order_id = ? AND seq >= ?",
+                (order_id, rows[-1].seq if len(rows) > 2 else 0),
+            )
+            return True
+
+        def mirror(dropped: bool) -> None:
+            if dropped:
+                self._mirror(order_id, number_unknown=False)
+
+        await self._saved(write, mirror)
+
+    async def settle_numbers(
+        self, account_id: str, answer: LivingAnswer, *, polled: bool
+    ) -> dict[str, str]:
+        """증권사의 살아 있는 주문으로 그 계좌의 모르는 번호를 정한다(spec 18 §6.5).
+
+        옛 번호의 답은 폴이 이어서 두 번 같은 답을 받을 때만 적는다. 주문마다 이 답이
+        살아 있다고 한 번호를 돌려준다(적지 않은 옛 번호도).
+        """
+        alive: dict[str, str] = {}
+        for record in await self.get_open_orders(account_id):
+            if record.number_unknown and not self.is_past_day(record):
+                number = await self._settle_by(record, answer, polled=polled)
+                if number is not None:
+                    alive[record.order_id] = number
+        return alive
+
+    async def _settle_by(
+        self, record: OrderTrackerRecord, answer: LivingAnswer, *, polled: bool
+    ) -> str | None:
+        """그 답으로 주문 하나의 번호를 정하고, 살아 있다고 한 번호를 준다."""
+        order_id = record.order_id
+
+        def mirror(judged: _Judged) -> None:
+            if judged.used and polled:
+                self._old_answers.pop(order_id, None)
+                if judged.old and not judged.settled and judged.number is not None:
+                    self._old_answers[order_id] = judged.number
+            if judged.number is not None:
+                self._mirror_number(order_id, judged.number, judged.settled)
+
+        judged = await self._saved(
+            lambda: self._judged(record, answer, polled=polled), mirror
+        )
+        return judged.number
+
+    async def _judged(
+        self, record: OrderTrackerRecord, answer: LivingAnswer, *, polled: bool
+    ) -> _Judged:
+        """트랜잭션 안에서 답을 그 주문에 대고, 정했으면 적는다."""
+        order_id = record.order_id
+        if (
+            order_id in self._modifying
+            or answer.asked_at < self.unknown_since(order_id)
+            or (answer.orders is None and not polled)
+        ):
+            return _Judged(used=False)
+        rows = await self._numbers(order_id)
+        seqs = {row.number: row.seq for row in rows if row.number is not None}
+        number = living_number(answer.orders or [], seqs.keys())
+        now = await self._read(order_id) or record
+        living = seqs.get(now.broker_order_id, 0)
+        if number is None:
+            return _Judged()
+        old = seqs.get(number, living + 1) <= living
+        if old and not (polled and self._old_answers.get(order_id) == number):
+            return _Judged(number, old=True)
+        return _Judged(number, await self._settle_number(order_id, number), old)
+
+    async def adopt_numbers(
+        self, record: OrderTrackerRecord, numbers: list[str], date: str
+    ) -> bool | None:
+        """원주문번호로 이은 번호들을 그 주문에 붙이고 살아 있는 번호를 모름으로 둔다.
+
+        **FillApplier 의 트랜잭션 안에서만 호출.** 다른 주문이 쓰는 번호가 있으면
+        ``None``, 그 사이에 모두 적혀 더할 것이 없으면 거짓이다. 참이면 커밋 뒤에
+        ``mirror_adopted`` 를 부른다.
+        """
+        for number in numbers:
+            if await self._taken(record, number, date):
+                return None
+        rows = await self._numbers(record.order_id)
+        known = {row.number for row in rows}
+        added: list[str | None] = [n for n in numbers if n not in known]
+        if not added:
+            return False
+        await self._add_numbers(
+            record, added if None in known else [*added, None], date
+        )
+        return True
+
+    def mirror_adopted(self, order_id: str) -> None:
+        """**post-commit 전용** 번호를 붙인 주문의 번호를 모름으로 옮긴다."""
+        self._now_unknown(order_id)
+
+    async def record_number_fill(
+        self,
+        order_id: str,
+        number: str,
+        *,
+        filled_qty: float,
+        price: float,
+        row_qty: float,
+        ordered_qty: float,
+    ) -> FoldedFills | None:
+        """그 번호의 누적을 적고 주문의 누적을 준다. 정정하지 않은 주문이면 ``None``.
+
+        **FillApplier 의 트랜잭션 안에서만 호출.** 번호마다의 누적은 줄지 않는다.
+        """
+        await self._db.execute(
+            """UPDATE order_broker_numbers
+                  SET row_qty = MAX(row_qty, ?1),
+                      filled_amount = CASE WHEN filled_qty < ?2 THEN ?3
+                                           ELSE filled_amount END,
+                      filled_qty = MAX(filled_qty, ?2)
+                WHERE order_id = ?4 AND broker_order_id = ?5""",
+            (row_qty, filled_qty, filled_qty * price, order_id, number),
+        )
+        rows = await self._numbers(order_id)
+        return fold_fills(rows, ordered_qty) if rows else None
 
     async def mark_terminal(self, order_id: str, status: str) -> None:
         """주문을 종료 상태로 표기 (취소/거부/실패/만료).
@@ -602,13 +944,11 @@ class OrderTracker:
             account_id, context="order_tracker.get_open_orders"
         )
         placeholders = ", ".join("?" for _ in OPEN_STATUSES)
-        rows = await self._db.fetch_all(
-            f"""SELECT * FROM order_tracker
-                 WHERE account_id = ? AND status IN ({placeholders})
-                 ORDER BY submitted_at""",
+        return await self._records(
+            f"WHERE account_id = ? AND status IN ({placeholders})"
+            " ORDER BY submitted_at",
             (validated, *sorted(OPEN_STATUSES)),
         )
-        return [OrderTrackerRecord.from_row(r) for r in rows]
 
     async def get_open_orders_for(
         self,
@@ -630,14 +970,12 @@ class OrderTracker:
             account_id, context="order_tracker.get_open_orders_for"
         )
         placeholders = ", ".join("?" for _ in OPEN_STATUSES)
-        rows = await self._db.fetch_all(
-            f"""SELECT * FROM order_tracker
-                 WHERE account_id = ? AND bot_id = ? AND symbol = ? AND side = ?
+        return await self._records(
+            f"""WHERE account_id = ? AND bot_id = ? AND symbol = ? AND side = ?
                    AND status IN ({placeholders})
                  ORDER BY submitted_at""",
             (validated, bot_id, symbol, side, *sorted(OPEN_STATUSES)),
         )
-        return [OrderTrackerRecord.from_row(r) for r in rows]
 
     async def lookup_order_id(
         self,
@@ -647,31 +985,24 @@ class OrderTracker:
     ) -> str | None:
         """관측(account/broker_order_id/observed_date) → 내부 order_id 매핑.
 
-        spec §4.1: 「열린 행이면서 ``submitted_date <= observed_date``」 또는
-        「상태와 무관하게 ``submitted_date == observed_date``」인 행 가운데
-        ``submitted_date`` 최신(MAX) 1건을 고른다. 종결된 행은 같은 영업일의
-        체결만 이어 받는다(odno 일자 재사용 격리).
+        번호는 정정으로 난 것도 본다. spec §4.1: 「열린 행이면서
+        ``submitted_date <= observed_date``」 또는 「상태와 무관하게
+        ``submitted_date == observed_date``」인 행 가운데 ``submitted_date`` 최신(MAX)
+        1건을 고른다. 종결된 행은 같은 영업일의 체결만 이어 받는다(odno 일자 재사용
+        격리).
         """
         validated = require_account_id(
             account_id, context="order_tracker.lookup_order_id"
         )
-        placeholders = ", ".join("?" for _ in OPEN_STATUSES)
-        row = await self._db.fetch_one(
-            f"""SELECT order_id FROM order_tracker
-                 WHERE account_id = ? AND broker_order_id = ?
-                   AND ((submitted_date <= ? AND status IN ({placeholders}))
-                        OR submitted_date = ?)
-                 ORDER BY submitted_date DESC
+        found = await self._records(
+            f"""{_BY_NUMBER}
+                 WHERE (m.number_date <= ?3 AND t.status IN (?4, ?5))
+                    OR m.number_date = ?3
+                 ORDER BY m.number_date DESC
                  LIMIT 1""",
-            (
-                validated,
-                broker_order_id,
-                submitted_date,
-                *sorted(OPEN_STATUSES),
-                submitted_date,
-            ),
+            (validated, broker_order_id, submitted_date, *sorted(OPEN_STATUSES)),
         )
-        return row["order_id"] if row else None
+        return found[0].order_id if found else None
 
     async def get_late_fill_watch(
         self, account_id: str, terminal_since: str
@@ -684,23 +1015,18 @@ class OrderTracker:
         validated = require_account_id(
             account_id, context="order_tracker.get_late_fill_watch"
         )
-        rows = await self._db.fetch_all(
-            """SELECT * FROM order_tracker
-                 WHERE account_id = ? AND status IN (?, ?)
+        return await self._records(
+            """WHERE account_id = ? AND status IN (?, ?)
                    AND recorded_filled_qty < ordered_qty
                    AND terminal_at >= ?
                  ORDER BY submitted_date""",
             (validated, *sorted(LATE_FILL_WATCH_STATUSES), terminal_since),
         )
-        return [OrderTrackerRecord.from_row(r) for r in rows]
 
     async def get(self, order_id: str) -> OrderTrackerRecord | None:
         """order_id 로 추적 주문 단건 조회 (이벤트 정체성 복원용)."""
-        row = await self._db.fetch_one(
-            "SELECT * FROM order_tracker WHERE order_id = ?",
-            (order_id,),
-        )
-        return OrderTrackerRecord.from_row(row) if row else None
+        found = await self._records("WHERE order_id = ?", (order_id,))
+        return found[0] if found else None
 
     async def find_by_broker_order(
         self,
@@ -718,15 +1044,14 @@ class OrderTracker:
         validated = require_account_id(
             account_id, context="order_tracker.find_by_broker_order"
         )
-        row = await self._db.fetch_one(
-            """SELECT * FROM order_tracker
-                 WHERE account_id = ? AND broker_order_id = ?
-                   AND submitted_date <= ?
-                 ORDER BY submitted_date DESC
+        found = await self._records(
+            f"""{_BY_NUMBER}
+                 WHERE m.number_date <= ?3
+                 ORDER BY m.number_date DESC
                  LIMIT 1""",
             (validated, broker_order_id, submitted_date),
         )
-        return OrderTrackerRecord.from_row(row) if row else None
+        return found[0] if found else None
 
     async def open_through(
         self, account_id: str, bot_id: str, last: str

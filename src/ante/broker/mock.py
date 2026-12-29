@@ -6,7 +6,7 @@ import json
 import logging
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -18,8 +18,12 @@ from ante.broker.base import (
     ensure_order_type,
     ensure_stop_limit_prices,
 )
-from ante.broker.exceptions import BrokerError, OrderNotFoundError
-from ante.broker.models import CommissionInfo, StopLimitTerms
+from ante.broker.exceptions import (
+    BrokerError,
+    ModifyNotAppliedError,
+    OrderNotFoundError,
+)
+from ante.broker.models import CommissionInfo, LivingOrder, StopLimitTerms
 from ante.core import clock
 from ante.core.price import is_valid_price
 from ante.core.time import account_zone, business_date
@@ -130,6 +134,7 @@ class MockOrder:
     created_at: datetime = field(default_factory=lambda: clock.now(UTC))
     stop_price: float | None = None
     sent_stop_price: float | None = None
+    original_order_id: str = ""
 
 
 class MockBrokerAdapter(BrokerAdapter):
@@ -319,7 +324,7 @@ class MockBrokerAdapter(BrokerAdapter):
         order = self._orders.get(order_id)
         if order is None:
             raise OrderNotFoundError(f"주문을 찾을 수 없음: {order_id}")
-        if order.status in ("filled", "cancelled", "rejected"):
+        if order.status in ("filled", "cancelled", "modified", "rejected"):
             return False
         order.status = "cancelled"
         self._polls_left.pop(order_id, None)
@@ -332,18 +337,38 @@ class MockBrokerAdapter(BrokerAdapter):
         quantity: float | None = None,
         price: float | None = None,
         order_type: str = "limit",
-    ) -> bool:
-        """주문 정정 (v1=price-only). 미체결 주문 가격만 갱신."""
+    ) -> str | None:
+        """주문 정정 (v1=price-only). 남은 수량을 새 번호의 주문으로 옮긴다."""
         order = self._orders.get(order_id)
         if order is None:
-            raise OrderNotFoundError(f"주문을 찾을 수 없음: {order_id}")
+            raise ModifyNotAppliedError(f"주문을 찾을 수 없음: {order_id}")
         if order.order_type == "stop_limit":
-            raise BrokerError(f"스톱지정가 주문은 정정할 수 없음: {order_id}")
-        if order.status in ("filled", "cancelled", "rejected"):
-            return False
-        if price is not None:
-            order.price = price
-        return True
+            raise ModifyNotAppliedError(f"스톱지정가 주문은 정정할 수 없음: {order_id}")
+        if order.status in ("filled", "cancelled", "modified", "rejected"):
+            return None
+        number = str(uuid.uuid4())[:8]
+        self._orders[number] = replace(
+            order,
+            order_id=number,
+            quantity=order.quantity - order.filled_quantity,
+            filled_quantity=0.0,
+            price=order.price if price is None else price,
+            status="pending",
+            created_at=clock.now(UTC),
+            original_order_id=order_id,
+        )
+        order.status = "modified"
+        if (polls := self._polls_left.pop(order_id, None)) is not None:
+            self._polls_left[number] = polls
+        return number
+
+    async def living_orders(self) -> list[LivingOrder] | None:
+        """미체결 주문."""
+        return [
+            LivingOrder(o.order_id, o.original_order_id, o.quantity - o.filled_quantity)
+            for o in self._orders.values()
+            if o.status in ("pending", "partially_filled")
+        ]
 
     async def get_order_status(self, order_id: str) -> dict[str, Any]:
         """주문 상태 조회."""
@@ -395,7 +420,7 @@ class MockBrokerAdapter(BrokerAdapter):
                     "price": order.price,
                     "status": order.status,
                     "timestamp": order.created_at.isoformat(),
-                    "original_order_id": "",
+                    "original_order_id": order.original_order_id,
                     "stop_price": order.sent_stop_price,
                     "rejected_quantity": order.quantity - order.filled_quantity
                     if order.status == "rejected"

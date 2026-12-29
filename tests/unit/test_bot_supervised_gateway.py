@@ -98,9 +98,9 @@ class FakeBroker:
             raise result
         return bool(result)
 
-    async def modify_order(self, broker_order_id: str, **kwargs: Any) -> bool:
+    async def modify_order(self, broker_order_id: str, **kwargs: Any) -> str:
         self.modified.append(broker_order_id)
-        return True
+        return f"{broker_order_id}+"
 
 
 class GatewayRig(AccountRig):

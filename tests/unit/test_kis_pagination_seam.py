@@ -675,9 +675,8 @@ PAGE_MENTIONS = 7
 
 SITES: dict[tuple[str, str], frozenset[str]] = {
     (KIS, "KISDomesticAdapter._holdings"): frozenset({"row_key", "page_limit"}),
-    (KIS, "KISDomesticAdapter.get_order_status"): frozenset({"row_key", "page_limit"}),
-    (KIS, "KISDomesticAdapter.get_pending_orders"): frozenset(
-        {"row_key", "page_limit"}
+    (KIS, "KISDomesticAdapter._pending_rows"): frozenset(
+        {"row_key", "page_limit", "call"}
     ),
     (KIS, "KISDomesticAdapter.get_order_history"): frozenset(
         {"row_key", "page_limit", "cb_exempt_timeout"}
@@ -709,8 +708,7 @@ OVERSEAS_LIMIT = (
 행마다의 수는 ``contracts/test_overseas_adapter_sites`` 가 견준다."""
 PAGE_LIMITS: dict[tuple[str, str], tuple[int, int]] = {
     (KIS, "KISDomesticAdapter._holdings"): (50, 20),
-    (KIS, "KISDomesticAdapter.get_order_status"): (50, 50),
-    (KIS, "KISDomesticAdapter.get_pending_orders"): (50, 50),
+    (KIS, "KISDomesticAdapter._pending_rows"): (50, 50),
     (KIS, "KISDomesticAdapter.get_order_history"): (100, 15),
 }
 "자리마다 한 쪽의 최대 건수(실전, 모의투자). 스펙 broker-adapter/08의 표다."
@@ -725,6 +723,7 @@ FETCH_ARGUMENTS = [
     "cb_exempt_timeout",
     "cursor_suffix",
     "object_row",
+    "call",
     "counted_as",
 ]
 "연속 조회의 인자의 닫힌 목록. 온전함의 판정을 끄는 것이 없다."
@@ -901,7 +900,7 @@ def _violations(sources: dict[str, str]) -> list[str]:
 
 
 def test_the_queries_that_page_are_a_closed_list() -> None:
-    """국내의 네 자리와 해외의 하나다. 새 인자는 해외만 넘기고, 풀어 넘기지 않는다."""
+    """국내의 세 자리와 해외의 하나다. 새 인자는 해외만 넘기고, 풀어 넘기지 않는다."""
     assert [path for (path, _), names in SITES.items() if names & NEW_OPTIONS] == [
         OVERSEAS
     ]

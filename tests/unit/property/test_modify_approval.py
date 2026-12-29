@@ -30,6 +30,7 @@ from ante.rule.base import (
     RuleResult,
 )
 from ante.rule.engine import RuleEngine
+from tests.unit._number_fakes import tells_numbers
 
 ACCT = "acct"
 ACCOUNT = Account(
@@ -112,6 +113,7 @@ class Gate:
         self.reasons: list[str] = []
         record = SimpleNamespace(
             account_id=ACCT,
+            order_id="o1",
             bot_id="b1",
             broker_order_id="bk",
             symbol="005930",
@@ -128,14 +130,14 @@ class Gate:
             ),
             eventbus=bus,
             rate_config=RateLimitConfig(100_000, 60),
-            order_tracker=SimpleNamespace(get=_gives(record)),  # type: ignore[arg-type]
+            order_tracker=tells_numbers(SimpleNamespace(get=_gives(record)), record),
         )
         self.handler = gateway._on_order_modify
         bus.subscribe(OrderModifyRejectedEvent, lambda e: self.reasons.append(e.reason))
 
-    async def modify_order(self, *_: Any, **__: Any) -> bool:
+    async def modify_order(self, *_: Any, **__: Any) -> str:
         self.asked += 1
-        return True
+        return "bk+"
 
 
 def _gives(value: Any) -> Callable[..., Any]:
