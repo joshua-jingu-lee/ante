@@ -6,7 +6,7 @@
   "audit": 1009,
   "backtest": 1517,
   "bot": 9968,
-  "broker-adapter": 27600,
+  "broker-adapter": 27606,
   "cli": 9481,
   "config": 2772,
   "contracts": 8496,

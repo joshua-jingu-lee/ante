@@ -561,8 +561,12 @@ class AccountService:
         return market_of(place.broker_type, place.exchange, place.currency)
 
     def commission_rates(self, account_id: str) -> tuple[float, float] | None:
-        """메모리의 계좌의 매수와 매도의 요율. 쓸 수 없거나 계좌가 없으면 ``None``."""
-        return commission_rates(self._accounts.get(account_id))
+        """매수와 매도의 요율. 쓸 수 없으면 ``None``, 삭제됐거나 모르면 예외다."""
+        account = self._accounts.get(account_id)
+        if account is None:
+            self._facts(account_id)
+            raise AccountDeletedException(f"삭제된 계좌입니다: '{account_id}'")
+        return commission_rates(account)
 
     def _remember(self, account: Account) -> Account:
         """메모리에 두지 않는 계좌의 시장과 하루의 재료를 기억한다."""

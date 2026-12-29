@@ -450,6 +450,7 @@ async def _bad(shop: Shop, how: str) -> None:
         shop.applier._fees = _raising
     elif how == "모르는 계좌":
         shop.accounts._accounts.clear()
+        shop.accounts._places.clear()
     else:
         assert how == "삭제된 계좌"
         await shop.accounts.delete(shop.account_id, "test")
@@ -463,7 +464,6 @@ BAD = (
     "둘 다 음수",
     "읽다 난 예외",
     "모르는 계좌",
-    "삭제된 계좌",
 )
 
 
@@ -490,9 +490,37 @@ async def test_an_unusable_rate_books_zero_and_says_so_once_a_fill(
     )
     assert held["quantity"] == (10.0 if side == BUY else 0.0)
     record = errors(caplog, APPLIER)[0]
-    assert (record.exc_info is not None) is (how == "읽다 난 예외")
+    assert (record.exc_info is not None) is (how in ("읽다 난 예외", "모르는 계좌"))
     command = "`ante account set-commission bad --buy-rate <비율> --sell-rate <비율>`"
     assert command in record.getMessage()
+
+
+@pytest.mark.parametrize("side", [BUY, SELL])
+@pytest.mark.parametrize("rebooted", [False, True])
+async def test_a_deleted_account_books_zero_with_a_warning_once_a_fill(
+    db: Database, side: str, rebooted: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """지운 뒤에 남은 주문의 체결. 고칠 요율이 없어 오류도 명령도 말하지 않는다."""
+    shop = await Shop(db, HOME, "gone", HOME.rates).open()
+    await shop.place(side)
+    if rebooted:
+        await shop.accounts.delete(shop.account_id, "test")
+        await shop.boot()
+    else:
+        await _bad(shop, "삭제된 계좌")
+    caplog.clear()
+    for total, told in ((3.0, 1), (10.0, 2)):
+        for _ in range(10):
+            await shop.fill(total, 70_000.0)
+        said = [
+            r for r in caplog.records if r.name == APPLIER and "0으로" in r.getMessage()
+        ]
+        assert [r.levelname for r in said] == ["WARNING"] * told
+        assert all(shop.order in r.getMessage() for r in said)
+    assert "set-commission" not in caplog.text
+    assert errors(caplog) == []
+    assert await shop.commissions() == [0.0, 0.0]
+    assert [event.commission for event in shop.events] == [0.0, 0.0]
 
 
 async def test_a_fill_that_is_rolled_back_says_nothing(

@@ -13,6 +13,7 @@ from datetime import UTC
 from typing import TYPE_CHECKING, Any, ClassVar
 from uuid import uuid4
 
+from ante.account.errors import AccountDeletedException
 from ante.account.presets import Market, account_market
 from ante.account.scoping import require_account_id
 from ante.core import clock
@@ -313,8 +314,13 @@ class FillApplier:
     def _tell_unusable(
         self, account_id: str, order_id: str, unread: Exception | None
     ) -> None:
-        """요율을 쓸 수 없어 수수료를 0으로 적은 체결의 오류 로그."""
-        if self._fees is not None:
+        """수수료를 0으로 적은 체결의 로그. 삭제된 계좌면 경고, 그 밖은 오류다."""
+        if isinstance(unread, AccountDeletedException):
+            logger.warning(
+                "계좌가 삭제돼 요율을 알 수 없다 — 수수료를 0으로 적는다: order=%s",
+                order_id,
+            )
+        elif self._fees is not None:
             logger.error(
                 "계좌의 수수료율을 쓸 수 없어 체결의 수수료를 0으로 적었다: account=%s "
                 "order=%s. 서버를 멈추고 `ante account set-commission %s --buy-rate "
