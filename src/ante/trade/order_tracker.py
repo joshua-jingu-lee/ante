@@ -541,7 +541,6 @@ class OrderTracker:
             )
             self._open_cache[self._cache_key(record)] = record
 
-        await self.submissions.landed(order_id)
         row, known = await self._saved(write, mirror)
         if not known:
             logger.error(

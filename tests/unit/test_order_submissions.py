@@ -16,6 +16,12 @@ from typing import Any
 
 import pytest
 
+from ante.broker.exceptions import (
+    APIError,
+    AuthenticationError,
+    BrokerError,
+    CircuitOpenError,
+)
 from ante.core.fill_report import order_number_key
 from ante.eventbus.events import OrderFailedEvent, OrderSubmittedEvent
 from ante.trade.order_submissions import RECORD_LIMIT
@@ -226,6 +232,37 @@ async def test_a_death_at_any_wait_leaves_what_may_be_at_the_broker(
     ]
 
 
+ANSWERS: list[tuple[Exception, bool]] = [
+    (RuntimeError("결함"), True),
+    (KeyError("ODNO"), True),
+    (OSError("끊김"), True),
+    (APIError("모름", error_code="order_outcome_unknown"), True),
+    (APIError("거부", error_code="APBK0919"), False),
+    (BrokerError("거부"), False),
+    (CircuitOpenError("열림"), False),
+    (AuthenticationError("인증"), False),
+]
+"""증권사를 부른 뒤의 예외와 행이 남는가. 모르는 예외는 거부로 읽지 않는다."""
+
+
+@pytest.mark.parametrize("side", SIDES)
+async def test_only_a_clear_refusal_drops_the_row(made: Ends, side: str) -> None:
+    real = made.desk.broker.place_order
+    found = []
+    for error, _ in ANSWERS:
+        event = await made.ready(NEW, "limit", side)
+
+        async def place_order(raised: Exception = error, **given: Any) -> str:
+            await real(**given)
+            raise raised
+
+        made.desk.broker.place_order = place_order
+        seen = await made.publish(NEW, event)
+        assert (seen.sent, seen.tracked, seen.reserved) == (1, "", 0.0)
+        found.append((error, seen.submission is not None))
+    assert found == ANSWERS
+
+
 async def test_an_unanswered_order_is_found_after_a_restart(
     hands: Any, desk: Desk
 ) -> None:
@@ -326,6 +363,42 @@ async def test_an_unrecorded_buy_is_not_sent_and_a_sell_is(
         assert seen.tracked == "open"
         assert seen.titles == [UNTRACKED] * (how == "untracked") + [UNRECORDED]
     assert made.desk.tracker.submissions._sending == {}
+
+
+@pytest.mark.parametrize("side", SIDES)
+async def test_a_write_that_lands_after_the_end_leaves_no_row(
+    made: Ends, side: str
+) -> None:
+    """쓰기 잠금의 차례에 기대지 않는다: 적기가 그 앞에서 늦어도 같다."""
+    submissions: Any = made.desk.tracker.submissions
+    event = await made.ready(NEW, "limit", side)
+    gate, landed, save = asyncio.Event(), asyncio.Event(), submissions._save
+
+    async def late(submission: Any) -> None:
+        await gate.wait()
+        await save(submission)
+        landed.set()
+
+    async def at_once(_: float) -> None:
+        return None
+
+    submissions._save, sleep = late, submissions._sleep
+    submissions._sleep = at_once
+    ended = OrderFailedEvent if side == "buy" else OrderSubmittedEvent
+    try:
+        going = asyncio.ensure_future(made.publish(NEW, event))
+        await until(lambda: any(isinstance(e, ended) for e in made.events), "끝")
+        await until(
+            lambda: side == "buy" or committed(made.desk.path, "order_tracker"), "추적"
+        )
+        gate.set()
+        await going
+        await landed.wait()
+    finally:
+        gate.set()
+        submissions._save, submissions._sleep = save, sleep
+    assert committed(made.desk.path, "order_submissions") == []
+    assert submissions._sending == {}
 
 
 async def test_the_notice_of_an_unrecorded_order_says_what_was_done(

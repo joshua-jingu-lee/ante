@@ -128,7 +128,7 @@ class OrderSubmissions:
         """행을 적는다. 이미 있으면 번호만 채운다."""
         await self._db.execute(_SAVE, astuple(submission))
 
-    async def landed(self, order_id: str) -> None:
+    async def _landed(self, order_id: str) -> None:
         """그 주문의 끝나지 않은 적기를 기다린다. 없으면 기다리지 않는다."""
         sending = self._sending.get(order_id)
         if sending is not None and not sending.write.done():
@@ -166,7 +166,7 @@ class OrderSubmissions:
     async def _keep(self, sending: _Sending, number: str | None) -> None:
         """행을 남긴다. 더 적을 것이 있을 때만 저장한다."""
         order_id = sending.submission.order_id
-        await self.landed(order_id)
+        await self._landed(order_id)
         if number is not None or not sending.written:
             left = replace(sending.submission, broker_order_id=number)
             await self._tried(
@@ -180,7 +180,7 @@ class OrderSubmissions:
         if not over:
             return
         for order_id in over:
-            await self.landed(order_id)
+            await self._landed(order_id)
         dropping = self._db.execute(
             """DELETE FROM order_submissions
                 WHERE order_id IN (SELECT value FROM json_each(?))""",
