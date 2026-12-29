@@ -67,3 +67,18 @@ def test_empty_string_is_a_normal_key():
     guard = FillDedupGuard()
     assert guard.seen_or_add("") is False
     assert guard.seen_or_add("") is True
+
+
+def test_an_unseen_key_leaves_no_old_place_behind():
+    """지운 키가 다시 오면 새 자리를 갖는다. 옛 자리 때문에 일찍 밀려나지 않는다."""
+    guard = FillDedupGuard(maxlen=3)
+    guard.seen_or_add("a")
+    guard.seen_or_add("b")
+    guard.unsee("a")
+    guard.unsee("없는 키")
+    assert guard.seen_or_add("a") is False
+    assert guard.seen_or_add("c") is False
+    assert [key in guard for key in "abc"] == [True, True, True]
+    assert guard.seen_or_add("d") is False
+    assert [key in guard for key in "abcd"] == [True, False, True, True]
+    assert (list(guard._order), guard._seen) == (["a", "c", "d"], {"a", "c", "d"})

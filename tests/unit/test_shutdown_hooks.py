@@ -15,9 +15,11 @@ from ante.core import clock
 from tests.unit._async_test_utils import until
 from tests.unit._hook_line_rig import Player
 from tests.unit._shutdown_grid import (
+    ACCEPTED,
     APPROVED,
     CELLS,
     LATE_SYNC,
+    SECOND,
     TOKEN,
     WITHOUT,
     Seen,
@@ -69,7 +71,10 @@ async def test_no_order_leaves_after_the_shutdown_began(tmp_path: Path) -> None:
 async def test_limit_a_silent_broker_leaves_one_unknown_order_for_each_bot(
     tmp_path: Path, bots: int, settle: str
 ) -> None:
-    """종료가 더하는 것은 없다: 종료하지 않고 제한을 넘겨도 수와 끝이 같다."""
+    """주문의 제한 시간이 종료의 상한 이하일 때 종료가 더하는 것은 없다.
+
+    종료하지 않고 제한을 넘겨도 수와 끝이 같다.
+    """
     ended = await _cell(tmp_path / "ended", "sending", bots, "beyond", settle)
     alone = await _cell(tmp_path / "alone", "sending", bots, "beyond", WITHOUT)
     assert ended.unknown == alone.unknown == bots
@@ -85,6 +90,29 @@ async def test_an_order_not_yet_at_the_broker_ends_and_frees_its_reservation(
     seen = await _cell(tmp_path / "cell", APPROVED, bots, "at-once", settle)
     assert (seen.sent, seen.unknown) == (0, 0)
     assert seen.ends == (UNSENT,) * bots
+
+
+@CAP
+@pytest.mark.parametrize("bots", [1, 2, 3])
+async def test_limit_a_longer_order_timeout_lets_the_shutdown_add_unknown_orders(
+    tmp_path: Path, bots: int
+) -> None:
+    """제한 시간이 상한보다 길면, 상한 뒤에 접수될 주문을 종료가 미상으로 끝낸다."""
+    alone = await _cell(tmp_path / "alone", "sending", bots, "beyond", ACCEPTED)
+    ended = await _cell(tmp_path / "ended", "sending", bots, "beyond", "quick")
+    assert (alone.unknown, ended.unknown) == (0, bots)
+    assert alone.ends == (TRACKED,) * bots
+    assert ended.ends == (UNKNOWN,) * bots
+
+
+@pytest.mark.parametrize("settle", ["quick", "slow"])
+async def test_a_second_follow_up_waiting_for_its_answer_is_waited_for_too(
+    tmp_path: Path, settle: str
+) -> None:
+    """한 훅의 둘째 주문이 제출 중이어도 끊기지 않고 둘 다 추적된다."""
+    seen = await _cell(tmp_path / "cell", SECOND, 1, "within", settle)
+    assert (seen.sent, seen.unknown) == (0, 0)
+    assert seen.ends == (TRACKED,) * 2
 
 
 @pytest.mark.parametrize("bots", [1, 2, 3])

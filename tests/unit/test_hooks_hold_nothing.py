@@ -22,6 +22,7 @@ import pytest
 from ante.bot.signal_channel import SignalChannel
 from ante.eventbus.events import (
     BotStopEvent,
+    ExternalSignalEvent,
     NotificationEvent,
     OrderCancelledEvent,
     OrderFilledEvent,
@@ -395,6 +396,32 @@ async def test_an_event_of_a_task_the_hook_started_is_not_its_own(pair: Pair) ->
     await desk.give(signal("limit"))
     await hooks_done(desk.bot)
     assert where == [("own", True), ("waited", False), ("line", False)]
+
+
+async def test_a_task_is_the_bots_own_only_while_it_does_the_bots_work(
+    pair: Pair,
+) -> None:
+    """외부 시그널을 나른 태스크가 뒤에 낸 남의 이벤트는 훅을 기다리지 않는다."""
+    desk = pair.desk
+    signal_event = ExternalSignalEvent(
+        account_id=ACCOUNT, bot_id=BOT, signal_id="s", symbol=SYMBOL
+    )
+    pair.hold("on_order_update", "never")
+    await within(desk.bot.on_external_signal(signal_event))
+    assert asyncio.current_task() not in desk.bot._own_tasks
+    await asyncio.wait_for(desk.bus.publish(told_by_another("x")), SECONDS)
+    await until(pair.hook.entered.is_set, "훅의 시작", seconds=SECONDS)
+    assert not pair.hook.ended
+
+    await within(desk.bus.publish(desk.a_fill()))
+    await hooks_done_of(desk.bot._fill_line)
+    await desk.stop()
+    assert desk.bot._own_tasks == {*desk.bot._update_line._works.values()}
+
+
+async def hooks_done_of(line: Any) -> None:
+    """그 줄 하나가 비기를 기다린다."""
+    await until(lambda: not line._works, "줄이 빔", seconds=SECONDS)
 
 
 async def test_a_long_own_hook_is_not_told(pair: Pair, loop_time: LoopTime) -> None:

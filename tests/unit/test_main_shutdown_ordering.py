@@ -21,7 +21,7 @@ from ante.account.errors import AccountStructuralChangeRequiresStoppedServerErro
 from ante.core.registry import ServiceRegistry
 from ante.ipc.registry import CommandRegistry
 from ante.ipc.server import IPCServer, IPCServerState
-from ante.main import Services, _shutdown
+from ante.main import Services, _close_db_on_exit, _shutdown
 from tests.unit.ipc.request_fixtures import NoArgsRequest
 
 
@@ -173,6 +173,33 @@ async def test_shutdown_closes_the_hook_lines_before_anything_that_may_be_slow()
         )
     )
     assert events == ["end_hooks", "publisher_stop", "sync_stop", "bot_stop_all"]
+
+
+@pytest.mark.asyncio
+async def test_the_exit_stops_the_publisher_before_it_closes_the_hook_lines() -> None:
+    """줄을 먼저 닫으면 그동안 발행된 체결의 통보를 전략이 잃는다 (#3983)."""
+    events: list[str] = []
+
+    class _Manager:
+        async def close_hooks(self) -> None:
+            events.append("close_hooks")
+
+    class _Publisher:
+        async def stop(self) -> None:
+            events.append("publisher_stop")
+
+    class _Database:
+        async def close(self) -> None:
+            events.append("db_close")
+
+    await _close_db_on_exit(
+        Services(
+            db=_Database(),
+            bot_manager=_Manager(),
+            fill_outbox_publisher=_Publisher(),
+        )
+    )
+    assert events == ["publisher_stop", "close_hooks", "db_close"]
 
 
 @pytest.mark.asyncio

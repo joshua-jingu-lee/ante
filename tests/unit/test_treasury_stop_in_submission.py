@@ -607,7 +607,7 @@ def test_every_reason_that_reclaims_has_a_cell() -> None:
 
 @pytest.mark.parametrize("reason", list(STOPS))
 async def test_every_reason_keeps_the_reservation(rig: StopRig, reason: Reason) -> None:
-    """종료가 끊지 않는 제출은 외부 시그널의 것이다(체결의 후속은 종료가 끊는다)."""
+    """종료의 칸은 외부 시그널의 제출이다(체결의 후속은 상한 뒤에 종료가 끊는다)."""
     exhausts, shuts = reason is Reason.RESTART_EXHAUSTED, reason is Reason.SHUTDOWN
     strategy = FailsWhenTold if exhausts else BuyOnSignal if shuts else BuyOnFill
     await rig.create(strategy, auto_restart=not exhausts)

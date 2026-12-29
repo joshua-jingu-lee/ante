@@ -18,6 +18,7 @@ from ante.eventbus.events import (
     NotificationEvent,
     OrderFailedEvent,
     OrderRequestEvent,
+    OrderSubmittedEvent,
 )
 from ante.main import _shutdown
 from ante.strategy import StrategyContext
@@ -38,6 +39,10 @@ APPROVED = "approved"
 "``state`` 의 값: 예약을 잡았고 증권사에 내기 전이다."
 TOKEN = "token"
 "``state`` 의 값: 어댑터에 넘겼고 그 안에서 토큰을 기다린다. 종료의 시작 뒤에 받는다."
+SECOND = "second"
+"``state`` 의 값: 첫 후속 주문은 접수됐고 둘째가 증권사의 답을 기다린다."
+ACCEPTED = "accepted"
+"``settle`` 의 값: 종료하지 않는다. 늦게 받는다(주문의 제한이 상한보다 길다)."
 LATE_SYNC = "late-sync"
 "``settle`` 의 값: 자금 동기화의 멈춤이 늦어 봇의 정지가 늦게 시작한다."
 CELLS = list(product(STATES, [1, 2, 3], ANSWERS, SETTLES))
@@ -169,6 +174,8 @@ async def run_cell(
 
         desk.broker._ensure_authenticated = token
         exchange.gate.set()
+    if state == SECOND:
+        desk.bus.subscribe(OrderSubmittedEvent, lambda _: exchange.gate.clear(), 3000)
     synced = asyncio.Event()
     if settle == LATE_SYNC:
         desk.treasury.stop_sync = synced.wait  # type: ignore[method-assign]
@@ -179,6 +186,10 @@ async def run_cell(
     elif answer == "at-once":
         await until(
             lambda: count(desk.path, "fill_outbox WHERE published = 0") == 0, seconds=5
+        )
+    elif state == SECOND:
+        await until(
+            lambda: exchange.waiting and len(asked) == 2 * bots, "둘째 제출", seconds=5
         )
     else:
         await until(lambda: exchange.waiting, "제출", seconds=5)
@@ -192,6 +203,19 @@ async def run_cell(
         await until(
             lambda: {f.order_id for f in desk.seen[OrderFailedEvent]} >= set(flying),
             "제한을 넘긴 제출의 끝",
+            seconds=10,
+        )
+        await asyncio.sleep(0.03)
+        return _seen(desk, before, flying)
+    if settle == ACCEPTED:
+        exchange.gate.set()
+        placed = ", ".join(f"'{o}'" for o in flying)
+        await until(
+            lambda: (
+                count(desk.path, f"order_tracker WHERE order_id IN ({placed})")
+                == len(flying)
+            ),
+            "늦게 받은 제출의 기록",
             seconds=10,
         )
         await asyncio.sleep(0.03)

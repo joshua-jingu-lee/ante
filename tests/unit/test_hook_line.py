@@ -298,6 +298,29 @@ async def test_a_cut_of_the_server_keeps_only_the_orders_named(bench: Bench) -> 
     assert all(work.over for work in bench.line._works)
 
 
+@pytest.mark.parametrize("server", [False, True], ids=["delete", "server"])
+async def test_only_the_server_cuts_a_notice_on_its_way(
+    bench: Bench, loop_time: LoopTime, server: bool
+) -> None:
+    """삭제는 나가는 알림을 잃지 않는다. 서버의 종료는 함께 끊는다."""
+    go = asyncio.Event()
+
+    async def slow(_: Any) -> None:
+        await go.wait()
+
+    bench.publish = slow
+    bench.put("a", held=True)
+    await bench.saw("a")
+    loop_time.advance(LIMIT + 1)
+    await until(lambda: bench.line._telling, "알림의 시도", seconds=5)
+    await asyncio.sleep(0.005)
+    bench.line.cut(() if server else None)
+    await asyncio.sleep(0.005)
+    go.set()
+    await until(lambda: not bench.line._telling, "알림의 끝", seconds=5)
+    assert len(bench.told) == (0 if server else 1)
+
+
 async def test_a_closed_line_names_only_the_first_orders_it_drops(
     bench: Bench, caplog: pytest.LogCaptureFixture
 ) -> None:
