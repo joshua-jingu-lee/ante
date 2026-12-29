@@ -10,20 +10,18 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from ante.eventbus import EventBus
 from ante.eventbus.events import (
     OrderApprovedEvent,
     OrderFailedEvent,
     OrderSubmittedEvent,
 )
 from ante.gateway.gateway import APIGateway
+from ante.trade.order_tracker import OrderTracker
 from tests.unit._readiness_gate_helpers import make_account, ready_registry
+from tests.unit._submission_rig import tracked_gateway, tracker
 
-
-class Tracker:
-    """늘 기록이 있다고 답하는 추적기."""
-
-    async def get(self, order_id: str) -> object:
-        return object()
+__all__ = ["tracker"]
 
 
 @pytest.fixture
@@ -34,21 +32,19 @@ def broker() -> MagicMock:
 
 
 @pytest.fixture
-def eventbus() -> MagicMock:
-    bus = MagicMock()
-    bus.publish = AsyncMock()
-    return bus
+def eventbus() -> EventBus:
+    return EventBus()
 
 
 @pytest.fixture
-def gateway(broker: MagicMock, eventbus: MagicMock) -> APIGateway:
+def gateway(broker: MagicMock, eventbus: EventBus, tracker: OrderTracker) -> APIGateway:
     svc = MagicMock()
     svc.get_broker = AsyncMock(return_value=broker)
     svc.get = AsyncMock(return_value=make_account("acc-test"))
-    return APIGateway(
+    return tracked_gateway(
+        tracker,
+        eventbus,
         account_service=svc,
-        eventbus=eventbus,
-        order_tracker=Tracker(),
         runtime_readiness=ready_registry("acc-test"),
     )
 
@@ -66,7 +62,7 @@ CELLS: list[tuple[str, float | None, dict[str, Any]]] = [
 async def test_the_adapter_receives_exactly_these(
     gateway: APIGateway,
     broker: MagicMock,
-    eventbus: MagicMock,
+    eventbus: EventBus,
     kind: str,
     price: float | None,
     carried: dict[str, Any],
@@ -89,33 +85,13 @@ async def test_the_adapter_receives_exactly_these(
     await gateway._on_order_approved(event)
 
     broker.place_order.assert_awaited_once_with(**COMMON, order_type=kind, **carried)
-    [call] = eventbus.publish.await_args_list
-    submitted = call.args[0]
+    [submitted] = eventbus.get_history()
     assert isinstance(submitted, OrderSubmittedEvent)
     assert submitted.stop_price == (51_000.0 if kind == "stop_limit" else None)
 
 
-@pytest.mark.parametrize(("kind", "price", "carried"), CELLS)
-async def test_the_direct_submit_carries_the_same(
-    gateway: APIGateway,
-    broker: MagicMock,
-    kind: str,
-    price: float | None,
-    carried: dict[str, Any],
-) -> None:
-    await gateway.submit_order(
-        "bot-001",
-        **COMMON,  # type: ignore[arg-type]
-        order_type=kind,
-        price=price,
-        account_id="acc-test",
-        stop_price=51_000.0,
-    )
-    broker.place_order.assert_awaited_once_with(**COMMON, order_type=kind, **carried)
-
-
 async def test_a_failed_submit_ends_as_a_failure(
-    gateway: APIGateway, broker: MagicMock, eventbus: MagicMock
+    gateway: APIGateway, broker: MagicMock, eventbus: EventBus
 ) -> None:
     broker.place_order = AsyncMock(side_effect=RuntimeError("test error"))
     await gateway._on_order_approved(
@@ -130,6 +106,6 @@ async def test_a_failed_submit_ends_as_a_failure(
             **COMMON,  # type: ignore[arg-type]
         )
     )
-    failed = eventbus.publish.await_args_list[0].args[0]
+    failed = eventbus.get_history()[-1]
     assert isinstance(failed, OrderFailedEvent)
     assert "test error" in failed.error_message

@@ -146,7 +146,7 @@ class OrderSubmissions:
                 (number, order_id),
             )
 
-    def forget(self, order_id: str) -> None:
+    def tracked(self, order_id: str) -> None:
         """**post-commit 전용** 추적 기록이 생긴 주문을 보내는 중에서 뺀다."""
         self._sending.pop(order_id, None)
 

@@ -40,7 +40,7 @@ PAGES = (KIS, "KISBaseAdapter._request_paginated")
 "살아 있는 주문의 조회가 한 번만 묻는 표지를 넘기는 자리(#3946)."
 RECORDS = {
     (TRACKER, "OrderTrackerRecord.from_row"),
-    (TRACKER, "OrderTracker.open"),
+    (TRACKER, "OrderTracker.open.mirror"),
 }
 
 

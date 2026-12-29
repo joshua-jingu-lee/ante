@@ -554,7 +554,7 @@ def test_no_received_event_is_published_again() -> None:
 def test_the_meaning_of_a_result_is_asked_in_one_function() -> None:
     """룰의 결과가 주문을 막는지는 ``refuses`` 에만 묻는다.
 
-    승인의 이벤트를 만드는 자리와 ``submit_order`` 를 부르는 자리의 수는
+    승인의 이벤트를 만드는 자리와 규칙을 지나지 않는 제출의 수는
     ``test_order_type_definitions`` 가 잠근다.
     """
     assert judges(_sources()) == JUDGES

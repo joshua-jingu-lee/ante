@@ -20,7 +20,6 @@ from ante.account.models import AccountStatus, TradingMode
 from ante.bot.exceptions import BotStateConflict
 from ante.bot.lifecycle import Stage
 from ante.bot.outbound import DEPARTURES, Answer, Departure, Standing
-from ante.broker.exceptions import APIError
 from ante.core import Database
 from ante.eventbus.events import (
     AccountSuspendedEvent,
@@ -490,19 +489,28 @@ async def test_a_refusal_is_a_warning_and_a_failure_is_an_error(
 
 
 @pytest.mark.parametrize("standing", list(Standing))
-async def test_direct_submit_raises_without_an_event(
+async def test_an_approval_without_the_rules_is_refused_too(
     rig: GateRig, standing: Standing
 ) -> None:
     await _stand(rig, standing)
-    call = rig.gateway.submit_order(BOT, "005930", "sell", 1.0, account_id=ACCT)
+    await rig.gateway._on_order_approved(
+        OrderApprovedEvent(
+            account_id=ACCT,
+            bot_id=BOT,
+            strategy_id="s",
+            order_id="alone",
+            symbol="005930",
+            side="sell",
+            quantity=1.0,
+            order_type="market",
+        )
+    )
     if standing is Standing.LISTED:
-        assert await call == "bk-1"
+        record = await rig.tracker.get("alone")
+        assert record is not None and record.broker_order_id == "bk-1"
         return
-    with pytest.raises(APIError) as caught:
-        await call
-    assert caught.value.error_code == REFUSED
-    assert rig.broker.placed == []
-    assert rig.of(OrderFailedEvent) == [] and rig.notes(TITLE) == []
+    rig.assert_nothing_left()
+    assert rig.refused().order_id == "alone"
 
 
 # ── 손실 통제의 전용 칸 ──

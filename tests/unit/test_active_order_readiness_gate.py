@@ -19,7 +19,9 @@ docs/specs/api-gateway/api-gateway.md
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import functools
+from dataclasses import dataclass, field, replace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -39,6 +41,7 @@ from ante.eventbus.events import (
 )
 from ante.gateway.gateway import APIGateway
 from ante.rule import RuleEngine
+from ante.trade.order_tracker import OrderTracker
 from ante.treasury.treasury import Treasury
 from tests.unit._readiness_gate_helpers import (
     make_account,
@@ -46,11 +49,21 @@ from tests.unit._readiness_gate_helpers import (
     ready_registry,
 )
 from tests.unit._rule_engine_helpers import StubTreasury
+from tests.unit._submission_rig import tracked_gateway, tracker
+
+__all__ = ["tracker"]
 
 ACCOUNT = "acc-001"
 BOT = "bot1"
 SYMBOL = "005930"
 LIQUIDATION_PREFIX = "liquidation:"
+
+
+@pytest.fixture(autouse=True)
+def _real_tracker(tracker: OrderTracker, monkeypatch: pytest.MonkeyPatch) -> None:
+    """이 파일의 게이트웨이에 실제 추적기를 준다."""
+    made = functools.partial(tracked_gateway, tracker)
+    monkeypatch.setitem(globals(), "APIGateway", made)
 
 
 @dataclass
@@ -469,7 +482,7 @@ class TestLayer2Treasury:
         assert "청산 차단" in cap.notifications[-1].title
 
 
-# ── 계층3 (APIGateway.submit_order / _on_order_approved) ─────────────────────
+# ── 계층3 (APIGateway._on_order_approved) ─────────────────────
 
 
 class TestLayer3Gateway:
@@ -496,24 +509,17 @@ class TestLayer3Gateway:
         b.place_order = AsyncMock(return_value="BRK-1")
         return b
 
-    async def test_not_ready_raises_api_error_no_broker(self) -> None:
-        """계층3: not_ready submit_order → APIError, broker 미호출."""
-        from ante.broker.exceptions import APIError
-
+    async def test_not_ready_fails_the_order_no_broker(self) -> None:
+        """계층3: not_ready 승인 → OrderFailedEvent, broker 미호출."""
         bus = EventBus()
         cap = _capture(bus)
         broker = self._broker()
         gw = self._gateway(bus, registry=not_ready_registry(ACCOUNT), broker=broker)
 
-        with pytest.raises(APIError) as exc:
-            await gw.submit_order(
-                bot_id=BOT,
-                symbol=SYMBOL,
-                side="buy",
-                quantity=10.0,
-                account_id=ACCOUNT,
-            )
-        assert exc.value.error_code == "account_not_ready"
+        await gw._on_order_approved(_approved())
+
+        [failed] = cap.failed
+        assert failed.error_code == "account_not_ready"
         broker.place_order.assert_not_called()
         assert _notif_count(cap) == 1  # G6 계층3 알림 1회.
 
@@ -658,52 +664,52 @@ class TestLayer3GateFreshFetch:
         return gw, broker
 
     @staticmethod
-    async def _submit(gw: APIGateway, side: str = "buy") -> str:
-        return await gw.submit_order(
-            bot_id=BOT, symbol=SYMBOL, side=side, quantity=10.0, account_id=ACCOUNT
-        )
+    async def _submit(gw: APIGateway, order_id: str = "ord-1") -> Any:
+        """승인 하나를 처리하고 실패를 준다(접수됐으면 ``None``)."""
+        cap = _capture(gw._eventbus)
+        await gw._on_order_approved(replace(_approved(), order_id=order_id))
+        return cap.failed[-1] if cap.failed else None
 
     async def test_gate_fetches_account_once_and_judges_both_axes_from_it(
         self,
     ) -> None:
-        """한 주문의 gate 는 계좌를 한 번 읽고 그 결과로 readiness·status 를 본다."""
+        """한 주문의 gate 는 계좌를 한 번 읽고 그 결과로 readiness·status 를 본다.
+
+        그 앞의 한 번은 가상 계좌인지 가르는 조회다."""
         corrupt = MagicMock()
         corrupt.status = AccountStatus.ACTIVE
         corrupt.broker_type = None
         corrupt.trading_mode = TradingMode.LIVE
         svc = MagicMock()
-        svc.get = AsyncMock(side_effect=[make_account(ACCOUNT), corrupt])
+        svc.get = AsyncMock(side_effect=[*[make_account(ACCOUNT)] * 2, corrupt])
         gw, broker = self._gateway(EventBus(), svc, ready_registry(ACCOUNT))
 
-        assert await self._submit(gw) == "BRK-1"
+        assert await self._submit(gw) is None
 
-        assert svc.get.await_count == 1
+        assert svc.get.await_count == 2
         broker.place_order.assert_awaited_once()
 
     async def test_gate_rereads_status_for_each_order(self) -> None:
         """첫 주문 뒤 SUSPENDED 가 되면 두 번째 주문은 새로 읽은 status 로 막힌다."""
-        from ante.broker.exceptions import APIError
 
         svc = MagicMock()
         svc.get = AsyncMock(
             side_effect=[
-                make_account(ACCOUNT),
+                *[make_account(ACCOUNT)] * 3,
                 make_account(ACCOUNT, status=AccountStatus.SUSPENDED),
             ]
         )
         gw, broker = self._gateway(EventBus(), svc, ready_registry(ACCOUNT))
 
         await self._submit(gw)
-        with pytest.raises(APIError) as exc:
-            await self._submit(gw)
+        failed = await self._submit(gw, "ord-2")
 
-        assert exc.value.error_code == "account_suspended"
-        assert svc.get.await_count == 2
+        assert failed.error_code == "account_suspended"
+        assert svc.get.await_count == 4
         assert broker.place_order.await_count == 1
 
     async def test_gate_rereads_readiness_registry_for_each_order(self) -> None:
         """첫 주문 뒤 registry 가 not_ready 가 되면 두 번째 주문은 막힌다."""
-        from ante.broker.exceptions import APIError
 
         registry = ready_registry(ACCOUNT)
         svc = _account_service(make_account(ACCOUNT))
@@ -711,10 +717,9 @@ class TestLayer3GateFreshFetch:
 
         await self._submit(gw)
         registry.mark_not_ready(ACCOUNT, ReadinessFlag.FILL_RECONCILE, "lost")
-        with pytest.raises(APIError) as exc:
-            await self._submit(gw)
+        failed = await self._submit(gw, "ord-2")
 
-        assert exc.value.error_code == "account_not_ready"
+        assert failed.error_code == "account_not_ready"
         assert broker.place_order.await_count == 1
 
     @pytest.mark.parametrize(
@@ -726,7 +731,6 @@ class TestLayer3GateFreshFetch:
         self, broker_type: object, trading_mode: object
     ) -> None:
         """broker_type·trading_mode 를 알 수 없으면 메타 미상 사유로 거부한다."""
-        from ante.broker.exceptions import APIError
 
         meta = MagicMock()
         meta.status = AccountStatus.ACTIVE
@@ -736,17 +740,15 @@ class TestLayer3GateFreshFetch:
             EventBus(), _account_service(meta), ready_registry(ACCOUNT)
         )
 
-        with pytest.raises(APIError) as exc:
-            await self._submit(gw)
+        failed = await self._submit(gw, "ord-2")
 
-        assert str(exc.value) == "account_not_ready: account_metadata_unavailable"
-        assert exc.value.error_code == "account_not_ready"
+        assert failed.error_message == "account_not_ready: account_metadata_unavailable"
+        assert failed.error_code == "account_not_ready"
         broker.place_order.assert_not_called()
 
     async def test_gate_not_ready_reason_keeps_missing_flag_suffix(self) -> None:
         """not_ready 거부 사유는 빠진 플래그 suffix 를 단 not_ready_reason 이다."""
         from ante.account.gate import not_ready_reason
-        from ante.broker.exceptions import APIError
 
         registry = not_ready_registry(ACCOUNT)
         gw, _broker = self._gateway(
@@ -759,12 +761,11 @@ class TestLayer3GateFreshFetch:
             trading_mode=TradingMode.LIVE,
         )
 
-        with pytest.raises(APIError) as exc:
-            await self._submit(gw)
+        failed = await self._submit(gw, "ord-2")
 
         assert expected.startswith("account_not_ready")
         assert expected != "account_not_ready"
-        assert str(exc.value) == expected
+        assert failed.error_message == expected
 
     async def test_gate_alert_uses_generic_phrasing_for_sell(self) -> None:
         """승인 이벤트에는 청산 표지가 없어 sell 차단 알림도 일반 문구를 쓴다."""
@@ -901,10 +902,9 @@ class TestLayer3GatePositionAndBackstop:
         assert cap.failed[0].error_code == "account_status_unavailable"
         assert _notif_count(cap) == 1
 
-    async def test_direct_submit_suspended_raises_account_suspended(self) -> None:
-        """계층3 직접 submit_order: verified SUSPENDED → APIError(account_suspended)
+    async def test_suspended_fails_the_order_with_account_suspended(self) -> None:
+        """계층3: verified SUSPENDED → OrderFailedEvent(account_suspended)
         + broker 미호출 + G6 1회(단일 재확인 지점)."""
-        from ante.broker.exceptions import APIError
 
         bus = EventBus()
         cap = _capture(bus)
@@ -913,15 +913,10 @@ class TestLayer3GatePositionAndBackstop:
         svc = _account_service(make_account(ACCOUNT, status=AccountStatus.SUSPENDED))
         gw = self._gateway(bus, registry=registry, svc=svc, broker=broker)
 
-        with pytest.raises(APIError) as exc:
-            await gw.submit_order(
-                bot_id=BOT,
-                symbol=SYMBOL,
-                side="buy",
-                quantity=10.0,
-                account_id=ACCOUNT,
-            )
-        assert exc.value.error_code == "account_suspended"
+        await gw._on_order_approved(_approved())
+
+        [failed] = cap.failed
+        assert failed.error_code == "account_suspended"
         broker.place_order.assert_not_called()
         assert _notif_count(cap) == 1
 
@@ -1808,7 +1803,7 @@ class TestVirtualRoutingMarkerP2:
         1회.
 
         VirtualExecutor 는 portfolio 미소유(live 봇) early-return(마커 미설정) →
-        gateway 가 submit_order → 계층3 gate 가 place_order 직전 fresh fetch. get
+        gateway 의 계층3 gate 가 place_order 직전 fresh fetch. get
         예외 = status 검증 불가 → status 축 account_status_unavailable fail-closed →
         G6 알림 + APIError → except → OrderFailedEvent(누락 없음)."""
         bus = EventBus()
@@ -2129,13 +2124,12 @@ class TestVirtualRoutingMarkerP2:
         svc.get.assert_not_awaited()
         assert cap.failed == [] and cap.filled == []
 
-    async def test_unmarked_non_live_ends_and_direct_submit_blocked(
+    async def test_unmarked_non_live_ends_and_the_gate_blocks_it(
         self,
     ) -> None:
         """Fix A: 마커 미설정 virtual 주문을 gateway 핸들러에 직접 전달해도 메타
-        기반으로 제출하지 않고 실패로 끝낸다(#3905). ``submit_order`` 직접 호출은
-        ``_readiness_gate`` non-LIVE fail-closed(APIError) 로 broker 호출을 막아,
-        직접 호출 경로의 virtual 주문이 실 broker 로 새지 않는다."""
+        기반으로 제출하지 않고 실패로 끝낸다(#3905). ``_readiness_gate`` 도
+        non-LIVE fail-closed(APIError) 로 broker 호출을 막는다."""
         from ante.broker.exceptions import APIError
 
         bus = EventBus()
@@ -2157,15 +2151,9 @@ class TestVirtualRoutingMarkerP2:
         assert [f.error_message for f in cap.failed] == ["virtual_order_not_handled"]
         assert cap.submitted == []
 
-        # submit_order 직접 호출(라우팅 우회)은 non-LIVE fail-closed(APIError) 보장.
+        # 관문만 부르면(라우팅 우회) non-LIVE fail-closed(APIError) 보장.
         with pytest.raises(APIError) as exc:
-            await gw.submit_order(
-                bot_id=BOT,
-                symbol=SYMBOL,
-                side="buy",
-                quantity=10.0,
-                account_id=ACCOUNT,
-            )
+            await gw._readiness_gate(ACCOUNT, side="buy")
         assert exc.value.error_code == "account_not_ready"
         assert "non_live_broker_call_blocked" in str(exc.value)
 
@@ -2522,7 +2510,6 @@ class TestRegistryNonePerLayer:
         assert _notif_count(cap) == 1
 
     async def test_layer3_gateway_blocks_submit_with_registry_none(self) -> None:
-        from ante.broker.exceptions import APIError
 
         bus = EventBus()
         cap = _capture(bus)
@@ -2532,16 +2519,10 @@ class TestRegistryNonePerLayer:
         svc.get_broker = AsyncMock(return_value=broker)
         gw = APIGateway(account_service=svc, eventbus=bus, runtime_readiness=None)
 
-        with pytest.raises(APIError) as exc:
-            await gw.submit_order(
-                bot_id=BOT,
-                symbol=SYMBOL,
-                side="buy",
-                quantity=10.0,
-                account_id=ACCOUNT,
-            )
+        await gw._on_order_approved(_approved())
 
-        assert exc.value.error_code == "account_not_ready"
+        [failed] = cap.failed
+        assert failed.error_code == "account_not_ready"
         broker.place_order.assert_not_called()
         assert _notif_count(cap) == 1
 

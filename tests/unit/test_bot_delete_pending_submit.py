@@ -526,13 +526,26 @@ async def test_the_entry_covers_the_failure_but_not_a_refusal(
     await rig.assert_deleted()
 
 
-async def test_the_direct_submit_has_an_entry_without_an_order_id(
+def _sell(order_id: str) -> OrderApprovedEvent:
+    """규칙과 자금을 거치지 않고 만든 매도의 승인."""
+    return OrderApprovedEvent(
+        account_id=ACCT,
+        bot_id=BOT,
+        strategy_id="s",
+        order_id=order_id,
+        symbol="005930",
+        side="sell",
+        quantity=1.0,
+        order_type="market",
+    )
+
+
+async def test_an_approval_alone_has_an_entry_with_its_order_id(
     rig: SubmitRig,
 ) -> None:
     await rig.rested()
-    submit = rig.gateway.submit_order(BOT, "005930", "sell", 1.0, account_id=ACCT)
-    await rig.in_flight(submit)
-    assert rig.pending() == [""]
+    await rig.in_flight(rig.gateway._on_order_approved(_sell("alone")))
+    assert rig.pending() == ["alone"]
     await rig.refused_delete()
     rig.assert_stalled()
     await rig.answer()
@@ -541,11 +554,11 @@ async def test_the_direct_submit_has_an_entry_without_an_order_id(
     await rig.assert_deleted()
 
 
-async def test_the_direct_submit_that_fails_leaves_no_entry(rig: SubmitRig) -> None:
+async def test_an_approval_alone_that_fails_leaves_no_entry(rig: SubmitRig) -> None:
     await rig.rested()
     rig.broker.fails = RuntimeError("결함")
-    with pytest.raises(RuntimeError, match="결함"):
-        await rig.gateway.submit_order(BOT, "005930", "sell", 1.0, account_id=ACCT)
+    await rig.gateway._on_order_approved(_sell("alone"))
+    assert [f.error_message for f in rig.of(OrderFailedEvent)] == ["결함"]
     assert rig.pending() == []
     await rig.delete()
     await rig.assert_deleted()
@@ -564,16 +577,7 @@ async def test_two_submits_of_one_order_id_have_two_entries(rig: SubmitRig) -> N
         return "bk"
 
     rig.broker.place_order = place_order  # type: ignore[method-assign]
-    event = OrderApprovedEvent(
-        account_id=ACCT,
-        bot_id=BOT,
-        strategy_id="s",
-        order_id="same",
-        symbol="005930",
-        side="sell",
-        quantity=1.0,
-        order_type="market",
-    )
+    event = _sell("same")
     rig.spawn(rig.gateway._on_order_approved(event))
     await until(lambda: first.seen, seconds=WAIT)
     rig.spawn(rig.gateway._on_order_approved(dataclasses.replace(event)))

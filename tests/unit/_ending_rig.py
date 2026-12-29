@@ -97,6 +97,7 @@ class Seen:
     rows: list[str]
     pending: list[str]
     cancelled: bool
+    submission: dict[str, Any] | None = None
 
     @property
     def ends(self) -> list[Any]:
@@ -272,8 +273,15 @@ class Ends:
         for order_id in desk.reserved():
             await desk.treasury.release_reservation(BOT, order_id)
         self._tracker._evict_open_cache(ORDER)
-        for table in ("order_tracker", "trades", "order_broker_numbers"):
-            await desk.db.execute(f"DELETE FROM {table}")
+        tables = (
+            "order_tracker",
+            "trades",
+            "order_broker_numbers",
+            "order_submissions",
+        )
+        for name in tables:
+            await desk.db.execute(f"DELETE FROM {name}")
+        self._tracker.submissions._sending.clear()
 
     def approved(self, kind: str, side: str) -> OrderApprovedEvent:
         return OrderApprovedEvent(
@@ -343,6 +351,9 @@ class Ends:
             rows=[row["status"] for row in rows],
             pending=self.gateway.pending_submits(BOT),
             cancelled=cancelled,
+            submission=await desk.db.fetch_one(
+                "SELECT * FROM order_submissions WHERE order_id = ?", (ORDER,)
+            ),
         )
 
     async def set_row(self, name: str, value: Any) -> None:

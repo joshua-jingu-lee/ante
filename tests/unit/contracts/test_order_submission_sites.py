@@ -1,0 +1,162 @@
+"""새 주문의 제출의 기록이 기대는 사실을 소스에서 잠근다 (#2998).
+
+- 제출 기록의 표의 SQL은 한 파일에만 있다.
+- 적기는 계좌 관문의 앞이고, 적기를 부르는 자리와 끝내는 자리는 하나씩이다.
+- 계좌 관문을 지난 뒤 증권사를 부르기까지 기다림이 없다.
+- 끝내기는 처리기의 ``finally`` 에 있어 어느 길로 나가도 지난다.
+- 게이트웨이를 만드는 하나뿐인 자리가 추적기를 준다.
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+
+from tests.unit.contracts.test_broker_departures import (
+    _GATEWAY,
+    _MAIN,
+    _awaits,
+    _called,
+    _changed,
+    _function,
+    _sources,
+    _walk,
+)
+
+SUBMISSIONS = "src/ante/trade/order_submissions.py"
+TRACKER = "src/ante/trade/order_tracker.py"
+_SQL = re.compile(r"\b(FROM|INTO|UPDATE|TABLE|EXISTS)\s+order_submissions\b")
+
+PREPARE = ["acquire", "_get_broker", "_record_submission", "_readiness_gate"]
+"보내기 앞의 기다림의 차례."
+CALLS = {
+    "record_submission": [(_GATEWAY, "APIGateway._record_submission")],
+    "_record_submission": [(_GATEWAY, "APIGateway._prepare_submit")],
+    "_close_submission": [(_GATEWAY, "APIGateway._on_order_approved")],
+    "record": [(TRACKER, "OrderTracker.record_submission")],
+    "close": [(_GATEWAY, "APIGateway._close_submission")],
+    "settle": [(TRACKER, "OrderTracker.open.write")],
+    "tracked": [(TRACKER, "OrderTracker.open.mirror")],
+}
+
+
+def sql_files(sources: dict[str, str]) -> set[str]:
+    """제출 기록의 표를 읽거나 쓰는 SQL이 있는 파일."""
+    return {
+        path
+        for path, source in sources.items()
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and _SQL.search(node.value)
+    }
+
+
+def prepare_waits(source: str) -> list[str]:
+    """``_prepare_submit`` 의 기다림의 이름."""
+    prepare = _function(source, "APIGateway._prepare_submit")
+    return [_called(wait.value) for wait in _awaits(prepare)]
+
+
+def calls(sources: dict[str, str], name: str) -> list[tuple[str, str]]:
+    """그 이름을 부르는 자리. 흔한 이름은 ``submissions`` 의 것만 센다."""
+    return [
+        (path, owner)
+        for path, source in sources.items()
+        for node, owner in _walk(ast.parse(source))
+        if _called(node) == name
+        and isinstance(node, ast.Call)
+        and ("submission" in name or "submissions" in ast.unparse(node.func))
+    ]
+
+
+def waits_between_the_gate_and_the_place(source: str) -> list[str]:
+    """준비를 마친 문장의 뒤부터 증권사를 부르는 문장까지의 기다림."""
+    approved = _function(source, "APIGateway._on_order_approved")
+    names = [_called(wait.value) for wait in _awaits(approved)]
+    first = names.index("_prepare_submit")
+    return names[first + 1 : names.index("_place")]
+
+
+def closed_in_finally(source: str) -> bool:
+    """처리기의 마지막 ``with`` 안의 ``try`` 의 ``finally`` 가 끝내기 하나다."""
+    last = _function(source, "APIGateway._on_order_approved").body[-1]
+    assert isinstance(last, ast.With)
+    inner = last.body[-1]
+    return isinstance(inner, ast.Try) and [ast.unparse(s) for s in inner.finalbody] == [
+        "await self._close_submission(event, submit)"
+    ]
+
+
+def given_trackers(sources: dict[str, str]) -> list[str]:
+    """제품이 게이트웨이에 주는 추적기."""
+    return [
+        ast.unparse(keyword.value)
+        for source in sources.values()
+        for node in ast.walk(ast.parse(source))
+        if _called(node) == "APIGateway" and isinstance(node, ast.Call)
+        for keyword in node.keywords
+        if keyword.arg == "order_tracker"
+    ]
+
+
+def test_the_table_is_read_and_written_in_one_file() -> None:
+    assert sql_files(_sources()) == {SUBMISSIONS}
+
+
+def test_the_record_comes_before_the_account_gate() -> None:
+    source = _sources()[_GATEWAY]
+    assert prepare_waits(source) == PREPARE
+    assert waits_between_the_gate_and_the_place(source) == []
+
+
+def test_the_record_begins_and_ends_in_one_place() -> None:
+    sources = _sources()
+    assert {name: calls(sources, name) for name in CALLS} == CALLS
+    assert closed_in_finally(sources[_GATEWAY])
+
+
+def test_the_product_gives_the_gateway_a_tracker() -> None:
+    assert given_trackers(_sources()) == ["s.order_tracker"]
+
+
+# ── 대조군 ──
+
+
+def test_control_another_reader_of_the_table_is_found() -> None:
+    sources = _sources()
+    sources[_MAIN] += '\n\nQ = "SELECT 1 FROM order_submissions"\n'
+    assert sql_files(sources) == {SUBMISSIONS, _MAIN}
+
+
+def test_control_a_record_after_the_gate_or_a_wait_is_found() -> None:
+    gate = "        await self._readiness_gate(account_id, side=event.side)\n"
+    record = "        submit.recorded = await self._record_submission(event)\n"
+    early = _changed(_GATEWAY, gate, "")
+    late = early[_GATEWAY].replace(record, gate + record)
+    assert prepare_waits(late) != PREPARE
+    enter = "                ledger.enter_context(self._submitting(submit))\n"
+    slow = "                await asyncio.sleep(0)\n"
+    waiting = _changed(_GATEWAY, enter, enter + slow)[_GATEWAY]
+    assert waits_between_the_gate_and_the_place(waiting) == ["sleep"]
+
+
+def test_control_an_end_outside_finally_or_a_second_one_is_found() -> None:
+    end = "            finally:\n                await self._close_submission("
+    moved = _changed(
+        _GATEWAY,
+        end,
+        "            else:\n                await self._close_submission(",
+    )
+    assert not closed_in_finally(moved[_GATEWAY])
+    sources = _sources()
+    sources[_MAIN] += "\n\nasync def _p(t):\n    await t.submissions.close('o')\n"
+    assert calls(sources, "close") != CALLS["close"]
+
+
+def test_control_an_unwired_tracker_is_found() -> None:
+    source = _sources()[_MAIN]
+    at = source.index("APIGateway(\n")
+    wired = "        order_tracker=s.order_tracker,\n"
+    cut = source[:at] + source[at:].replace(wired, "", 1)
+    assert given_trackers({**_sources(), _MAIN: cut}) == []
