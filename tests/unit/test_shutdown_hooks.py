@@ -1,6 +1,6 @@
-"""서버의 종료를 시작한 뒤에는 줄의 후속 주문이 새로 나가지 않는다 (#3983).
+"""서버의 종료를 시작한 뒤에는 줄에 밀린 후속 주문이 나가지 않는다 (#3983).
 
-증권사에 이미 제출한 것은 종료의 상한까지 답을 기다린다.
+게이트웨이가 어댑터에 넘긴 것은 종료의 상한까지 끝을 기다린다.
 """
 
 from __future__ import annotations
@@ -17,17 +17,21 @@ from tests.unit._hook_line_rig import Player
 from tests.unit._shutdown_grid import (
     APPROVED,
     CELLS,
+    LATE_SYNC,
+    TOKEN,
     WITHOUT,
     Seen,
     run_cell,
 )
-from tests.unit._stop_limit_rig import Desk, Hands, desk, hands, within
+from tests.unit._stop_limit_rig import Desk, Hands, an_update, desk, hands, within
 
 __all__ = ["desk", "hands"]
 
 CAP = pytest.mark.deadline_fact("cap", "증권사가 상한까지 답하지 않는 종료")
 UNKNOWN = (("order_outcome_unknown",), False, False, ("failed",), 1)
 "접수 여부를 모르는 주문의 끝: 실패 하나, 예약이 풀림, 추적 없음, 알림 하나."
+TRACKED = ((), True, True, (), 0)
+"접수되어 추적되는 주문: 실패가 없고 예약이 남는다."
 UNSENT = (("",), False, False, ("failed",), 0)
 "증권사에 내기 전에 끊긴 주문의 끝: 실패 하나, 예약이 풀림."
 
@@ -81,6 +85,50 @@ async def test_an_order_not_yet_at_the_broker_ends_and_frees_its_reservation(
     seen = await _cell(tmp_path / "cell", APPROVED, bots, "at-once", settle)
     assert (seen.sent, seen.unknown) == (0, 0)
     assert seen.ends == (UNSENT,) * bots
+
+
+@pytest.mark.parametrize("bots", [1, 2, 3])
+async def test_no_order_leaves_while_the_sync_is_slow_to_stop(
+    tmp_path: Path, bots: int
+) -> None:
+    """봇의 정지가 늦게 시작해도, 종료의 시작에 줄이 이미 닫혀 있다."""
+    seen = await _cell(tmp_path / "cell", "hooking", bots, "at-once", LATE_SYNC)
+    assert (seen.sent, seen.unknown) == (0, 0)
+
+
+@pytest.mark.parametrize("bots", [1, 2, 3])
+async def test_limit_an_order_waiting_in_the_adapter_leaves_and_is_tracked(
+    tmp_path: Path, bots: int
+) -> None:
+    """어댑터 안에서 토큰을 기다리던 것은 종료의 시작 뒤에 나간다. 기록은 맞다."""
+    seen = await _cell(tmp_path / "cell", TOKEN, bots, "within", "quick")
+    assert (seen.sent, seen.unknown) == (bots, 0)
+    assert seen.ends == (TRACKED,) * bots
+
+
+@CAP
+@pytest.mark.parametrize("bots", [1, 2, 3])
+async def test_limit_an_order_that_left_and_was_cut_is_unknown_and_told(
+    tmp_path: Path, bots: int
+) -> None:
+    """나간 뒤 상한에 끊기면 기록이 없는 주문이 봇마다 하나까지 남고 알린다."""
+    seen = await _cell(tmp_path / "cell", TOKEN, bots, "beyond", "quick")
+    assert (seen.sent, seen.unknown) == (bots, bots)
+    assert seen.ends == (UNKNOWN,) * bots
+
+
+async def test_an_update_after_the_shutdown_began_is_dropped(
+    desk: Desk, caplog: pytest.LogCaptureFixture
+) -> None:
+    """종료 중에 정리가 낸 갱신은 전략에 닿지 않고 로그를 남긴다."""
+    manager, player = desk.manager, Player()
+    assert manager is not None
+    player.put_on(desk.bot)
+    manager.end_hooks()
+    await within(desk.bus.publish(an_update()))
+    await asyncio.sleep(0.005)
+    assert player.updates == []
+    assert [r for r in caplog.records if "on_order_update 1건 버림" in r.getMessage()]
 
 
 async def test_ending_the_hooks_again_changes_nothing(desk: Desk) -> None:

@@ -36,6 +36,10 @@ WITHOUT = "none"
 "``settle`` 의 값: 종료하지 않는다. 증권사가 답하지 않은 채 제한을 넘긴다."
 APPROVED = "approved"
 "``state`` 의 값: 예약을 잡았고 증권사에 내기 전이다."
+TOKEN = "token"
+"``state`` 의 값: 어댑터에 넘겼고 그 안에서 토큰을 기다린다. 종료의 시작 뒤에 받는다."
+LATE_SYNC = "late-sync"
+"``settle`` 의 값: 자금 동기화의 멈춤이 늦어 봇의 정지가 늦게 시작한다."
 CELLS = list(product(STATES, [1, 2, 3], ANSWERS, SETTLES))
 
 
@@ -157,9 +161,20 @@ async def run_cell(
             return await prepare(*given, **more)
 
         desk.gateway._prepare_submit = held  # type: ignore[method-assign]
+    if state == TOKEN:
+
+        async def token() -> None:
+            going.append(1)
+            await hold.wait()
+
+        desk.broker._ensure_authenticated = token
+        exchange.gate.set()
+    synced = asyncio.Event()
+    if settle == LATE_SYNC:
+        desk.treasury.stop_sync = synced.wait  # type: ignore[method-assign]
     await desk.publisher.start()
     desk.publisher.notify()
-    if state in ("hooking", APPROVED):
+    if state in ("hooking", APPROVED, TOKEN):
         await until(lambda: going, "훅의 시작", seconds=5)
     elif answer == "at-once":
         await until(
@@ -185,7 +200,10 @@ async def run_cell(
     try:
         await asyncio.sleep(0.02)
         hook.set()
-        await asyncio.sleep(0.02)
+        if state == TOKEN:
+            hold.set()
+        await asyncio.sleep(0.02 if settle != LATE_SYNC else 0.1)
+        synced.set()
         if answer == "within":
             exchange.gate.set()
             await asyncio.sleep(0.02)
@@ -205,6 +223,7 @@ async def run_cell(
     finally:
         hook.set()
         hold.set()
+        synced.set()
         step.set()
         exchange.gate.set()
         await asyncio.wait({ending}, timeout=10)

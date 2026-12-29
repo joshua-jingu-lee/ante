@@ -137,6 +137,45 @@ async def test_shutdown_keeps_ipc_socket_alive_until_db_closed(
 
 
 @pytest.mark.asyncio
+async def test_shutdown_closes_the_hook_lines_before_anything_that_may_be_slow() -> (
+    None
+):
+    """훅의 줄을 발행기와 자금 동기화의 멈춤보다 먼저 닫는다 (#3983).
+
+    뒤로 가면 그 멈춤이 늦는 동안 줄에 밀린 훅이 돌아 후속 주문을 낸다.
+    """
+    events: list[str] = []
+
+    class _Manager:
+        def end_hooks(self) -> None:
+            events.append("end_hooks")
+
+        async def stop_all(self) -> None:
+            events.append("bot_stop_all")
+
+    class _Publisher:
+        async def stop(self) -> None:
+            events.append("publisher_stop")
+
+    class _Treasury:
+        account_id = "a"
+
+        async def stop_sync(self) -> None:
+            events.append("sync_stop")
+
+    treasuries = MagicMock()
+    treasuries.list_all.return_value = [_Treasury()]
+    await _shutdown(
+        Services(
+            bot_manager=_Manager(),
+            fill_outbox_publisher=_Publisher(),
+            treasury_manager=treasuries,
+        )
+    )
+    assert events == ["end_hooks", "publisher_stop", "sync_stop", "bot_stop_all"]
+
+
+@pytest.mark.asyncio
 async def test_shutdown_sweeps_signal_channels_before_bots_and_db(
     socket_path: str,
 ) -> None:
