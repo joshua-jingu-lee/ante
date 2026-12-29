@@ -25,7 +25,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from ante.account.models import Account, AccountStatus
+from ante.account.models import Account, AccountStatus, TradingMode
 from ante.eventbus import EventBus
 from ante.eventbus.events import (
     OrderModifyEvent,
@@ -101,7 +101,9 @@ def mock_account_service() -> AsyncMock:
         name="국내주식",
         exchange="KRX",
         currency="KRW",
-        broker_type="test",
+        broker_type="kis-domestic",
+        trading_mode=TradingMode.LIVE,
+        broker_config={"is_paper": False},
         status=AccountStatus.ACTIVE,
     )
     service.get = AsyncMock(return_value=account)
