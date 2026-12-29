@@ -287,6 +287,56 @@ def test_a_symbol_that_comes_twice_is_judged_wherever_the_books_are_corrected() 
     assert called(_sources(), "one_row_each") == sorted([RECONCILE, MANUAL, SYNC])
 
 
+CORRECTS = ("trade/reconciler.py", "PositionReconciler.reconcile")
+
+
+def corrected_after_the_held_check(sources: _Sources) -> list[tuple[_Site, bool]]:
+    """장부를 고치는 호출의 자리마다, 같은 반복의 앞에 보류를 보고 넘어가는 문장이
+    하나 있고 그 조건이 보류와 「고치지 않기로 한 것이 아님」뿐인지."""
+    found = []
+    nodes = list(_nodes(sources))
+    for site, node in nodes:
+        if not (
+            isinstance(node, ast.Call)
+            and ast.unparse(node.func).endswith(".correct_position")
+        ):
+            continue
+        loops = [
+            loop.body
+            for where, loop in nodes
+            if where == site and isinstance(loop, ast.For) and node in ast.walk(loop)
+        ]
+        guards = [
+            statement
+            for body in loops
+            for statement in body
+            if isinstance(statement, ast.If)
+            and statement.lineno < node.lineno
+            and ast.unparse(statement.test)
+            == "not is_detect_only and self._fill_held(account_id, symbol)"
+            and isinstance(statement.body[-1], ast.Continue)
+        ]
+        found.append((site, len(guards) == 1))
+    return found
+
+
+def test_the_books_are_corrected_only_after_the_held_fills_are_asked() -> None:
+    """새 보정의 자리나 보류를 보지 않는 보정은 여기서 붉다."""
+    assert corrected_after_the_held_check(_sources()) == [(CORRECTS, True)]
+    path = CORRECTS[0]
+    test = (
+        "            if not is_detect_only and self._fill_held(account_id, symbol):\n"
+    )
+    weak = test.replace("self._fill_held(account_id, symbol)", "is_external_buy")
+    assert corrected_after_the_held_check(_changed(path, test, weak)) == [
+        (CORRECTS, False)
+    ]
+    other = "gateway/gateway.py"
+    source = _sources()[other] + "\n\nasync def _other(t: object) -> None:\n"
+    added = {**_sources(), other: source + "    await t.correct_position()\n"}
+    assert ((other, "_other"), False) in corrected_after_the_held_check(added)
+
+
 WRITERS = {
     "asking_history": 1,
     "history_applied": 2,
