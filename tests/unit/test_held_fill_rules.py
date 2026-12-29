@@ -1,5 +1,7 @@
 """장부가 모르는 체결이 규칙의 판정에서 빠지는 것 (#3903, 스펙 18 5.4절과 6.2절의 한계).
 
+보류가 풀린 종목은 다음 동기화를 기다리지 않고 총 노출에 든다 (#4000, 스펙 treasury/04).
+
 규칙 엔진과 자금과 추적기와 폴이 실제이고 증권사의 HTTP와 시계만 가짜다. 같은 체결이
 온전하게 왔을 때의 판정과 나란히 견준다.
 """
@@ -18,9 +20,10 @@ import pytest
 from ante.core import clock
 from ante.rule.global_rules import DailyLossLimitRule, TotalExposureLimitRule
 from ante.rule.strategy_rules import PositionSizeRule
-from tests.unit._exposure_rig import STRATEGY, judge
+from tests.unit._exposure_rig import SELL, STRATEGY, judge
 from tests.unit._revised_rig import Revised, RevisingExchange
 from tests.unit._stop_limit_rig import (
+    ACCOUNT,
     SYMBOL,
     Desk,
     Hands,
@@ -164,6 +167,42 @@ async def test_a_fill_the_ledger_does_not_know_is_not_judged(
         finally:
             await _closed(own)
     assert passed == {"온전함": False, "보류": True, "다른 날의 행": True}
+
+
+async def test_a_released_symbol_counts_before_the_next_sync(
+    tmp_path: Path, hands: Hands
+) -> None:
+    """보류가 풀린 새 종목은 바로 총 노출에 들고, 외부의 종목은 그대로 빠진다."""
+    own, at, exchange = await _opened(tmp_path / "released.db", hands)
+    try:
+        desk = at.desk
+        row = await place(at, "limit")
+        at.exchange.fill(4.0, 1000.0)
+        row["pdno"] = "000660"
+        await at.poll()
+        assert desk.tracker.held_fills(ACCOUNT)
+        owned = {f"s{SYMBOL}": 4.0, "s000990": 3.0}
+        await _sync(at, exchange, **owned)
+        _limit(desk, "총 노출", 4_500.0)
+        assert desk.treasury.get_exposure_inputs().total_exposure == 0.0
+        summary = desk.treasury.get_summary()
+
+        row["pdno"] = SYMBOL
+        await at.poll()
+        assert not desk.tracker.held_fills(ACCOUNT)
+        verdict = await judge(desk)
+        assert not verdict.passed and "exceed" in verdict.reason
+        assert desk.treasury.get_exposure_inputs().total_exposure == 4_000.0
+        assert (await judge(desk, SELL)).passed
+        found = desk.treasury.get_summary()
+        for name in ("external_eval_amount", "ante_eval_amount", "eval_amount"):
+            assert found[name] == summary[name]
+
+        await _sync(at, exchange, **owned)
+        assert desk.treasury.get_exposure_inputs().total_exposure == 4_000.0
+        assert await judge(desk) == verdict
+    finally:
+        await _closed(own)
 
 
 @pytest.mark.parametrize("down", [False, True])
