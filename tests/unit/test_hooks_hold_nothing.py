@@ -697,7 +697,7 @@ async def test_a_shutdown_ends_whatever_the_hook_does(boot: Boot, shape: str) ->
     finally:
         held.go.set()
         for _ in range(3):
-            for task in line.close():
+            for task in line.cut(()):
                 task.cancel()
             await asyncio.sleep(0.001)
         await asyncio.wait({ending}, timeout=SECONDS)

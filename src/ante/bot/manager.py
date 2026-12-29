@@ -840,12 +840,15 @@ class BotManager:
         """
         await self._stop_all_supervised()
 
+    def end_hooks(self, *, every: bool = False) -> set[asyncio.Task[None]]:
+        """모든 봇의 훅의 줄을 닫고 끊는다. ``every`` 가 아니면 제출 중인 것은 둔다."""
+        bots = [e._bot for e in (*self._executors.values(), *self._retired)]
+        kept = {b: () if every else self._read_pending_submits(b.bot_id) for b in bots}
+        return {task for bot in bots for task in bot.cut_hooks(kept[bot])}
+
     async def close_hooks(self) -> None:
-        """모든 봇의 훅의 줄을 닫고 도는 훅을 끊은 뒤 잠시만 기다린다(출구의 것)."""
-        effects = (*self._executors.values(), *self._retired)
-        tasks = {task for one in effects for task in one._bot.close_hooks()}
-        for task in tasks:
-            task.cancel()
+        """남은 훅을 제출 중이어도 끊고 잠시만 기다린다. 두 번 불러도 같다."""
+        tasks = self.end_hooks(every=True)
         if tasks and (left := (await asyncio.wait(tasks, timeout=1.0))[1]):
             logger.warning("출구 — 끊어도 끝나지 않은 훅 %d개", len(left))
 
@@ -1802,6 +1805,7 @@ class BotManager:
     async def _stop_all_supervised(self) -> None:
         """새 길의 종료: 가라앉기와 남은 것의 정리를 한 상한 안에서 기다린다."""
         self._shutting_down = True
+        self.end_hooks()
         settles = list(self._settling)
         cleanups = list(self._suspension_cleanups.values())
         for task in (*settles, *cleanups):
@@ -1822,9 +1826,10 @@ class BotManager:
                 *(self._close_bot(None, e) for e in self._retired),
                 *self._closes.values(),
             ]
-            ending = [*closing, *settles, *cleanups, *leftovers]
+            ending = [*closing, *settles, *cleanups, *leftovers, *self.end_hooks()]
             if not await _within(deadline, ending, keep=True):
                 logger.warning("봇 종료 — 상한 안에 끝나지 않은 정리를 두고 돌아간다")
+            await self.close_hooks()
             ended.set()
             await _within(deadline, [last_word])
         finally:

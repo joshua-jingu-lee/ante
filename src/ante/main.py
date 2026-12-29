@@ -2175,6 +2175,9 @@ async def _shutdown(s: Services) -> None:
             )
     s.fill_schedulers.clear()
 
+    if s.bot_manager:
+        s.bot_manager.end_hooks()
+
     if s.fill_outbox_publisher:
         try:
             await s.fill_outbox_publisher.stop()

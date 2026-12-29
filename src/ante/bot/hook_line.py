@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import deque
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable, Collection, Coroutine
 from contextvars import Context
 from dataclasses import dataclass
 from typing import Any
@@ -24,13 +24,15 @@ _FREED_BY = {
 
 @dataclass(eq=False)
 class HookWork:
-    """줄의 일. ``begun`` 은 전략의 코드에 닿음, ``sending`` 은 후속 주문을 내는 중."""
+    """줄의 일. ``order`` 는 낸 후속 주문, ``cut`` 은 끊음, ``over`` 는 더 내지 않음."""
 
     hook: str
     order_id: str
     run: Callable[[HookWork], Coroutine[Any, Any, None]]
     begun: bool = False
-    sending: bool = False
+    order: str = ""
+    cut: bool = False
+    over: bool = False
     timer: asyncio.TimerHandle | None = None
 
 
@@ -67,22 +69,27 @@ class HookLine:
             self._now = None
             self._next()
 
-    def close(self) -> set[asyncio.Task[None]]:
-        """남은 것을 버리고 더 받지 않는다. 끝나지 않은 태스크를 낸다."""
+    def close(self) -> None:
+        """남은 것을 버리고 더 받지 않는다. 도는 일은 다음 후속 주문을 내지 않는다."""
         self._closed = True
+        for work in self._works:
+            work.over = True
         if self._waiting:
-            orders = ", ".join(work.order_id for work in self._waiting)
+            orders = ", ".join(work.order_id for work in list(self._waiting)[:5])
             args = (self._hook, len(self._waiting), self._bot_id, orders)
             logger.warning("훅의 줄 닫힘 — %s %d건 버림: %s (%s)", *args)
             self._waiting.clear()
-        return {t for t in (*self._works.values(), *self._telling) if not t.done()}
 
-    def cut(self) -> None:
-        """줄을 닫고 도는 전략의 코드를 끊는다. 후속 주문을 내는 중이면 끊지 않는다."""
+    def cut(self, kept: Collection[str] | None = None) -> set[asyncio.Task[None]]:
+        """줄을 닫고 도는 일을 한 번 끊는다. 후속 주문이 ``kept`` 의 것이면 둔다."""
         self.close()
         for work, task in self._works.items():
-            if not work.sending:
-                task.cancel()
+            keep = bool(work.order) if kept is None else work.order in kept
+            if not (keep or work.cut):
+                work.cut = task.cancel()
+        for told in self._telling if kept is not None else ():
+            told.cancel()
+        return {t for t in (*self._works.values(), *self._telling) if not t.done()}
 
     def _next(self) -> None:
         """막는 일이 없으면 다음 일을 제 태스크로 띄운다."""

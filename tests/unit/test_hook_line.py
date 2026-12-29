@@ -53,7 +53,7 @@ class Bench:
 
         async def run(work: HookWork) -> None:
             work.begun = True
-            work.sending = how.get("sends", False)
+            work.order = name if how.get("sends") else ""
             self.calls.append(name)
             if how.get("held"):
                 await self.gates[name].wait()
@@ -85,10 +85,10 @@ async def bench() -> AsyncIterator[Bench]:
         for gate in made.gates.values():
             gate.set()
         for _ in range(5):
-            for task in made.line.close():
+            for task in made.rest():
                 task.cancel()
             await asyncio.sleep(0.001)
-        assert made.line.close() == set()
+        assert made.rest() == set()
 
 
 # ── 차례와 끝 ──
@@ -204,7 +204,7 @@ async def test_a_renewed_line_leaves_the_running_work_and_goes_on(
     assert bench.calls == ["old", "a", "a.", "b", "b.", "c", "c."]
     bench.put("next", held=True)
     await until(lambda: "next" in bench.calls, "새로 든 것", seconds=5)
-    assert len(bench.line.close()) == 2
+    assert len(bench.rest()) == 2
     bench.gates["old"].set()
     await until(lambda: "old." in bench.calls, "둔 일의 끝", seconds=5)
     assert "next." not in bench.calls
@@ -268,11 +268,45 @@ async def test_a_cut_leaves_what_is_sending(bench: Bench) -> None:
     await bench.saw("a")
     bench.line.cut()
     await asyncio.sleep(0.005)
-    [task] = bench.line.close()
+    [task] = bench.rest()
     assert not task.done() and not task.cancelling()
     bench.gates["a"].set()
     await bench.idle()
     assert bench.calls == ["a", "a."]
+
+
+async def test_a_cut_of_the_server_keeps_only_the_orders_named(bench: Bench) -> None:
+    """낸 주문이 증권사의 답을 기다리는 것만 두고, 두 번 불러도 한 번만 끊는다."""
+    cuts: list[str] = []
+
+    async def stubborn() -> None:
+        while len(cuts) < 2:
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cuts.append("cut")
+
+    bench.put("sent", held=True, sends=True)
+    await bench.saw("sent")
+    bench.line._now = None
+    bench.put("before", stubborn, sends=True)
+    await bench.saw("sent", "before")
+    for _ in range(3):
+        assert len(bench.line.cut(["sent"])) == 2
+        await asyncio.sleep(0.005)
+    assert cuts == ["cut"]
+    assert all(work.over for work in bench.line._works)
+
+
+async def test_a_closed_line_names_only_the_first_orders_it_drops(
+    bench: Bench, caplog: pytest.LogCaptureFixture
+) -> None:
+    bench.put("a", held=True)
+    for number in range(20):
+        bench.put(f"o{number}")
+    bench.line.close()
+    [log] = [r.getMessage() for r in caplog.records if r.name == LOG]
+    assert log == "훅의 줄 닫힘 — on_fill 20건 버림: bot-1 (o0, o1, o2, o3, o4)"
 
 
 async def test_a_cut_ends_the_left_work_too(bench: Bench) -> None:
@@ -286,10 +320,11 @@ async def test_a_cut_ends_the_left_work_too(bench: Bench) -> None:
     assert bench.calls == ["old", "now"]
 
 
-async def test_a_close_cuts_nothing_and_hands_over_what_runs(bench: Bench) -> None:
+async def test_a_close_cuts_nothing(bench: Bench) -> None:
     bench.put("a", held=True)
     await bench.saw("a")
-    [task] = bench.line.close()
+    bench.line.close()
+    [task] = bench.rest()
     await asyncio.sleep(0.005)
     assert not task.done()
 
@@ -440,4 +475,4 @@ async def test_a_stuck_notice_does_not_hold_the_line_and_is_handed_over(
     await until(lambda: bench.line._telling, "알림의 시도", seconds=5)
     bench.gates["a"].set()
     await until(lambda: "b." in bench.calls, "다음 일", seconds=5)
-    assert len(bench.line.close()) == 1
+    assert len(bench.line.cut()) == 1

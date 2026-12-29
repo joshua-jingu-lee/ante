@@ -6,7 +6,7 @@
 - 제 태스크의 표에 더하는 자리는 셋이다: 실행 루프, ``on_data`` 의 뒤, 줄의 일.
 - 정지와 삭제와 스텝에 훅의 줄을 기다리는 자리는 없다: 줄의 메서드 가운데 기다릴 수
   있는 것은 알림뿐이고,
-  줄을 닫는 자리는 구독의 해제와 실행기의 닫기와 프로세스의 출구다.
+  줄을 닫는 자리는 구독의 해제와 종료의 시작과 프로세스의 출구다.
 
 뒤쪽 대조군은 실제 소스에 기다림이나 부르는 자리를 더한다.
 """
@@ -28,7 +28,6 @@ from tests.unit.contracts.test_order_type_definitions import (
 BOT = "bot/bot.py"
 LINE = "bot/hook_line.py"
 MANAGER = "bot/manager.py"
-EXECUTOR = "bot/executor.py"
 BACKTEST = ("backtest/executor.py", "BacktestExecutor.run")
 CLI = "cli/commands/strategy.py"
 
@@ -181,7 +180,6 @@ def test_nothing_waits_for_a_line() -> None:
     assert _touches(sources) == {
         (BOT, "Bot.__init__"),
         (BOT, "Bot.begin_run"),
-        (BOT, "Bot.close_hooks"),
         (BOT, "Bot.cut_hooks"),
         (BOT, "Bot._owned"),
         (BOT, "Bot._call_hook"),
@@ -189,12 +187,17 @@ def test_nothing_waits_for_a_line() -> None:
         (BOT, "Bot.on_order_update"),
     }
     assert calls(sources, "close_hooks") == {
-        (EXECUTOR, "BotEffects.close"): 1,
-        (MANAGER, "BotManager.close_hooks"): 1,
+        (MANAGER, "BotManager._stop_all_supervised"): 1,
         ("main.py", "_close_db_on_exit"): 1,
     }
+    assert calls(sources, "end_hooks") == {
+        (MANAGER, "BotManager._stop_all_supervised"): 2,
+        (MANAGER, "BotManager.close_hooks"): 1,
+        ("main.py", "_shutdown"): 1,
+    }
     assert calls(sources, "cut_hooks") == {
-        (MANAGER, "BotManager._unregister_bot_events"): 1
+        (MANAGER, "BotManager._unregister_bot_events"): 1,
+        (MANAGER, "BotManager.end_hooks"): 1,
     }
 
 
@@ -208,7 +211,7 @@ def test_control_a_wait_in_the_branch_of_the_others_is_found() -> None:
 
 
 def test_control_another_site_is_found() -> None:
-    line = "    def close_hooks(self)"
+    line = "    def cut_hooks("
     more = (
         "    async def _other(self) -> None:\n"
         "        await self.strategy.on_fill({})\n"
