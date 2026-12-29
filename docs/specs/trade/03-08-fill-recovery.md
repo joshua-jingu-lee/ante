@@ -57,7 +57,8 @@ DB 트랜잭션으로 수행한다. 백스톱 경로(REST
    `PositionHistory.on_trade` + (#1949) `OrderFilledEvent` payload를
    `fill_outbox`에 INSERT → commit.
 3. commit 이후 `FillOutboxPublisher` 워커가 outbox 미발행분을 at-least-once 발행
-   한다(이벤트는 quantity=delta, price=avg_price, order_id/bot_id/strategy_id/
+   한다(이벤트는 quantity=delta, price=그 체결분의 단가
+   ([broker-adapter/18](../broker-adapter/18-fill-recovery.md) §4.3), order_id/bot_id/strategy_id/
    account_id는 tracker 복원, `fill_dedup_key` 포함). outbox 미주입 fallback
    경로는 commit 직후 직접 1회 발행한다(crash window 잔존, #1949 이전 동작).
 
