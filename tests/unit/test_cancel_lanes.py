@@ -25,7 +25,9 @@ from tests.unit._mixed_cancel_tape import (
     by_order,
     record,
 )
-from tests.unit._stop_limit_rig import Hands, hands
+from tests.unit._revised_rig import Revised
+from tests.unit._stop_limit_rig import ACCOUNT, Hands, hands, stop_limit, within
+from tests.unit._unfit_rig import place, seen
 
 __all__ = ["hands"]
 
@@ -148,6 +150,74 @@ async def test_the_hooks_of_own_cancels_end_before_what_follows(
     if len(set(kinds)) == 1:
         assert now == was
     assert by_order(now) == by_order(was)
+
+
+# ── 체결이 보류된 주문 (#3989) ──
+
+
+class _Behind:
+    """관문이 열린 뒤에 오는 답."""
+
+    def __init__(self, gate: asyncio.Event, answer: Any) -> None:
+        self._gate, self._answer = gate, answer
+
+    async def __aenter__(self) -> Any:
+        await self._gate.wait()
+        return await self._answer.__aenter__()
+
+    async def __aexit__(self, *_: object) -> None:
+        return None
+
+
+@pytest.mark.parametrize("how", ["stop", "strategy"])
+async def test_a_held_order_is_cancelled_in_its_lane_and_keeps_its_reservation(
+    hands: Hands, how: str
+) -> None:
+    """금액이 늘지 않아 보류된 시장가의 취소를 스톱지정가의 취소가 기다리지 않는다.
+
+    취소된 뒤에도 보류와 예약이 남고, 온전한 행이 오면 그 체결분의 단가로 적힌다.
+    """
+    at = Revised(await hands.boot(), hands.exchange)  # type: ignore[arg-type]
+    desk, exchange = at.desk, hands.exchange
+    row = await place(at, "market")
+    [stop] = await desk.give(stop_limit())
+    odno = row["odno"]
+    exchange.fill(2.0, 995.0, odno)
+    await at.poll()
+    exchange.fill(2.0, 1010.0, odno)
+    row["tot_ccld_amt"] = "1990"
+    await at.poll()
+    assert len(desk.tracker.held_fills(ACCOUNT)) == 1
+
+    gate, post = asyncio.Event(), exchange.post
+
+    def behind(url: str, headers: Any, json: Any, **more: Any) -> Any:
+        answer = post(url, headers, json, **more)
+        return _Behind(gate, answer) if json["ORGN_ODNO"] == odno else answer
+
+    exchange.post = behind  # type: ignore[method-assign, assignment]
+    if how == "stop":
+        work = asyncio.ensure_future(desk.stop())
+    else:
+        desk.script.cancels = [at.order_id, stop]
+        work = asyncio.ensure_future(desk.step())
+    try:
+        await until(lambda: len(exchange.cancel_bodies) == 2, "두 취소")
+        await until(lambda: stop not in desk.reserved(), "스톱지정가의 취소")
+        assert await desk.status(at.order_id) == "partially_filled"
+    finally:
+        gate.set()
+        await within(work)
+    assert [await desk.status(o) for o in (at.order_id, stop)] == ["cancelled"] * 2
+    assert list(desk.reserved()) == [at.order_id]
+    assert len(desk.tracker.held_fills(ACCOUNT)) == 1
+
+    row["tot_ccld_amt"] = "4010"
+    for _ in range(2):
+        await at.poll()
+    cell = await seen(at)
+    assert cell["trades"] == [[2.0, 995.0], [2.0, 1010.0]]
+    assert (desk.reserved(), desk.tracker.held_fills(ACCOUNT)) == ({}, [])
 
 
 # ── 전략의 액션 ──
