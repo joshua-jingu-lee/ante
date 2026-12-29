@@ -13,16 +13,18 @@
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
 import pytest
 
-from ante.broker.exceptions import OrderNotFoundError
+from ante.broker.exceptions import IncompleteListError, OrderNotFoundError
 from tests.unit import kis_order_query_matrix as matrix
 from tests.unit import kis_output_matrix as output_matrix
 from tests.unit import kis_query_matrix as values
 
 MARKERS = (matrix.MARKER, values.MARKER)
+NAMELESS = "주문번호가 없는 체결의 행"
 _CELLS = matrix.cells()
 
 
@@ -34,6 +36,8 @@ def check_closed(kind: str, run: output_matrix.Run, pages: int) -> None:
         allowed: tuple[type[BaseException], ...] = (json.JSONDecodeError,)
         if kind == "status":
             allowed += (OrderNotFoundError,)
+        if kind == "history" and NAMELESS in str(run.exc):
+            allowed += (IncompleteListError,)
         assert type(run.exc) in allowed, repr(run.exc)
         assert not any(m in str(run.exc) for m in MARKERS)
     lines = run.extra.get("warnings", [])
@@ -74,42 +78,87 @@ def order_expected(row: dict[str, Any], with_prices: bool) -> dict[str, Any]:
     return out
 
 
+def _read(item: dict[str, Any], name: str) -> float | None:
+    """있는 유한한 수. 없거나 null이나 빈 글이면 모름이다."""
+    value = item.get(name)
+    if value is None or value == "":
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
+
+
+def is_nameless(item: dict[str, Any]) -> bool:
+    """누구의 체결인지 모르는 행인지(#3903)."""
+    if str(item.get("odno") or "").strip(" ").lstrip("0"):
+        return False
+    filled = _read(item, "tot_ccld_qty")
+    if filled is None:
+        named = item.get("odno") or item.get("ord_dt")
+        return bool(named) or _read(item, "tot_ccld_amt") is not None
+    return filled != 0
+
+
 def fold_expected(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """고치기 전의 ``_fold_order_history``의 식과, 원시 칸이 없는 네 칸(#3858)."""
-    folded: dict[tuple[str, str], dict[str, Any]] = {}
+    """고치기 전의 접기의 식에, 온전하지 않은 행을 따로 내는 것(#3903)을 더한 것."""
+    folded: dict[tuple[str, str], dict[bool, dict[str, Any]]] = {}
     for item in rows:
-        odno = str(item.get("odno", ""))
-        ord_dt = str(item.get("ord_dt", ""))
-        if not odno:
+        odno, ord_dt = str(item.get("odno") or ""), str(item.get("ord_dt") or "")
+        if not odno or is_nameless(item):
             continue
-        cum_qty = float(item.get("tot_ccld_qty", 0) or 0)
-        ccld_amt = float(item.get("tot_ccld_amt", 0) or 0)
-        avg_prvs = float(item.get("avg_prvs", 0) or 0)
-        ord_unpr = float(item.get("ord_unpr", 0) or 0)
-        if cum_qty > 0 and ccld_amt > 0:
-            price = ccld_amt / cum_qty
+        cum_qty = _read(item, "tot_ccld_qty")
+        ccld_amt = _read(item, "tot_ccld_amt") or 0.0
+        avg_prvs = _read(item, "avg_prvs") or 0.0
+        ord_unpr = _read(item, "ord_unpr") or 0.0
+        filled = cum_qty or 0.0
+        if filled > 0 and ccld_amt > 0:
+            price = ccld_amt / filled
         elif avg_prvs > 0:
             price = avg_prvs
         else:
-            price = ord_unpr
-        key = (odno, ord_dt)
-        existing = folded.get(key)
-        if existing is None or cum_qty >= existing["filled_quantity"]:
-            folded[key] = {
+            price = 0.0 if filled > 0 else ord_unpr
+        blank = {
+            "filled_quantity": cum_qty is None or cum_qty < 0,
+            "price": filled > 0 and price == 0.0,
+            "timestamp": not ord_dt,
+            "symbol": not item.get("pdno"),
+            "side": item.get("sll_buy_dvsn_cd") not in ("01", "02"),
+        }
+        whole = not (blank["filled_quantity"] or blank["price"])
+        lot = folded.setdefault((odno, ord_dt), {})
+        if whole not in lot or filled >= lot[whole]["filled_quantity"]:
+            quantity = _read(item, "ord_qty")
+            blank["quantity"] = quantity is None or quantity <= 0
+            lot[whole] = {
                 "order_id": odno,
-                "symbol": item.get("pdno", ""),
+                "symbol": item.get("pdno") or "",
                 "side": "buy" if item.get("sll_buy_dvsn_cd") == "02" else "sell",
-                "quantity": float(item.get("ord_qty", 0) or 0),
-                "filled_quantity": cum_qty,
+                "quantity": quantity or 0.0,
+                "filled_quantity": filled,
                 "price": price,
-                "status": "filled" if cum_qty > 0 else "pending",
+                "status": "filled" if filled > 0 else "pending",
                 "timestamp": ord_dt,
                 "original_order_id": "",
                 "stop_price": None,
                 "rejected_quantity": None,
                 "cancelled": None,
+                "unread": tuple(name for name, missing in blank.items() if missing),
+                "order_price": ord_unpr if ord_unpr > 0 else None,
             }
-    return list(folded.values())
+    return [lot[w] for lot in folded.values() for w in (True, False) if w in lot]
+
+
+def check_fold(run: Any, rows: list[dict[str, Any]]) -> None:
+    """이력의 조회가 접은 목록을 주거나, 번호 없는 체결이 있으면 그것을 실은 오류다."""
+    wanted = fold_expected(rows)
+    if any(map(is_nameless, rows)):
+        assert type(run.exc).__name__ == "IncompleteListError"
+        assert repr(run.exc.received) == repr(wanted)
+    else:
+        assert run.exc is None
+        assert repr(run.value) == repr(wanted)
 
 
 _WELL_FORMED = ["12345", " 7 ", "1e3", "-12.5", "１２", "1_000", 42, 1234.5, "0", 0]
@@ -127,8 +176,7 @@ async def test_well_formed_values_read_as_before(value: Any) -> None:
     assert pending.value == [order_expected(order, with_prices=False)]
     fill = {**matrix.VALID_FILL, **{k: value for k in matrix.FILL_AMOUNTS}}
     history = await matrix.run_query("history", pages_of("history", fill))
-    assert history.exc is None
-    assert history.value == fold_expected([fill])
+    check_fold(history, [fill])
 
 
 @pytest.mark.parametrize("blank", [None, ""], ids=["null", "empty"])
@@ -174,12 +222,20 @@ async def test_a_skipped_fill_row_reads_no_other_field(odno: Any) -> None:
     bad.pop("odno")
     if odno is not None:
         bad["odno"] = odno
+    bad["tot_ccld_qty"] = "0"
     run = await matrix.run_query("history", pages_of("history", bad))
     assert run.exc is None and run.value == []
 
 
 @pytest.mark.parametrize("field", matrix.FILL_TEXTS)
-@pytest.mark.parametrize("value", [None, 20261210, 0], ids=repr)
+async def test_a_null_text_of_a_fill_is_unread(field: str) -> None:
+    fill = {**matrix.VALID_FILL, field: None}
+    run = await matrix.run_query("history", pages_of("history", fill))
+    check_fold(run, [fill])
+
+
+@pytest.mark.parametrize("field", matrix.FILL_TEXTS)
+@pytest.mark.parametrize("value", [20261210, 0], ids=repr)
 async def test_a_fill_text_that_is_not_a_string_is_the_parse_error(
     field: str, value: Any
 ) -> None:

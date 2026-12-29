@@ -43,6 +43,7 @@ Site = tuple[str, str, str]
 ENGINE, REPORT, TIME = "rule/engine.py", "trade/daily_report.py", "core/time.py"
 ACCOUNTS, KIS = "account/service.py", "broker/kis.py"
 TRACKER, POLLER = "trade/order_tracker.py", "broker/fill_scheduler.py"
+ROWS = "broker/fill_rows.py"
 FAKE = "broker/mock.py"
 OVERSEAS = "broker/kis_overseas.py"
 TOTALS, TRADES = "trade/performance.py", "trade/recorder.py"
@@ -236,19 +237,15 @@ ORIGINS = Counter(
         ): 1,
         (TIME, "business_date", "local_date <- zone"): 1,
         # 체결 스케줄러: 폴마다 추적기에게 한 번 묻고 그것을 넘긴다
-        (POLLER, "_poll_and_apply", ASKED): 1,
-        (POLLER, "_poll_and_apply", f"zone = {ASKED}"): 1,
-        **{
-            (POLLER, "_poll_and_apply", f"{called} <- zone"): 1
-            for called in (
-                "business_date",
-                "_late_fill_watch_since",
-                "_normalize_history_date",
-                "_watch_stop_limits",
-            )
-        },
-        (POLLER, "_watch_stop_limits", "_normalize_history_date <- zone"): 1,
-        (POLLER, "_normalize_history_date", "business_date <- zone"): 1,
+        (POLLER, "_poll", ASKED): 1,
+        (POLLER, "_poll", f"zone = {ASKED}"): 1,
+        (POLLER, "_poll", "business_date <- zone"): 1,
+        (POLLER, "_poll", "_late_fill_watch_since <- zone"): 1,
+        (POLLER, "_poll", "read_rows <- zone"): 2,
+        (POLLER, "_poll", "_ask_held_day <- zone"): 2,
+        (POLLER, "_ask_held_day", "read_rows <- zone"): 1,
+        (ROWS, "read_rows", "_normalize_history_date <- zone"): 1,
+        (ROWS, "_normalize_history_date", "business_date <- zone"): 1,
         (POLLER, "_late_fill_watch_since", "day_bounds <- zone"): 1,
         # 가짜 증권사: 설정만으로 만든 어댑터의 기본값
         (FAKE, "__init__", "account_zone('Asia/Seoul')"): 1,
@@ -400,10 +397,11 @@ BY_POSITION = {
 "둘째 인자부터 시간대인 함수."
 BY_KEYWORD = {
     "DailyReportScheduler": "zone",
-    "_watch_stop_limits": "zone",
     "OrderTracker": "day_zone",
 }
 "시간대를 받는 이름 있는 인자."
+BY_LAST = {"read_rows", "_ask_held_day"}
+"마지막 인자가 시간대인 함수."
 
 
 def _origins_of(node: ast.AST) -> Iterator[str]:
@@ -421,6 +419,8 @@ def _origins_of(node: ast.AST) -> Iterator[str]:
         elif called in BY_POSITION:
             given = [*node.args[1:], *(k.value for k in node.keywords)]
             yield f"{called} <- {', '.join(map(ast.unparse, given))}"
+        elif called in BY_LAST:
+            yield f"{called} <- {ast.unparse(node.args[-1])}"
         elif called in BY_KEYWORD:
             zones = [k.value for k in node.keywords if k.arg == BY_KEYWORD[called]]
             yield f"{called} <- {', '.join(map(ast.unparse, zones))}"
@@ -506,14 +506,13 @@ def test_the_orders_use_the_functions_of_the_day() -> None:
     }
     assert dated == {
         TRACKER: {"_submitted_date": 2, "is_past_day": 1},
-        POLLER: {"_poll_and_apply": 1, "_normalize_history_date": 1},
+        POLLER: {"_poll": 1},
+        ROWS: {"_normalize_history_date": 1},
         FAKE: {"_expire_stop_limits": 2},
     }
-    assert callers(sources, POLLER, "_normalize_history_date") == {
-        "_poll_and_apply": 1,
-        "_watch_stop_limits": 1,
-    }
-    assert callers(sources, POLLER, "day_zone") == {"_poll_and_apply": 1}
+    assert callers(sources, ROWS, "_normalize_history_date") == {"read_rows": 1}
+    assert callers(sources, POLLER, "read_rows") == {"_poll": 2, "_ask_held_day": 1}
+    assert callers(sources, POLLER, "day_zone") == {"_poll": 1}
     assert callers(sources, POLLER, "account_zone") == {}
 
 
@@ -592,7 +591,7 @@ def test_the_summaries_read_the_time_only_through_the_day() -> None:
 
 def test_the_tracker_is_made_once_with_the_day_of_the_account_service() -> None:
     assert made_with(_sources(), "OrderTracker") == {
-        ("main.py", "_init_trading"): ["db", "outbox", "day_zone"]
+        ("main.py", "_init_trading"): ["db", "outbox", "day_zone", "refunded"]
     }
 
 
@@ -729,7 +728,7 @@ def test_control_a_write_to_the_timezone_is_found() -> None:
             "return account_zone(place.timezone)",
         ),
         (POLLER, ASKED, "account_zone('Asia/Seoul')"),
-        (POLLER, "today=today,\n            zone=zone", "today=today, zone=UTC"),
+        (POLLER, "business_date(started, zone)", "business_date(started, UTC)"),
         (TRACKER, "self._day_zone = day_zone", "self._day_zone = lambda _: UTC"),
         (FAKE, "order.created_at, self._day_zone", "order.created_at, UTC"),
     ],
@@ -788,16 +787,12 @@ def test_control_the_korean_date_of_a_submit_is_found() -> None:
     assert callers(sources, TRACKER, "business_date_kst") == {"f": 1}
 
 
-def test_control_the_watch_that_reads_another_zone_is_found() -> None:
-    """스톱지정가의 감시의 둘째 호출만 바꾼다."""
-    sources = _sources()
-    head, tail = sources[POLLER].split("async def _watch_stop_limits", 1)
-    old = '_normalize_history_date(str(item.get("timestamp", "")), zone)'
-    assert tail.count(old) == 1
+def test_control_the_rows_that_read_another_zone_are_found() -> None:
+    """체결의 반영과 스톱지정가의 감시가 함께 쓰는 행의 날짜의 시간대만 바꾼다."""
+    old = '_normalize_history_date(item.get("timestamp"), zone)'
     for new in (old.replace("zone", "UTC"), old.replace(", zone", "")):
-        sources[POLLER] = f"{head}async def _watch_stop_limits{tail.replace(old, new)}"
-        assert set(ORIGINS - zone_origins(sources)) == {
-            (POLLER, "_watch_stop_limits", "_normalize_history_date <- zone")
+        assert set(ORIGINS - zone_origins(_changed(ROWS, old, new))) == {
+            (ROWS, "read_rows", "_normalize_history_date <- zone")
         }
 
 

@@ -79,3 +79,18 @@ def after(name: str) -> dict[str, Any] | None:
     if rule(name) is None:
         return None
     return _error(1, breaker=0)
+
+
+NONFINITE = frozenset(name for name, _ in values.NONFINITE)
+RENEWED = (
+    {f"history__{f}__{v}" for f in matrix.FILL_AMOUNTS for v in NONFINITE}
+    | {f"history__{f}__null" for f in matrix.FILL_TEXTS if f != "odno"}
+    | {"history__fold__price_ord_unpr"}
+)
+"#3903이 다시 바꾸는 칸: 유한하지 않은 수와 null은 모름이고, 주문가로 메우지 않는다."
+NAMELESS = {
+    f"history__odno__{v}" for v in ("null", "zero_str", "absent", "empty", "blank")
+}
+"주문번호 없는 체결이라 온전하지 않은 목록이 되는 칸(#3903)."
+BROKEN = {"history__skipped__odno_empty", "history__skipped__odno_absent"}
+"주문번호가 없고 체결의 칸의 형이 깨져 해석 오류가 되는 칸(#3903)."

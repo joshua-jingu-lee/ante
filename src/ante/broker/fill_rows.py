@@ -108,7 +108,7 @@ def read_rows(
     ]
 
 
-def judge(row: SeenRow, owner: NumberedOrder) -> FillReport | UnfitFill:
+def read_fill(row: SeenRow, owner: NumberedOrder) -> FillReport | UnfitFill:
     """번호와 날짜가 그 주문의 것인 행에서 반영할 통보나 보류할 까닭을 정한다."""
     order = owner.record
     if row.filled is None:

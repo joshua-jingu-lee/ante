@@ -1169,29 +1169,13 @@ class OrderTracker:
 
     async def close_held(self, account_id: str, bot_id: str) -> None:
         """환수한 봇의 통보가 보류된 주문을 만료로 닫고 보류를 지운다."""
-        orders = {h.record.order_id for h in self.held_fills(account_id, bot_id)}
-        if not orders:
-            return
 
-        async def write() -> None:
-            await self._db.execute(
-                """UPDATE order_tracker SET status = ?, terminal_at = ?
-                    WHERE status IN (?, ?)
-                      AND order_id IN (SELECT value FROM json_each(?))""",
-                (
-                    OrderStatus.EXPIRED,
-                    _utc_now_text(),
-                    *sorted(OPEN_STATUSES),
-                    json.dumps(sorted(orders)),
-                ),
-            )
+        async def whole() -> None:
+            for held in self.held_fills(account_id, bot_id):
+                await self.mark_terminal(held.record.order_id, OrderStatus.EXPIRED)
+                self._held.pop(held.record.order_id, None)
 
-        def mirror(_: None) -> None:
-            for order_id in orders:
-                self._evict_open_cache(order_id)
-                self._held.pop(order_id, None)
-
-        await self._saved(write, mirror)
+        await run_to_end(whole())
 
     async def buys_awaiting_settlement(self, account_id: str, bot_id: str) -> list[str]:
         """그 봇의 매수 가운데 발행이 끝나지 않은 체결이 있는 주문(종결 포함)."""

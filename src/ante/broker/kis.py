@@ -1845,10 +1845,9 @@ class KISDomesticAdapter(KISBaseAdapter):
     def _fill_record(fill: KISFillRow) -> dict[str, Any]:
         """접은 행 하나의 반환 dict. 체결이 있으면 체결가를 주문가로 메우지 않는다."""
         cum_qty = fill.filled_quantity or 0.0
-        order_price = known_amount(fill.order_price)
-        price = fill.fill_price if cum_qty > 0 else known_amount(fill.avg_price)
-        if price is None and cum_qty <= 0:
-            price = order_price
+        price = fill.fill_price
+        if cum_qty <= 0:
+            price = known_amount(fill.avg_price) or fill.order_price
         return {
             "order_id": fill.order_id,
             "symbol": fill.symbol,
@@ -1863,7 +1862,7 @@ class KISDomesticAdapter(KISBaseAdapter):
             "rejected_quantity": fill.rejected_quantity,
             "cancelled": fill.cancelled,
             "unread": fill.unread,
-            "order_price": order_price,
+            "order_price": known_amount(fill.order_price),
         }
 
 

@@ -11,7 +11,7 @@ from datetime import UTC, date, timedelta, tzinfo
 from typing import TYPE_CHECKING
 
 from ante.broker.exceptions import APIError, CircuitOpenError, IncompleteListError
-from ante.broker.fill_rows import SeenRow, astray, judge, read_rows
+from ante.broker.fill_rows import SeenRow, astray, read_fill, read_rows
 from ante.broker.stop_limit_watch import (
     HistoryRow,
     StopLimitWatch,
@@ -432,7 +432,7 @@ class FillReconcileScheduler:
                     self._account_id, row.chain, row.date, row.symbol, row.side
                 )
             if owner is not None:
-                answer = judge(row, owner)
+                answer = read_fill(row, owner)
                 if isinstance(answer, FillReport):
                     found.fit.append((owner, answer))
                 else:
