@@ -19,6 +19,8 @@ STOPS = ("stop", "suspend")
 KNOWN = 3
 JOIN = 0.02
 "쥠마다 줄을 설 것이 다 서기를 기다리는 실제 시간(초)."
+WRITE = 0.01
+"``SlowLock`` 의 쓰기 하나의 시간(초)."
 
 
 class Holder:
@@ -47,13 +49,57 @@ class Holder:
             await asyncio.sleep(0)
             await self.lock.acquire()
 
+    def queued(self) -> bool:
+        """누가 잠금을 기다린다."""
+        return bool(self.lock._waiters)
+
     async def stop(self) -> None:
         self.over = True
         if self.task is not None:
             await self.task
 
 
-async def _reach(desk: Desk, holder: Holder, stage: str, side: str) -> None:
+class SlowLock(asyncio.Lock):
+    """쓰기마다 느린 DB. 쓰기 잠금을 얻을 때마다 잠시 쉬고 얻은 수를 센다."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.count = 0
+
+    async def acquire(self) -> Any:
+        await super().acquire()
+        try:
+            await asyncio.sleep(WRITE)
+        except BaseException:
+            self.release()
+            raise
+        self.count += 1
+        return True
+
+
+class Writes:
+    """쓰기를 하나씩 센다. ``Holder`` 와 달리 한 번에 하나만 지나간다."""
+
+    def __init__(self, desk: Desk) -> None:
+        self.lock: Any = SlowLock()
+        desk.db._write_lock = self.lock
+
+    @property
+    def rounds(self) -> int:
+        return int(self.lock.count)
+
+    async def grab(self, *_: Any) -> None:
+        return None
+
+    def queued(self) -> bool:
+        """쓰기 하나가 돌고 있다."""
+        return bool(self.lock.locked())
+
+    async def stop(self) -> None:
+        return None
+
+
+async def _reach(desk: Desk, holder: Holder | Writes, stage: str, side: str) -> None:
     """새 주문 하나를 그 자리에 세우고 잠금을 쥔다."""
     gateway: Any = desk.gateway
     reached = asyncio.Event()
@@ -100,12 +146,15 @@ async def _reach(desk: Desk, holder: Holder, stage: str, side: str) -> None:
     if stage in ("gate", "sent"):
         await holder.grab()
     gateway._get_broker = real
-    if stage in ("tracking", "refused"):
-        await until(lambda: holder.lock._waiters, "저장이 줄을 섬")
+    recording = stage == "prepare" and hasattr(desk.tracker, "submissions")
+    if stage in ("tracking", "refused") or recording:
+        await until(holder.queued, "저장이 줄을 섬")
 
 
-async def rounds(desk: Desk, how: str, stage: str, side: str) -> list[int]:
-    """아는 주문의 취소마다 정지에서 그것이 나갈 때까지 지나간 쥠의 수."""
+async def rounds(
+    desk: Desk, how: str, stage: str, side: str, *, writes: bool = False
+) -> list[int]:
+    """아는 주문의 취소마다 그것이 나갈 때까지 지나간 쥠(``writes`` 면 쓰기)의 수."""
     if side == "sell":
         await desk.hold()
     numbers = set()
@@ -114,7 +163,8 @@ async def rounds(desk: Desk, how: str, stage: str, side: str) -> list[int]:
         record = await desk.tracker.get(order_id)
         assert record is not None
         numbers.add(record.broker_order_id)
-    holder, seen, post = Holder(desk), list[int](), desk.exchange.post
+    holder: Holder | Writes = Writes(desk) if writes else Holder(desk)
+    seen, post = list[int](), desk.exchange.post
     began = 0
 
     def logged(url: str, headers: Any, json: Any) -> Any:

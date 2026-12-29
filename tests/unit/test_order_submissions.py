@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import sqlite3
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
@@ -194,13 +195,11 @@ async def test_a_cut_at_any_wait_keeps_what_may_be_at_the_broker(
 async def test_a_fault_at_any_call_keeps_what_may_be_at_the_broker(
     made: Ends, kind: str, side: str, error: type[BaseException]
 ) -> None:
-    """끝내기의 안의 호출은 뺀다. 그 안의 실패는 저장의 실패로 따로 넣는다."""
     made.mark()
     found = [
         fault
         for name in SITUATIONS[NEW]
         for fault in await _calls(made, NEW, kind, side, name, error)
-        if "_close_submission" not in fault.where
     ]
     assert _broken(found) == []
 
@@ -401,6 +400,51 @@ async def test_a_write_that_lands_after_the_end_leaves_no_row(
     assert submissions._sending == {}
 
 
+@pytest.mark.parametrize("how", ["late", "cut"])
+async def test_a_write_that_fails_later_is_told_with_its_order(
+    made: Ends, how: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """기한을 넘기거나 끊긴 적기가 뒤에 실패해도 주문 ID와 함께 한 번 적힌다."""
+    submissions: Any = made.desk.tracker.submissions
+    event = await made.ready(NEW, "limit", "buy")
+    gate, asked, save = asyncio.Event(), asyncio.Event(), submissions._save
+
+    async def fails(_: Any) -> None:
+        asked.set()
+        await gate.wait()
+        raise sqlite3.OperationalError("disk I/O error")
+
+    async def at_once(_: float) -> None:
+        return None
+
+    submissions._save, sleep = fails, submissions._sleep
+    if how == "late":
+        submissions._sleep = at_once
+    unhandled: list[dict[str, Any]] = []
+    loop = asyncio.get_running_loop()
+    loop.set_exception_handler(lambda _, context: unhandled.append(context))
+    try:
+        going = asyncio.ensure_future(made.desk.bus.publish(event))
+        await asked.wait()
+        if how == "cut":
+            going.cancel()
+        await until(
+            lambda: any(isinstance(e, OrderFailedEvent) for e in made.events), "실패"
+        )
+        gate.set()
+        await asyncio.wait({going})
+        gc.collect()
+        await asyncio.sleep(0)
+    finally:
+        gate.set()
+        loop.set_exception_handler(None)
+        submissions._save, submissions._sleep = save, sleep
+    assert unhandled == []
+    told = [r for r in caplog.records if r.getMessage().startswith("제출을 적지 못함")]
+    assert [ORDER in r.getMessage() for r in told if r.exc_info] == [True]
+    assert submissions._sending == {}
+
+
 async def test_the_notice_of_an_unrecorded_order_says_what_was_done(
     made: Ends,
 ) -> None:
@@ -593,7 +637,7 @@ def _unnoticed(text: str) -> list[str]:
     return [x for x in text.splitlines() if not x.startswith("NotificationEvent")]
 
 
-# ── 정지의 취소는 늦지 않는다 ──
+# ── 정지의 취소의 차례와 늦음 ──
 
 ROUNDS = {
     "idle": [1, 4, 7],
@@ -603,14 +647,38 @@ ROUNDS = {
     "refused": [1, 4, 7],
     "tracking": [1, 4, 7],
 }
-"""고치기 전의 코드에서 센, 아는 주문의 취소마다 그 앞에 기다린 쓰기 잠금의 수."""
+"""고치기 전의 코드에서 센, 아는 주문의 취소마다 그 앞에 남이 쓰기 잠금을 쥔 회차."""
+WRITES = {
+    "idle": ([1, 4, 7], 0),
+    "prepare": ([4, 7, 10], 2),
+    "gate": ([4, 7, 10], 1),
+    "sent": ([4, 7, 10], 0),
+    "refused": ([2, 5, 8], 1),
+    "tracking": ([2, 5, 8], 0),
+}
+"""고치기 전의 코드에서 센 취소마다의 앞의 쓰기의 수와, 지금 느는 수."""
+MOST_WRITES = 2
+"스펙 18의 4.5절이 적은 상한."
 
 
 @pytest.mark.parametrize("how", STOPS)
 @pytest.mark.parametrize("side", SIDES)
 @pytest.mark.parametrize("stage", STAGES)
-async def test_a_stop_cancels_the_known_orders_no_later_than_before(
+async def test_a_stop_waits_for_no_more_turns_of_another_writer(
     desk: Desk, how: str, stage: str, side: str
 ) -> None:
-    """새 주문이 어느 자리에 있을 때 정지가 와도, DB가 느려도 같다."""
+    """남이 잠금을 오래 쥐는 DB에서 회차가 같다. 한 회차에 쓰기 여럿이 지난다."""
     assert await rounds(desk, how, stage, side) == ROUNDS[stage]
+
+
+@pytest.mark.parametrize("how", STOPS)
+@pytest.mark.parametrize("side", SIDES)
+@pytest.mark.parametrize("stage", STAGES)
+async def test_a_stop_waits_for_at_most_two_more_writes(
+    desk: Desk, how: str, stage: str, side: str
+) -> None:
+    """쓰기마다 느린 DB에서는 적기와 지움만큼 늦다. 보내기 앞과 거부의 자리뿐이다."""
+    before, more = WRITES[stage]
+    now = await rounds(desk, how, stage, side, writes=True)
+    assert now == [count + more for count in before]
+    assert max(n - b for n, b in zip(now, before, strict=True)) <= MOST_WRITES

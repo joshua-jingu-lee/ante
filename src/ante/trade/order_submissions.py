@@ -76,14 +76,14 @@ class _Sending:
     """보내는 중인 제출. ``over`` 면 끝났고 행을 지우는 일만 남았다."""
 
     submission: Submission
-    write: asyncio.Task[None]
+    write: asyncio.Task[bool]
     over: bool = False
 
     @property
     def written(self) -> bool:
         """적기가 커밋까지 끝났는가."""
         write = self.write
-        return write.done() and not write.cancelled() and write.exception() is None
+        return write.done() and not write.cancelled() and write.result()
 
 
 class OrderSubmissions:
@@ -109,19 +109,17 @@ class OrderSubmissions:
 
         돌아온 뒤에도, 취소된 뒤에도 ``close`` 를 불러 끝내야 한다.
         """
-        write = asyncio.create_task(self._save(submission))
-        self._sending[submission.order_id] = sending = _Sending(submission, write)
+        order_id = submission.order_id
+        saving = self._tried("제출을 적지 못함", self._save(submission), [order_id])
+        write = asyncio.create_task(saving)
+        self._sending[order_id] = sending = _Sending(submission, write)
         limit = asyncio.ensure_future(self._sleep(RECORD_LIMIT))
         try:
             await asyncio.wait({write, limit}, return_when=asyncio.FIRST_COMPLETED)
         finally:
             limit.cancel()
-        if not sending.written:
-            logger.error(
-                "보내기 전에 제출을 적지 못함: order=%s",
-                submission.order_id,
-                exc_info=write.exception() if write.done() else None,
-            )
+        if not write.done():
+            logger.error("제출의 적기가 기한을 넘김: order=%s", order_id)
         return sending.written
 
     async def _save(self, submission: Submission) -> None:
