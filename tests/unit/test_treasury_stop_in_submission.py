@@ -241,6 +241,7 @@ PLACES = ["reserving", "approved", "connecting", "response", "recording"]
 async def test_a_stop_keeps_the_reservation_of_a_buy_in_submission(
     rig: StopRig, place: str
 ) -> None:
+    """게이트웨이에서 기다리던 매수는 정지 뒤에 나가지 않고 실패가 푼다(#2998)."""
     await rig.running(BuyOnFill)
     order_id = await rig.buying(place)
     assert rig.pending() == ([order_id] if place in {"response", "recording"} else [])
@@ -249,6 +250,10 @@ async def test_a_stop_keeps_the_reservation_of_a_buy_in_submission(
     await rig.settled({order_id: RESERVED}, saved=place != "reserving")
     assert await rig.released() == []
     await rig.let_go()
+    if place == "connecting":
+        assert (await rig.left(), rig.broker.placed) == ([], [])
+        await rig.settled({})
+        return
     assert await rig.left() == [order_id]
     await rig.settled({order_id: RESERVED})
 

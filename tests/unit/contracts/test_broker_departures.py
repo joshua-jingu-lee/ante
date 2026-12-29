@@ -330,7 +330,7 @@ def test_control_a_new_registration_is_caught() -> None:
 def test_control_a_wait_after_the_question_is_caught(kind: str) -> None:
     source = _sources()[_GATEWAY]
     (line,) = (
-        x for x in source.splitlines() if "_ask_bot_gate(" in x and f'"{kind}")' in x
+        x for x in source.splitlines() if "_ask_bot_gate(" in x and f'"{kind}"' in x
     )
     indent = line[: len(line) - len(line.lstrip())]
     slow = _changed(_GATEWAY, line, f"{line}\n{indent}await asyncio.sleep(0)")
