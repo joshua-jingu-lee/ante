@@ -281,6 +281,7 @@ class Ends:
         )
         for name in tables:
             await desk.db.execute(f"DELETE FROM {name}")
+        await self._tracker._warm_open_cache()
         self._tracker.submissions._sending.clear()
 
     def approved(self, kind: str, side: str) -> OrderApprovedEvent:

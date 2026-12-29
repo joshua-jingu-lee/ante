@@ -36,6 +36,7 @@ from tests.unit._ending_rig import (
 )
 from tests.unit._stop_limit_rig import LIMIT, STOP, UNKNOWN, Desk, desk, hands, signal
 from tests.unit._submission_cells import FIRST_NUMBER, cells
+from tests.unit._submission_rounds import STAGES, STOPS, rounds
 from tests.unit.test_gateway_endings import Fault, _calls, _waits
 
 __all__ = ["desk", "hands"]
@@ -517,3 +518,26 @@ async def test_only_the_named_cells_differ_from_before(made: Ends) -> None:
 def _unnoticed(text: str) -> list[str]:
     """알림을 뺀 글."""
     return [x for x in text.splitlines() if not x.startswith("NotificationEvent")]
+
+
+# ── 정지의 취소는 늦지 않는다 ──
+
+ROUNDS = {
+    "idle": [1, 4, 7],
+    "prepare": [3, 6, 9],
+    "gate": [3, 6, 9],
+    "sent": [3, 6, 9],
+    "refused": [1, 4, 7],
+    "tracking": [1, 4, 7],
+}
+"""고치기 전의 코드에서 센, 아는 주문의 취소마다 그 앞에 기다린 쓰기 잠금의 수."""
+
+
+@pytest.mark.parametrize("how", STOPS)
+@pytest.mark.parametrize("side", SIDES)
+@pytest.mark.parametrize("stage", STAGES)
+async def test_a_stop_cancels_the_known_orders_no_later_than_before(
+    desk: Desk, how: str, stage: str, side: str
+) -> None:
+    """새 주문이 어느 자리에 있을 때 정지가 와도, DB가 느려도 같다."""
+    assert await rounds(desk, how, stage, side) == ROUNDS[stage]

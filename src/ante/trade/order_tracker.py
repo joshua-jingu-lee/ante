@@ -468,7 +468,8 @@ class OrderTracker:
     ) -> None:
         """``OrderSubmittedEvent`` 로 추적 주문 seed.
 
-        order_id PK 재제출(중복 이벤트)은 무시한다 (``ON CONFLICT DO NOTHING``).
+        order_id PK 재제출(중복 이벤트)은 무시한다. 열린 주문이면 쓰기 잠금도 기다리지
+        않는다 — 끊긴 제출의 기록을 마치는 길이 정지의 취소를 늦추지 않게 한다.
         같은 ``(account_id, broker_order_id, submitted_date)`` UNIQUE 충돌도
         저장하지 않고, 다른 주문이면 오류 로그를 남긴다. 제출 기록은 같은
         트랜잭션에서 지우고, 저장하지 못한 다른 주문이면 번호를 채워 남긴다.
@@ -476,6 +477,8 @@ class OrderTracker:
         **외부 ``Database.transaction()`` 안에서 호출 금지(자체 commit 소유)**.
         """
         validated = require_account_id(account_id, context="order_tracker.open")
+        if (validated, bot_id, order_id) in self._open_cache:
+            return
 
         async def write() -> tuple[int | None, bool]:
             inserted = await self._db.execute_fetch_one(

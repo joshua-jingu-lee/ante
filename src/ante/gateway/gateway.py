@@ -96,7 +96,8 @@ class _Submit:
 
     ``told`` 는 그 호출이 끝을 알리려고 낸 이벤트다. ``handed`` 는 증권사에 넘겼고
     ``answered`` 는 증권사가 답했다는 표지다. ``refused`` 는 증권사의 분명한 거부이고
-    ``number`` 는 받은 주문번호, ``recorded`` 는 보내기 전에 적었다는 표지다.
+    ``number`` 는 받은 주문번호, ``recorded`` 는 보내기 전에 적었다는 표지, ``closing``
+    은 제출의 기록을 끝내는 태스크다.
     """
 
     bot_id: str
@@ -107,6 +108,7 @@ class _Submit:
     refused: bool = False
     number: str | None = None
     recorded: bool = False
+    closing: asyncio.Task[None] | None = None
 
     @property
     def alive(self) -> bool:
@@ -627,18 +629,20 @@ class APIGateway:
                 return await self._order_tracker.record_submission(event) is True
         return False
 
-    async def _close_submission(
-        self, event: OrderApprovedEvent, submit: _Submit
-    ) -> None:
-        """적은 제출을 지우거나 남기고, 적지 못한 채 보낸 주문을 알린다."""
+    def _start_closing(self, event: OrderApprovedEvent, submit: _Submit) -> None:
+        """제출의 기록의 지움이나 남김을 한 번 띄운다. 주문의 끝이 기다리지 않는다."""
+        if submit.closing is None and self._order_tracker is not None:
+            submit.closing = asyncio.create_task(
+                self._order_tracker.submissions.close(
+                    event.order_id, alive=submit.alive, number=submit.number
+                )
+            )
+
+    async def _finish_closing(self, event: OrderApprovedEvent, submit: _Submit) -> None:
+        """띄운 것을 끝까지 기다리고, 적지 못한 채 보낸 주문을 알린다."""
         try:
-            with _logging_failure("제출의 기록을 끝내지 못함", event.order_id):
-                if self._order_tracker is not None:
-                    await run_to_end(
-                        self._order_tracker.submissions.close(
-                            event.order_id, alive=submit.alive, number=submit.number
-                        )
-                    )
+            if submit.closing is not None:
+                await run_to_end(asyncio.wait({submit.closing}))
         finally:
             if submit.handed and not submit.recorded:
                 await self._tell_unrecorded(event)
@@ -866,13 +870,17 @@ class APIGateway:
         self, event: OrderApprovedEvent, ending: Ending, error: BaseException
     ) -> None:
         """끝 없이 나온 새 주문을 끝낸다 — 증권사에 넘겼으면 접수 여부 미상이다."""
-        handed = ending.work is not None and ending.work.handed
+        submit = ending.work or _Submit(event.bot_id, event.order_id)
+        handed = submit.handed
         reason, lane = str(error), "unforeseen"
         if isinstance(error, asyncio.CancelledError):
             lane = "cut"
             reason = _SUBMIT_CANCELLED_REASON if handed else _UNSENT_CANCELLED_REASON
         code = ORDER_OUTCOME_UNKNOWN if handed else _error_code(error)
-        await self._fail_order(event, ending, code, reason, lane=lane)
+        try:
+            await self._fail_order(event, ending, code, reason, lane=lane)
+        finally:
+            await self._finish_closing(event, submit)
 
     @always_ends(OrderApprovedEvent, _refuse_order)
     async def _on_order_approved(
@@ -953,12 +961,15 @@ class APIGateway:
                 await self._check_tracked(submitted)
             except Exception as e:
                 submit.refused = not submit.answered and _clearly_refused(e)
+                self._start_closing(event, submit)
                 _drop_refused(ledger, e)
                 _log_failure("주문 제출 실패", event.order_id, e)
                 code = ORDER_OUTCOME_UNKNOWN if submit.answered else _error_code(e)
                 await self._fail_order(event, ending, code, str(e))
             finally:
-                await self._close_submission(event, submit)
+                self._start_closing(event, submit)
+                if ending.over:
+                    await self._finish_closing(event, submit)
 
     async def _publish_submitted(
         self, submitted: OrderSubmittedEvent, ending: Ending

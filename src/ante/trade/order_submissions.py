@@ -168,12 +168,10 @@ class OrderSubmissions:
         order_id = sending.submission.order_id
         await self.landed(order_id)
         if number is not None or not sending.written:
-            try:
-                await self._save(replace(sending.submission, broker_order_id=number))
-            except Exception:
-                logger.exception(
-                    "증권사에 있을 수 있는 주문을 적지 못함: order=%s", order_id
-                )
+            left = replace(sending.submission, broker_order_id=number)
+            await self._tried(
+                "증권사에 있을 수 있는 주문을 적지 못함", self._save(left), [order_id]
+            )
         self._sending.pop(order_id, None)
 
     async def _sweep(self) -> None:
@@ -183,17 +181,24 @@ class OrderSubmissions:
             return
         for order_id in over:
             await self.landed(order_id)
+        dropping = self._db.execute(
+            """DELETE FROM order_submissions
+                WHERE order_id IN (SELECT value FROM json_each(?))""",
+            (json.dumps(over),),
+        )
+        if await self._tried("끝난 제출의 행을 지우지 못함", dropping, over):
+            for order_id in over:
+                self._sending.pop(order_id, None)
+
+    @staticmethod
+    async def _tried(what: str, saving: Awaitable[None], orders: list[str]) -> bool:
+        """저장하고 참을 준다. 실패하면 오류 로그를 남기고 거짓이다."""
         try:
-            await self._db.execute(
-                """DELETE FROM order_submissions
-                    WHERE order_id IN (SELECT value FROM json_each(?))""",
-                (json.dumps(over),),
-            )
+            await saving
         except Exception:
-            logger.exception("끝난 제출의 행을 지우지 못함: orders=%s", over)
-            return
-        for order_id in over:
-            self._sending.pop(order_id, None)
+            logger.exception("%s: orders=%s", what, orders)
+            return False
+        return True
 
     async def unknown(self) -> list[Submission]:
         """접수 여부를 모르는 주문. 보내는 중인 것과 ``absent_at`` 이 있는 것은 뺀다."""

@@ -1,4 +1,4 @@
-"""모든 e2e 시나리오에 붙는 공통 판정: 데몬의 로그, 자금과 원장의 등식 아홉.
+"""모든 e2e 시나리오에 붙는 공통 판정: 데몬의 로그, 자금과 원장의 등식 열.
 
 ``DaemonHarness.cleanup``이 프로세스가 모두 끝난 뒤에 부르고, ``daemon`` fixture가
 발견으로 실패시킨다. 로그의 형식의 정본은 ``ante.core.log.setup``이다. CI의 로그는
@@ -328,6 +328,8 @@ _OPEN_STATUS_SQL = ", ".join(f"'{s}'" for s in OPEN_ORDER_STATUSES)
 # 끝났고 표시만 남은 것이다. 취소, 만료, 실패, 거부로 끝난 뒤(같은 초를 포함해) 기록된
 # 체결은 예약이 이미 풀렸을 수 있어 뺀다. 전량 체결의 종결 시각은 체결과 함께 적히므로
 # 빼지 않는다.
+# R10은 증권사로 보냈는데 끝을 모르는 새 주문이다. 끝난 주문의 행은 지워지므로
+# 깨끗이 멈춘 뒤에 남은 행은 모두 어긋남이다(#2998).
 # 알려진 한계: 예약을 다 쓰고도 더 체결된 시장가 매수의 뒤 체결은 어긋남으로 나온다.
 LEDGER_QUERIES: dict[str, str] = {
     "R1": """
@@ -447,6 +449,10 @@ LEDGER_QUERIES: dict[str, str] = {
                        ('cancelled', 'expired', 'failed', 'rejected')
                    AND f.created_at >= o.terminal_at)
     """,
+    "R10": """
+        SELECT account_id || '/' || bot_id || '/' || order_id, '모름', '끝남'
+        FROM order_submissions WHERE absent_at IS NULL
+    """,
 }
 
 
@@ -479,7 +485,7 @@ def read_gaps(db_path: Path) -> tuple[list[Gap], list[Finding]]:
 def judge_ledger(
     db_path: Path, expectations: Sequence[GapExpectation] = ()
 ) -> list[Finding]:
-    """등식 아홉을 확인한다. 읽지 못하면 건너뛰지 않고 그것도 발견이다."""
+    """등식 열을 확인한다. 읽지 못하면 건너뛰지 않고 그것도 발견이다."""
     gaps, findings = read_gaps(db_path)
     used: set[int] = set()
     for gap in gaps:
