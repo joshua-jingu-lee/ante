@@ -283,6 +283,7 @@ class Treasury:
         self._synced_prices: dict[str, tuple[float, float]] = {}
         self._own_prices: dict[str, float] = {}
         self._sync_coverage: tuple[float, datetime, frozenset[str]] | None = None
+        self._outside: tuple[PositionHistory, list[tuple[str, float]]] | None = None
         self._whole_sync: _WholeSync | None = None
         self._overdue_told = NoticeInterval()
         self._overdue_notified = False
@@ -1983,7 +1984,7 @@ class Treasury:
         항목마다 고른다. 그 동기화가 없거나 진입에서 동기화의 기한이 지났거나 값이
         유한하지 않으면 까닭을 채운다. 가상은 요약의 값 그대로다.
         """
-        external = self._external_eval_amount
+        external = self._external_eval_now()
         exposure = self._eval_amount - external
         total = self._total_evaluation
         if not self._is_live():
@@ -2006,6 +2007,16 @@ class Treasury:
             return ExposureInputs(exposure, total, "balance amounts are not finite")
         return ExposureInputs(
             max(exposure, paired), min((t for t in totals if t > 0), default=total)
+        )
+
+    def _external_eval_now(self) -> float:
+        """동기화가 적은 외부 평가액에서 지금 장부에 있는 종목의 몫을 뺀 값."""
+        if self._outside is None:
+            return self._external_eval_amount
+        ledger, rows = self._outside
+        held = ledger.held_symbols_sync(self._account_id)
+        return self._external_eval_amount - sum(
+            value for symbol, value in rows if symbol in held and value > 0
         )
 
     def get_synced_price(self, symbol: str) -> tuple[float | None, str | None]:
@@ -2095,6 +2106,7 @@ class Treasury:
 
         external_purchase = 0.0
         external_eval = 0.0
+        outside: list[tuple[str, float]] = []
         own_purchase = 0.0
         own_eval = 0.0
         for pos in broker_positions:
@@ -2105,6 +2117,7 @@ class Treasury:
             if pos["symbol"] not in internal_symbols:
                 external_purchase += row_purchase
                 external_eval += row_eval
+                outside += [(pos["symbol"], row_eval)]
             else:
                 own_purchase += row_purchase
                 own_eval += row_eval
@@ -2117,6 +2130,7 @@ class Treasury:
             own_eval += price * held.quantity
 
         self._external_purchase_amount = external_purchase
+        self._outside = (position_history, outside)
         self._external_eval_amount = external_eval
         self._whole_sync = (
             *entered,

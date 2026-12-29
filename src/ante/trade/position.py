@@ -125,6 +125,15 @@ class PositionHistory:
             )
         return positions
 
+    def held_symbols_sync(self, account_id: str) -> set[str]:
+        """그 계좌의 봇들이 지금 가진 종목의 동기 조회 (인메모리 캐시)."""
+        return {
+            symbol
+            for (owner, _), held in self._position_cache.items()
+            if owner == account_id
+            for symbol in held
+        }
+
     async def on_trade(self, record: TradeRecord) -> None:
         """체결 기록을 반영하여 포지션 상태 갱신."""
         if record.status != TradeStatus.FILLED:
