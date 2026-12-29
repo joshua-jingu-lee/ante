@@ -978,7 +978,7 @@ class APIGateway:
                 self._start_closing(event, submit)
                 _drop_refused(ledger, e)
                 _log_failure("주문 제출 실패", event.order_id, e)
-                code = ORDER_OUTCOME_UNKNOWN if submit.answered else _error_code(e)
+                code = ORDER_OUTCOME_UNKNOWN if submit.alive else _error_code(e)
                 await self._fail_order(event, ending, code, str(e))
             finally:
                 self._start_closing(event, submit)

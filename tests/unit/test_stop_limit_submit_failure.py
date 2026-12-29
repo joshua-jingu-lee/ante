@@ -117,7 +117,7 @@ async def _deleting(made: Chain) -> None:
 
 
 async def _broken(made: Chain) -> None:
-    made.broker.error = RuntimeError("제출의 가짜 실패")
+    made.broker.error = BrokerError("제출의 가짜 실패")
 
 
 def _submit(error: Exception) -> Callable[[Chain], Any]:
@@ -139,7 +139,11 @@ async def _not_ready(made: Chain) -> None:
 
 
 CAUSES = {
-    "raises": (_broken, "", TITLE),
+    "raises": (
+        _submit(RuntimeError("알지 못하는 예외")),
+        ORDER_OUTCOME_UNKNOWN,
+        UNKNOWN,
+    ),
     "suspended": (_suspended, "account_suspended", BLOCKED),
     "unreadable": (_unreadable, "account_status_unavailable", BLOCKED),
     "deleting": (_deleting, "bot_deleted", DELETED),
