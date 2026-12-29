@@ -360,7 +360,7 @@ def asked_before_the_write(sources: _Sources) -> list[str]:
         for _, node in _nodes({WRITE[0]: sources[WRITE[0]]})
         if isinstance(node, ast.AsyncFunctionDef) and node.name == "correct_position"
     )
-    [at] = [n for n, s in enumerate(body) if "force_update" in ast.unparse(s)]
+    [at] = [n for n, s in enumerate(body) if "force_update(" in ast.unparse(s)]
     return [ast.unparse(s).split("(")[0] for s in body[at - 1 : at + 1]]
 
 

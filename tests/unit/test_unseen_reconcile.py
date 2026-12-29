@@ -282,3 +282,67 @@ async def test_a_nameless_fill_of_the_adapter_names_its_symbol(hands: Hands) -> 
         with pytest.raises(IncompleteListError) as caught:
             await ready.desk.broker.get_order_history()
         assert caught.value.nameless == {SYMBOL}
+
+
+async def test_a_nameless_fill_seen_before_stays_through_a_cut_list_without_it(
+    hands: Hands,
+) -> None:
+    """앞의 폴에서 본 번호 없는 체결은 다음의 끊긴 목록에 없어도 남는다."""
+    ready = await bench(hands)
+    first = await ready.order("buy", symbol=NEW)
+    row = ready.exchange.orders[first].row
+    row.update(odno="", tot_ccld_qty="4", tot_ccld_amt="4000", pdno=SYMBOL)
+    await ready.poll()
+    ready.exchange.hidden = {first}
+    other = await ready.order("buy", symbol="111119")
+    ready.exchange.orders[other].row.update(
+        odno="", tot_ccld_qty="1", tot_ccld_amt="1000"
+    )
+    await ready.poll(cut=NO_KEYS)
+    tracker = ready.desk.tracker
+    for symbol in (SYMBOL, "111119"):
+        assert await tracker.fill_doubt(ACCOUNT, symbol) is FillDoubt.NAMELESS
+
+
+@pytest.mark.parametrize("shape", [WHOLE, NO_KEYS])
+async def test_the_first_reconcile_after_a_boot_still_says_why_it_rests(
+    hands: Hands, shape: str
+) -> None:
+    """외부 매수를 미루는 첫 대사도 까닭으로 쉰 종목의 이벤트는 낸다."""
+    ready = await _booted(hands, "buy")
+    ready.exchange.positions = {SYMBOL: 20.0}
+    ready.exchange.hidden = set()
+    told = await ready.reconcile(shape, skip_external_buy=True)
+    (event,) = [e for e in told if isinstance(e, PositionMismatchEvent)]
+    assert (event.symbol, event.reason) == (SYMBOL, FillDoubt.UNSEEN)
+
+
+@pytest.mark.parametrize("why", ["rest", "buy"])
+async def test_limit_a_sell_that_empties_the_book_meanwhile_leaves_it_empty(
+    hands: Hands, why: str
+) -> None:
+    """고치지 않는 동안 자기 매도로 장부가 0이 되면 미귀속 보유로 남는다."""
+    ready = await bench(hands)
+    await ready.put(5.0)
+    ready.exchange.positions = {SYMBOL: 8.0}
+    if why == "rest":
+        reason = await ready.order("buy")
+        ready.exchange.fill(1.0, odno=reason)
+        ready.exchange.orders[reason].row["odno"] = ""
+        await ready.poll()
+    else:
+        reason = await ready.order("buy")
+    await ready.reconcile(WHOLE)
+    assert (await ready.book())[0] == 5.0
+    sold = await ready.order("sell")
+    ready.exchange.fill(5.0, odno=sold)
+    await ready.poll()
+    assert (await ready.book())[0] == 0.0
+    ready.exchange.positions = {SYMBOL: 3.0}
+    ready.exchange.orders[reason].row.update(odno=reason, tot_ccld_qty="0")
+    await ready.desk.tracker.mark_terminal(reason, "cancelled")
+    await ready.poll()
+    for _ in range(2):
+        told = await ready.reconcile(WHOLE)
+        assert "미귀속 보유" in str(told)
+        assert (await ready.book())[0] == 0.0
