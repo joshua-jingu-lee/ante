@@ -165,8 +165,7 @@ class RecordFillResult:
     Attributes:
         delta: 적용된 증분(``new_cumulative - 이전 recorded``). no-op이면 0.
         confirmed_cumulative: **CAS ``RETURNING recorded_filled_qty`` 로 확정된**
-            누적 체결량. ``delta>0`` 일 때 advance 된 확정값(= new_cumulative)을
-            담고, no-op(``delta<=0``)이면 직전 recorded 값을 그대로 반영한다.
+            누적 체결량(= new_cumulative). no-op이면 직전 recorded 값이다.
         new_status: advance 후 확정된 주문 상태(``filled``·``partially_filled``,
             종결된 행이면 유지한 그 상태). no-op 이면 직전 status 다.
         price: 그 체결분의 단가. no-op 이면 0이다.
