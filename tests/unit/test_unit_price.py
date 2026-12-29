@@ -277,6 +277,27 @@ async def test_an_ordered_price_is_made_up_by_the_next_fill(tmp_path: Path) -> N
             assert near(fills[2][1], 2000.0 * unit - limit)
 
 
+async def test_a_whole_row_below_what_was_booked_is_ordered_again(
+    tmp_path: Path,
+) -> None:
+    """B. 주문가로 적은 금액이 증권사의 누적 금액 이상이면 온전한 관측도 주문가다.
+
+    금액을 모르는 4주 뒤에 5주 4623과 8주 7923이 온다. 끝의 체결분이 차이를 메운다.
+    """
+    async with ledger(tmp_path / "again.db") as db:
+        till = Till(db, HOME, "again-1")
+        await till.place(BUY, "limit", 8)
+        till.at.show(BUY, 8, 4, 0.0)["tot_ccld_amt"] = ""
+        await till.poll()
+        for filled, amount in ((5, 4623.0), (8, 7923.0)):
+            till.at.show(BUY, 8, filled, amount)
+            await till.poll()
+            assert till.tracker.held_fills(till.account) == []
+        fills = await till.fills()
+        assert fills == [[4.0, 1200.0], [1.0, 1200.0], [3.0, 641.0]]
+        assert total(fills) == 7923.0
+
+
 @pytest.mark.parametrize("kind", ["limit", "stop_limit"])
 async def test_an_amount_that_did_not_grow_is_booked_at_the_order_price(
     hands: Hands, tmp_path: Path, kind: str

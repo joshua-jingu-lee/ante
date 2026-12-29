@@ -221,3 +221,23 @@ async def test_a_number_not_attached_yet_has_nothing_before(two: Any) -> None:
         await order.poll()
         assert await order.fills() == [(2.0, 1000.0), (3.0, 600.0)]
         assert (order.told(TOLD), order.held) == (0, 0)
+
+
+@pytest.mark.parametrize("came", [1900.0, 980.0])
+async def test_a_changed_amount_waits_for_its_own_number(two: Any, came: float) -> None:
+    """E와 G. 옛 번호의 금액만 뒤에 1960이 된 것은 새 번호의 체결분에 들지 않는다."""
+    async with two() as at:
+        await at.submit()
+        order = Two(at)
+        await order.modify(8)
+        order.show(OLD, 2, came)
+        await order.poll()
+        order.show(OLD, 2, 1960)
+        order.show(NEW, 1, 980)
+        await order.poll()
+        order.show(NEW, 8, 7840)
+        await order.poll()
+        fills = await order.fills()
+        assert fills == [(2.0, came / 2), (1.0, 980.0), (7.0, 980.0)]
+        assert (await at.record()).status == "filled"
+        assert sum(q * p for q, p in fills) == came + 7840
