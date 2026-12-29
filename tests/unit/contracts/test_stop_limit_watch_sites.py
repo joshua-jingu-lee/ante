@@ -192,6 +192,7 @@ def test_the_watch_only_reads() -> None:
         "self._eventbus.publish",
     }
     assert imported(_sources(), WATCH) == {
+        "ante.broker.submission_match",
         "ante.core.fill_report",
         "ante.eventbus.events",
     }

@@ -426,6 +426,9 @@ class MockBrokerAdapter(BrokerAdapter):
                     if order.status == "rejected"
                     else 0.0,
                     "cancelled": order.status == "cancelled",
+                    "order_price": None
+                    if order.order_type == "market"
+                    else order.price,
                 }
             )
         return results
