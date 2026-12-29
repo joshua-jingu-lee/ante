@@ -66,7 +66,7 @@ position-derived fallback(§11)은 **buy-only**(§11/§11.3 명시 한정)이고
 실시간 체결/미체결 주의사항(attention_23) + #2314 근본원인 조사.
 
 ```
-OrderApproved → submit_order → place_order(broker_order_id)
+OrderApproved → 제출 기록(§4.5) → place_order(broker_order_id)
   → OrderSubmittedEvent → OrderTracker.open(order_id, broker_order_id, …)
 
 백스톱   : FillReconcileScheduler (open·감시 대상 있을 때만,  → FillApplier.apply_cumulative(
@@ -183,6 +183,29 @@ paper·live 간 / 영업일 재사용으로 충돌할 수 있다. 따라서:
   이긴다). 체결 반영은 종결된 행을 열린 상태로 되돌리지 않는다.
 - `terminal_at`·`last_polled_at`은 `ante.core.clock`의 UTC 시각을
   `YYYY-MM-DD HH:MM:SS`로 쓴다.
+
+### 4.5 제출 기록 (#2998)
+
+증권사로 나가는 새 주문은 보내기 전에 [`order_submissions`](../../architecture/generated/db-schema.md#order_submissions)에
+한 행을 적는다. **행이 있다는 것이 「증권사에 나갔을 수 있고 끝을 모른다」는 뜻이다.** 상태의 칸은 없다.
+지금 보내는 중인 주문은 메모리로 가른다. 가상 계좌의 주문은 적지 않는다. 남은 행을 증권사의 체결 내역과
+대조하는 것은 #3945가 정한다.
+
+차례는 한도의 대기, 어댑터의 획득, 적기, 계좌 관문, 봇의 관문, 보내기다. 두 관문은 적기의 뒤에 묻는다.
+
+| 끝 | 행 |
+|---|---|
+| 접수의 응답과 주문번호 | 추적 기록을 적는 트랜잭션에서 지운다 |
+| 접수됐는데 추적 기록을 만들지 못함 | 받은 번호를 채워 남긴다 |
+| 증권사의 분명한 거부(접수 여부 미상이 아닌 `BrokerError`), 관문의 거부, 보내기 전의 취소 | 지운다 |
+| 그 밖의 모두(접수 여부 미상, 보내는 중의 취소, 알지 못하는 예외, 서버의 멈춤) | 남는다 |
+
+- 적기가 실패하거나 2초 안에 끝나지 않으면 적지 못한 것이다. 매수는 내지 않고 매도는 낸다. 기한을 넘긴
+  쓰기는 끊지 않고, 뒤의 지움이 그 쓰기를 기다린다.
+- 지우지 못한 행은 메모리에 남겨 다음 새 주문의 끝에서 다시 지운다.
+- 알려진 한계: 적지 못한 매도는 보내는 동안 이 기록에 없다. 응답까지 잃으면 한 번 더 적는다.
+- 알려진 한계: 적은 뒤 보내기 전에 서버가 멈추면 나가지 않은 주문의 행이 남는다. 지우지 못한 채 서버를 다시
+  띄우거나, 어댑터가 요청을 내기 전에 감싸지 않은 예외를 올려도 그렇다.
 
 ## 5. FillApplier — 단일 멱등 choke point
 

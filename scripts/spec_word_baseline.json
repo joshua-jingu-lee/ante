@@ -1,12 +1,12 @@
 {
   "README.md": 320,
   "account": 11711,
-  "api-gateway": 2539,
+  "api-gateway": 2612,
   "approval": 5489,
   "audit": 1009,
   "backtest": 1517,
-  "bot": 9943,
-  "broker-adapter": 26940,
+  "bot": 9937,
+  "broker-adapter": 27216,
   "cli": 9481,
   "config": 2772,
   "contracts": 8496,
@@ -18,10 +18,10 @@
   "ipc": 3434,
   "logging": 2736,
   "member": 4087,
-  "notification": 3459,
+  "notification": 3491,
   "report-store": 389,
   "rule-engine": 6920,
   "strategy": 7317,
   "trade": 6509,
-  "treasury": 7120
+  "treasury": 7133
 }
