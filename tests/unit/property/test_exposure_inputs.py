@@ -11,13 +11,16 @@ from __future__ import annotations
 
 import asyncio
 import math
+from contextlib import nullcontext
 from datetime import UTC
 from typing import Any
 
+import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
 from ante.account.models import TradingMode
+from ante.broker.exceptions import IncompleteListError
 from ante.core import clock
 from ante.rule.base import RuleContext, RuleResult
 from ante.rule.global_rules import TotalExposureLimitRule
@@ -131,8 +134,11 @@ class _Broker:
 
     purchasable_probe_symbol = "A"
 
-    def __init__(self, rows: Rows, eval_amount: float, total: float) -> None:
+    def __init__(
+        self, rows: Rows, eval_amount: float, total: float, *, cut: bool
+    ) -> None:
         self.rows, self.eval_amount, self.total = rows, eval_amount, total
+        self.cut = cut
 
     async def get_account_balance(self) -> dict[str, float]:
         return {
@@ -145,10 +151,13 @@ class _Broker:
         return {}
 
     async def get_positions(self) -> list[dict[str, Any]]:
-        return [
+        received = [
             {"symbol": symbol, "quantity": 1.0, "avg_price": 1.0, "eval_amount": value}
             for symbol, value in self.rows
         ]
+        if self.cut:
+            raise IncompleteListError("cut", query="q", received=received)
+        return received
 
 
 class _Bus:
@@ -156,7 +165,7 @@ class _Bus:
         """받고 버린다."""
 
 
-def _ledger(held: Holders) -> PositionHistory:
+def _ledger(held: Holders, quantity: float) -> PositionHistory:
     made: Any = PositionHistory(None)  # type: ignore[arg-type]
 
     async def stored(*, account_id: str) -> list[Any]:
@@ -168,18 +177,18 @@ def _ledger(held: Holders) -> PositionHistory:
         ]
 
     made.get_all_positions = stored
-    _hold(made, held)
+    _hold(made, held, quantity)
     return made  # type: ignore[no-any-return]
 
 
-def _hold(ledger: PositionHistory, held: Holders) -> None:
+def _hold(ledger: PositionHistory, held: Holders, quantity: float) -> None:
     ledger._position_cache.clear()
     for account, bot, symbol in held:
-        ledger._update_cache(bot, symbol, 1.0, 1.0, account_id=account)
+        ledger._update_cache(bot, symbol, quantity, 1.0, account_id=account)
 
 
 async def _synced(ledger: PositionHistory, broker: Any, later: float) -> Any:
-    """온전한 동기화 뒤에 합계만 ``later`` 로 바뀐 실전 계좌의 자금."""
+    """보유까지 받은 동기화 뒤에 합계만 ``later`` 로 바뀐 실전 계좌의 자금."""
     made: Any = Treasury(
         None,  # type: ignore[arg-type]
         _Bus(),  # type: ignore[arg-type]
@@ -192,7 +201,8 @@ async def _synced(ledger: PositionHistory, broker: Any, later: float) -> Any:
 
     made._save_state = saved
     made._sync_interval_seconds = 300
-    await made._do_sync(broker, ledger)
+    with pytest.raises(IncompleteListError) if broker.cut else nullcontext():
+        await made._do_sync(broker, ledger)
     made._eval_amount = later
     return made
 
@@ -211,11 +221,19 @@ def _exposure_before(treasury: Any) -> float:
     eval_amount=_AMOUNTS,
     later=_AMOUNTS,
     total=_TOTALS,
+    quantity=st.sampled_from([0.5, 1.0, 7.0]),
+    cut=st.booleans(),
 )
-@example([("A", 4.0), ("B", 3.0)], set(), {(ACCOUNT, "b1", "A")}, 7.0, 7.0, 9.0)
-@example([("A", 4.0), ("A", 3.0)], set(), {(ACCOUNT, "b1", "A")}, 7.0, 9.0, 9.0)
-@example([("A", 4.0)], set(), {(OTHER, "b1", "A")}, 4.0, 4.0, 9.0)
-@example([("A", -5.0)], set(), {(ACCOUNT, "b1", "A")}, 4.0, 4.0, 9.0)
+@example([("A", 4.0)], set(), {(ACCOUNT, "b1", "A")}, 7.0, 7.0, 9.0, 0.5, False)
+@example([("A", 4.0)], set(), {(ACCOUNT, "b1", "A")}, 7.0, 7.0, 9.0, 1.0, True)
+@example(
+    [("A", 4.0), ("B", 3.0)], set(), {(ACCOUNT, "b1", "A")}, 7.0, 7.0, 9.0, 1.0, False
+)
+@example(
+    [("A", 4.0), ("A", 3.0)], set(), {(ACCOUNT, "b1", "A")}, 7.0, 9.0, 9.0, 1.0, False
+)
+@example([("A", 4.0)], set(), {(OTHER, "b1", "A")}, 4.0, 4.0, 9.0, 1.0, False)
+@example([("A", -5.0)], set(), {(ACCOUNT, "b1", "A")}, 4.0, 4.0, 9.0, 1.0, False)
 def test_the_exposure_is_never_below_the_count_of_the_last_sync(
     rows: Rows,
     known: Holders,
@@ -223,12 +241,16 @@ def test_the_exposure_is_never_below_the_count_of_the_last_sync(
     eval_amount: float,
     later: float,
     total: float,
+    quantity: float,
+    cut: bool,
 ) -> None:
-    """동기화 때의 장부가 ``known`` 이고 지금은 ``now`` 다."""
-    ledger = _ledger(known)
-    treasury = asyncio.run(_synced(ledger, _Broker(rows, eval_amount, total), later))
+    """동기화 때의 장부가 ``known`` 이고 지금은 ``now`` 다. ``cut`` 이면 끊긴 보유다."""
+    ledger = _ledger(known, quantity)
+    treasury = asyncio.run(
+        _synced(ledger, _Broker(rows, eval_amount, total, cut=cut), later)
+    )
     shown = treasury.get_summary(), treasury._snapshot_assets("2026-12-29")
-    _hold(ledger, now)
+    _hold(ledger, now, quantity)
     found = treasury.get_exposure_inputs()
     before = _exposure_before(treasury)
 

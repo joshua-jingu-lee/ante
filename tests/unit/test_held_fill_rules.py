@@ -205,6 +205,38 @@ async def test_a_released_symbol_counts_before_the_next_sync(
         await _closed(own)
 
 
+async def test_a_symbol_released_while_a_sync_waits_counts(
+    tmp_path: Path, hands: Hands
+) -> None:
+    """다음 동기화가 보유의 답을 기다리는 사이에 보류가 풀린 종목도 바로 센다."""
+    own, at, exchange = await _opened(tmp_path / "waiting.db", hands)
+    desk = at.desk
+    broker: Any = desk.broker
+    ask, seen = broker.get_positions, []
+
+    async def releasing() -> Any:
+        row["pdno"] = SYMBOL
+        await at.poll()
+        assert not desk.tracker.held_fills(ACCOUNT)
+        exposure = desk.treasury.get_exposure_inputs().total_exposure
+        seen.append((exposure, (await judge(desk)).passed))
+        return await ask()
+
+    try:
+        row = await place(at, "limit")
+        at.exchange.fill(4.0, 1000.0)
+        row["pdno"] = "000660"
+        await at.poll()
+        await _sync(at, exchange, **{f"s{SYMBOL}": 4.0})
+        _limit(desk, "총 노출", 4_500.0)
+        assert (await judge(desk)).passed
+        broker.get_positions = releasing
+        await _sync(at, exchange, **{f"s{SYMBOL}": 4.0})
+        assert seen == [(4_000.0, False)]
+    finally:
+        await _closed(own)
+
+
 @pytest.mark.parametrize("down", [False, True])
 async def test_the_buys_during_a_blind_day_are_judged_by_the_old_holding(
     tmp_path: Path, hands: Hands, down: bool

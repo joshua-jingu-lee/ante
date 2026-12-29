@@ -107,6 +107,8 @@ def _uses(functions: Functions, name: str) -> set[str]:
 def check_outside(source: str) -> None:
     functions = _functions(source)
     assert _setters(functions, "_outside") == {"__init__", "_do_sync"}
+    kept = [n for n in ast.walk(functions["_do_sync"]) if isinstance(n, ast.stmt)]
+    assert sum(_sets(statement, "_outside") for statement in kept) == 1
     assert _uses(functions, "_outside") == {
         "__init__",
         "_do_sync",
@@ -322,6 +324,13 @@ _RELEASE = (
 CONTROLS: tuple[tuple[Check, str, str, str], ...] = (
     (check_pair, TREASURY, _SET, f"{_SET}        await self._save_state()\n"),
     (check_outside, TREASURY, _OUTSIDE, ""),
+    (
+        check_outside,
+        TREASURY,
+        "        balance_data = await broker.get_account_balance()\n",
+        "        self._outside = None\n"
+        "        balance_data = await broker.get_account_balance()\n",
+    ),
     (
         check_outside,
         TREASURY,
