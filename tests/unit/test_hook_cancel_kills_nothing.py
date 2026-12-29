@@ -688,7 +688,8 @@ async def test_a_cut_hook_in_a_step_is_still_a_failed_run(desk: Desk) -> None:
     hooks.put_on(desk.bot)
     await desk.give(signal("limit"))
     await until(lambda: "봇 에러" in desk.titles(), "실행의 실패")
-    assert [status for _, status in hooks.updates] == ["submitted"]
+    await until(lambda: len(hooks.updates) == 2, "실패 뒤의 정리가 낸 갱신")
+    assert [status for _, status in hooks.updates] == ["submitted", "cancelled"]
 
 
 # ── 자리의 표 ──
