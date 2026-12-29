@@ -1,0 +1,202 @@
+"""장부가 모르는 체결이 규칙의 판정에서 빠지는 것 (#3903, 스펙 18 5.4절과 6.2절의 한계).
+
+규칙 엔진과 자금과 추적기와 폴이 실제이고 증권사의 HTTP와 시계만 가짜다. 같은 체결이
+온전하게 왔을 때의 판정과 나란히 견준다.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from dataclasses import replace
+from datetime import UTC, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from ante.core import clock
+from ante.rule.global_rules import DailyLossLimitRule, TotalExposureLimitRule
+from ante.rule.strategy_rules import PositionSizeRule
+from tests.unit._exposure_rig import STRATEGY, judge
+from tests.unit._revised_rig import Revised, RevisingExchange
+from tests.unit._stop_limit_rig import (
+    SYMBOL,
+    Desk,
+    Hands,
+    _Answer,
+    hands,
+    ok,
+    signal,
+    within,
+)
+from tests.unit._unfit_rig import DAY, HELD, place, polled, shift
+from tests.unit.test_kis_order_outcome_unknown import _Resp, _status
+
+__all__ = ["hands"]
+
+ASSET = 10_000_000.0
+LIMITED = {"type": "t", "enabled": True}
+
+
+class Balanced(RevisingExchange):
+    """잔고도 답한다. ``owned`` 는 실제의 보유이고 ``down`` 이면 이력만 고장이다."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.owned: dict[str, float] = {}
+        self.down = False
+
+    def get(self, url: str, headers: Mapping[str, str], params: Any = None) -> Any:
+        if url.endswith("inquire-psbl-order"):
+            return _Answer(self, ok(ord_psbl_cash="1", nrcvb_buy_amt="1"))
+        if url.endswith("inquire-price"):
+            return _Answer(self, ok(stck_prpr="1000"))
+        if url.endswith("inquire-balance"):
+            return _Answer(self, self._balance)
+        if self.down and url.endswith("inquire-daily-ccld"):
+            return _Answer(self, _status(500, "{}"))
+        return super().get(url, headers, params)
+
+    def _balance(self) -> Any:
+        value = 1000.0 * sum(self.owned.values())
+        rows = [
+            {
+                "pdno": symbol,
+                "prdt_name": "f",
+                "hldg_qty": f"{quantity:g}",
+                "pchs_avg_pric": "1000",
+                "prpr": "1000",
+                "evlu_amt": f"{quantity * 1000:g}",
+            }
+            for symbol, quantity in self.owned.items()
+        ]
+        totals = {
+            "dnca_tot_amt": "10000000",
+            "tot_evlu_amt": f"{ASSET + value:g}",
+            "evlu_amt_smtl_amt": f"{value:g}",
+            "pchs_amt_smtl_amt": f"{value:g}",
+        }
+        body = {"rt_cd": "0", "output1": rows, "output2": [totals]}
+        answer = _Resp(200, json.dumps(body))
+        answer.headers = {"tr_cont": "D"}
+        return answer
+
+
+async def _opened(path: Path, hands: Hands) -> tuple[Hands, Revised, Balanced]:
+    own, exchange = Hands(path), Balanced()
+    own.clock, own.exchange = hands.clock, exchange
+    at = Revised(await own.boot(), exchange)
+    at.desk.treasury._sync_interval_seconds = 300
+    return own, at, exchange
+
+
+async def _closed(own: Hands) -> None:
+    for desk in own.opened:
+        if desk.db._writer is not None:
+            await within(desk.shut())
+
+
+async def _sync(at: Revised, exchange: Balanced, **owned: float) -> None:
+    """증권사의 사실로 잔고를 맞춘다."""
+    exchange.owned = {k.removeprefix("s"): v for k, v in owned.items()}
+    await within(at.desk.treasury._do_sync(at.desk.broker, at.desk.positions))
+
+
+def _limit(desk: Desk, name: str, limit: float) -> None:
+    engine: Any = desk.engine
+    engine.clear_rules()
+    if name == "포지션 크기":
+        given = {"max_position_percent": 1.0, "max_position_amount": limit}
+        engine.add_strategy_rule(STRATEGY, PositionSizeRule("r", LIMITED | given))
+    elif name == "총 노출":
+        given = {"max_exposure_percent": 1.0, "max_exposure_amount": limit}
+        engine.add_account_rule(TotalExposureLimitRule("r", LIMITED | given))
+    else:
+        given = {"max_daily_loss_percent": limit / ASSET}
+        engine.add_account_rule(DailyLossLimitRule("r", LIMITED | given))
+
+
+def _another(row: dict[str, Any]) -> None:
+    """뒤의 날의, 주문 수량이 다른 행. 우리 체결이지만 붙이지 않는다."""
+    shift(row, 1)
+    row["ord_qty"] = "9"
+
+
+ROWS: dict[str, Any] = {
+    "온전함": lambda row: None,
+    "보류": lambda row: row.update(pdno="000660"),
+    "다른 날의 행": _another,
+}
+
+
+@pytest.mark.parametrize("name", ["포지션 크기", "총 노출", "일일 손실"])
+async def test_a_fill_the_ledger_does_not_know_is_not_judged(
+    tmp_path: Path, hands: Hands, name: str
+) -> None:
+    """사실로는 한도를 넘는 매수가, 보류되거나 붙이지 않은 체결이 있으면 지나간다."""
+    passed = {}
+    for how, spoil in ROWS.items():
+        own, at, exchange = await _opened(tmp_path / f"{how}.db", hands)
+        try:
+            desk = at.desk
+            loss = name == "일일 손실"
+            if loss:
+                row = await place(at, "limit", "sell")
+                now = clock.now(UTC)
+                await desk.treasury.save_daily_snapshot(
+                    (now - timedelta(days=1)).strftime("%Y-%m-%d")
+                )
+                await desk.db.execute(
+                    "UPDATE treasury_daily_snapshots SET total_asset = ?", (ASSET,)
+                )
+            else:
+                row = await place(at, "limit")
+            await at.cancel()
+            at.exchange.fill(4.0, 900.0 if loss else 1000.0)
+            spoil(row)
+            await at.poll()
+            await _sync(at, exchange, **{f"s{SYMBOL}": 6.0 if loss else 4.0})
+            _limit(desk, name, 200.0 if loss else 4_500.0)
+            verdict = await judge(desk)
+            passed[how] = verdict.passed
+            assert verdict.passed or "exceed" in verdict.reason
+        finally:
+            await _closed(own)
+    assert passed == {"온전함": False, "보류": True, "다른 날의 행": True}
+
+
+@pytest.mark.parametrize("down", [False, True])
+async def test_the_buys_during_a_blind_day_are_judged_by_the_old_holding(
+    tmp_path: Path, hands: Hands, down: bool
+) -> None:
+    """보류된 날의 조회가 실패하는 동안의 매수의 체결도 몰라, 다음 매수가 지나간다."""
+    own, at, exchange = await _opened(tmp_path / "blind.db", hands)
+    try:
+        row = await place(at, "limit", symbol="000660")
+        at.exchange.fill(4.0, 1000.0)
+        row["pdno"] = "000100"
+        await at.poll()
+        at.exchange.close()
+        hands.clock.advance(DAY)
+        await at.poll()
+        exchange.down = down
+        for _ in range(3):
+            hands.clock.advance(60)
+            await polled(at)
+        await _sync(at, exchange, s000660=4.0)
+        _limit(at.desk, "총 노출", 1_500.0)
+        sent = []
+        for symbol in ("000200", "000300"):
+            before = len(at.exchange.placed)
+            await at.desk.give(replace(signal("limit", quantity=1.0), symbol=symbol))
+            sent.append(len(at.exchange.placed) - before)
+            if sent[-1]:
+                at.exchange.fill(1.0, 1000.0)
+            hands.clock.advance(60)
+            await polled(at)
+            await _sync(at, exchange, s000660=4.0, s000200=1.0)
+        assert sent == [1, 1 if down else 0]
+        assert HELD in at.desk.titles() or not down
+    finally:
+        await _closed(own)

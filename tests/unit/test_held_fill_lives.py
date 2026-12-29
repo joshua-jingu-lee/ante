@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from datetime import UTC
 from pathlib import Path
 from typing import Any
@@ -622,3 +623,137 @@ async def test_a_row_that_disappears_frees_nothing(hands: Hands) -> None:
     del at.exchange.orders[row["odno"]]
     await at.poll()
     assert reasons(at) == ["체결 수량을 모른다"]
+
+
+# ── 함께 온 행과 겹친 까닭 ──
+
+
+async def test_an_empty_row_beside_an_unread_one_frees_nothing(hands: Hands) -> None:
+    """체결 0의 행이 와도 같은 조회에 온전하지 않은 행이 있으면 보류와 예약이 남는다."""
+    at = await revised(hands)
+    row = await place(at, "limit")
+    blank = {**row, "tot_ccld_qty": ""}
+    at.exchange.orders["둘째"] = Placed(blank, 0.0, False)
+    await at.poll()
+    at.exchange.close()
+    hands.clock.advance(DAY)
+    for _ in range(3):
+        await at.poll()
+    await at.desk.treasury._release_expired_reservations()
+    assert reasons(at) == ["체결 수량을 모른다"]
+    assert (await at.record()).status == "open"
+    assert at.desk.reserved() == {at.order_id: RESERVED}
+
+
+async def test_a_fill_once_seen_is_still_seen_when_held_again(hands: Hands) -> None:
+    """체결을 본 뒤 수량을 모르는 행으로 다시 걸려도 체결 0의 행이 풀지 않는다."""
+    at = await revised(hands)
+    row = await place(at, "market")
+    at.exchange.fill(4.0, PRICE)
+    kept = dict(row)
+    unpriced()(row)
+    await at.poll()
+    row.update(kept, tot_ccld_qty="")
+    await at.poll()
+    row.update(tot_ccld_qty="0", tot_ccld_amt="0")
+    await at.poll()
+    at.exchange.close()
+    hands.clock.advance(DAY)
+    for _ in range(3):
+        await at.poll()
+    await at.desk.treasury._release_expired_reservations()
+    assert len(reasons(at)) == 1
+    assert at.desk.reserved() == {at.order_id: RESERVED}
+
+
+async def test_a_whole_order_drops_the_hold_of_its_other_number(hands: Hands) -> None:
+    """다른 번호의 행이 전량을 답하면 그 주문의 보류가 모두 끝난다."""
+    at = await revised(hands)
+    row = await place(at, "limit")
+    number = at.exchange.revise(row["odno"])
+    assert number is not None
+    at.exchange.fill(2.0, PRICE, odno=number)
+    at.exchange.orders[number].row["tot_ccld_qty"] = ""
+    await at.poll()
+    assert reasons(at) == ["체결 수량을 모른다"]
+    row.update(tot_ccld_qty="10", tot_ccld_amt="9950")
+    del at.exchange.orders[number]
+    await at.poll()
+    assert (await at.record()).status == "filled"
+    assert reasons(at) == [] and at.desk.reserved() == {}
+
+
+async def test_a_filled_order_is_never_held(hands: Hands) -> None:
+    """전량 체결된 뒤에 온 온전하지 않은 행은 보류를 걸지 않는다."""
+    at = await revised(hands)
+    row = await place(at, "limit")
+    at.exchange.fill(10.0, PRICE)
+    await at.poll()
+    (other,) = await at.desk.give(replace(signal("limit"), symbol="000660"))
+    row["tot_ccld_qty"] = ""
+    for _ in range(3):
+        await at.poll()
+    assert await at.desk.status(other) == "open"
+    assert reasons(at) == [] and HELD not in at.desk.titles()
+
+
+async def test_a_delete_that_stopped_does_not_stop_the_holds(hands: Hands) -> None:
+    """삭제가 저장됐어도 예산이 남아 있으면 그 봇의 주문에 보류를 건다."""
+    at = await revised(hands)
+    row = await place(at, "limit")
+    at.exchange.cancels = [TimeoutError] * 40
+    with pytest.raises(BotStateConflict):
+        await _delete(at)
+    assert at.desk.treasury.get_budget(BOT) is not None
+    at.exchange.fill(4.0, PRICE)
+    row["tot_ccld_qty"] = ""
+    at.exchange.close()
+    hands.clock.advance(DAY)
+    for _ in range(3):
+        await at.poll()
+    await at.desk.treasury._release_expired_reservations()
+    assert reasons(at) == ["체결 수량을 모른다"]
+    assert at.desk.reserved() == {at.order_id: RESERVED}
+
+
+async def test_the_refund_takes_the_larger_of_the_cost_and_the_reservation(
+    hands: Hands,
+) -> None:
+    """정산을 기다리는 시장가의 비용이 남은 예약보다 크면 환수가 그 비용을 뺀다."""
+    at = await revised(hands)
+    row = await place(at, "market")
+    at.exchange.fill(4.0, 3000.0)
+    await within(at.desk.poller._poll_and_apply())
+    at.exchange.fill(1.0, PRICE)
+    row["pdno"] = "000660"
+    await within(at.desk.poller._poll_and_apply())
+    at.exchange.close()
+    hands.clock.advance(DAY)
+    await within(at.desk.poller._poll_and_apply())
+    assert reasons(at) == ["종목이 주문과 다르다"]
+    before = at.desk.treasury.unallocated
+    await _delete(at)
+    freed = at.desk.treasury.unallocated - before
+    assert freed == pytest.approx(CASH - 12_000.0)
+
+
+async def test_a_failed_fill_of_one_number_keeps_the_hold_of_the_other(
+    hands: Hands,
+) -> None:
+    """한 번호가 전량이어도 그 반영이 실패하면 다른 번호의 보류가 있다."""
+    at = await revised(hands)
+    row = await place(at, "limit")
+    await at.modify()
+    number = next(reversed(at.exchange.orders))
+    at.exchange.fill(10.0, PRICE, odno=number)
+    row["tot_ccld_qty"] = ""
+    real = at.desk.applier._apply_locked
+    at.desk.applier._apply_locked = AsyncMock(side_effect=RuntimeError("저장 실패"))
+    assert await polled(at) == "RuntimeError"
+    assert reasons(at) == ["체결 수량을 모른다"]
+    await at.cancel()
+    await at.desk.treasury._release_expired_reservations()
+    assert at.desk.reserved() == {at.order_id: RESERVED}
+    at.desk.applier._apply_locked = real
+    await at.poll()
+    assert reasons(at) == [] and (await seen(at))["trades"] == [[10.0, PRICE]]

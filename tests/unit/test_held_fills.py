@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from ante.bot.exceptions import BotStateConflict
+from ante.bot.reconcile_scheduler import ReconcileScheduler
 from ante.broker.exceptions import APIError, IncompleteListError
 from ante.broker.fill_scheduler import business_date_kst
 from ante.broker.unfinished_lists import uncounted
@@ -348,6 +349,42 @@ async def test_an_open_order_of_today_still_stops_the_delete(hands: Hands) -> No
     with pytest.raises(Exception, match="삭제"):
         await _delete(at.desk)
     assert at.desk.reserved() == {at.order_id: RESERVED}
+
+
+async def test_a_held_order_of_today_is_deleted_once_cancelled(hands: Hands) -> None:
+    """오늘의 보류된 주문은 삭제의 취소가 끝나야 지워진다."""
+    at, _ = await _held(hands)
+    await _delete(at.desk)
+    assert (await at.record()).status == "cancelled"
+    assert at.desk.tracker.held_fills(ACCOUNT) == []
+    assert at.desk.treasury.get_budget(BOT) is None
+
+
+async def test_an_account_without_a_bot_is_not_reconciled(hands: Hands) -> None:
+    """마지막 봇을 지운 계좌는 대사가 돌지 않아 남은 보유를 알리지 않는다."""
+    at, _ = await _held(hands)
+    at.exchange.close()
+    hands.clock.advance(DAY)
+    await at.poll()
+    await _delete(at.desk)
+    desk = at.desk
+    at.desk.forget()
+    asked = AsyncMock(return_value=[{"symbol": SYMBOL, "quantity": 4.0}])
+    desk.broker.get_account_positions = asked
+    events: list[PositionMismatchEvent] = []
+    desk.bus.subscribe(PositionMismatchEvent, events.append)
+    scheduler = ReconcileScheduler(
+        reconciler=PositionReconciler(
+            trade_service=desk.trades, eventbus=desk.bus, order_tracker=desk.tracker
+        ),
+        bot_manager=desk.manager,
+        broker=desk.broker,
+        eventbus=desk.bus,
+        broker_account_id=ACCOUNT,
+    )
+    for _ in range(3):
+        assert await scheduler.run_once() == []
+    assert asked.await_count == 0 and events == [] and desk.titles() == []
 
 
 # ── 삭제의 도중에 멈춘 서버 ──
