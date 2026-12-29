@@ -8,13 +8,21 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from ante.account.errors import AccountStructuralChangeRequiresStoppedServerError
 from ante.account.models import TradingMode
+from ante.account.service import AccountService
+from ante.core import Database, clock
+from tests.conftest import ManualClock
 from tests.unit import _mode_gate_table as gate
 from tests.unit._mode_gate_table import AGAIN, CANCEL, LIVE, MODIFY, UNREAD, Cell
+from tests.unit._readiness_gate_helpers import make_account
 
 BEFORE = Path(__file__).resolve().parents[1] / "fixtures" / "mode_gate_before.json"
 
@@ -125,3 +133,85 @@ def test_a_cancel_leaves_unless_the_account_is_known_not_live(
     for cell in asked:
         sent = [c for c in calls(now[gate.name(cell)]) if "cancel_order" in c]
         assert len(sent) == 1, cell
+
+
+class _Reads:
+    """계좌 서비스가 보는 DB. 읽은 글을 적고, 켜면 읽기가 실패한다."""
+
+    def __init__(self, real: Database) -> None:
+        self._real, self.fails = real, False
+        self.asked: list[str] = []
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._real, name)
+
+    async def fetch_one(self, sql: str, *args: Any) -> Any:
+        self.asked.append(sql)
+        if self.fails:
+            raise OSError("disk")
+        return await self._real.fetch_one(sql, *args)
+
+
+@dataclass
+class Served:
+    """실제 계좌 서비스를 붙인 게이트웨이."""
+
+    bench: gate.Bench
+    accounts: AccountService
+    reads: _Reads
+    adapter: gate.Adapter
+
+    async def cancel(self) -> str:
+        """열린 주문 하나의 취소의 끝의 종류."""
+        order = gate.RECORDS["열린 매수"]
+        await self.bench._record(order)
+        self.reads.asked.clear()
+        self.bench.events.clear()
+        event, handler = self.bench._request(CANCEL, order)
+        await handler(event)
+        [end] = self.bench.events
+        return type(end).__name__
+
+
+@pytest.fixture
+async def served(tmp_path: Path) -> AsyncIterator[Served]:
+    with clock.use_clock(ManualClock(gate.TEN)):
+        async with gate.real_tracker(tmp_path / "served.db") as tracker:
+            bench = gate.Bench(tracker)
+            reads = _Reads(tracker._db)
+            accounts = AccountService(reads, bench.bus)  # type: ignore[arg-type]
+            await accounts.initialize()
+            made = make_account(gate.ACCOUNT, broker_config={"is_paper": False})
+            made.credentials = {
+                "app_key": "k",
+                "app_secret": "s",
+                "account_no": "00000000-01",
+            }
+            await accounts.create(made)
+            adapter = gate.Adapter(gate.DOMESTIC, gate.OK, alive=False)
+            accounts._brokers[gate.ACCOUNT] = adapter  # type: ignore[assignment]
+            bench.gateway._account_service = accounts
+            yield Served(bench, accounts, reads, adapter)
+
+
+async def test_a_cancel_of_a_running_server_reads_no_account(served: Served) -> None:
+    """서버가 도는 동안 계좌는 메모리에서 빠지지 않아 취소마다의 DB 읽기가 0이다."""
+    accounts = served.accounts
+    accounts.mark_runtime_started()
+    with pytest.raises(AccountStructuralChangeRequiresStoppedServerError):
+        await accounts.delete(gate.ACCOUNT, "시험")
+    assert await served.cancel() == "OrderCancelledEvent"
+    assert served.reads.asked == []
+    await accounts.suspend(gate.ACCOUNT, "시험", "시험")
+    assert await served.cancel() == "OrderCancelledEvent"
+    assert served.reads.asked == []
+    assert len(served.adapter.calls) == 2
+
+
+async def test_a_cancel_leaves_when_the_account_read_fails(served: Served) -> None:
+    """메모리에 없는 계좌의 DB 읽기가 실패해도 취소는 나간다."""
+    served.accounts._accounts.clear()
+    served.reads.fails = True
+    assert await served.cancel() == "OrderCancelledEvent"
+    assert len(served.reads.asked) == 1
+    assert len(served.adapter.calls) == 1

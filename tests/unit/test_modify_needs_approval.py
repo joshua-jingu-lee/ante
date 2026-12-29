@@ -42,6 +42,8 @@ from tests.unit._rule_verdict_rig import (
 from tests.unit.test_rule_verdict_unchanged import _written
 
 NOT_APPROVED = "modify_not_approved"
+GATED = "modify_partial_or_terminal_unsupported"
+"가상 계좌의 정정을 승인 뒤에 막는 게이트웨이의 관문의 사유(#3965)."
 SIDES = ("buy", "sell")
 
 
@@ -95,17 +97,52 @@ APPROVED: dict[str, Callable[[Bench], None]] = {
 async def test_an_approved_modify_ends_as_written(
     made: Bench, case: str, side: str
 ) -> None:
-    """규칙이 승인한 정정은 요청 하나로 끝나고, 이벤트와 통보가 적어 둔 글과 같다."""
+    """규칙이 승인한 정정은 요청 하나로 끝나고, 이벤트와 통보가 적어 둔 글과 같다.
+
+    가상 계좌의 것은 규칙이 승인한 뒤 게이트웨이의 계좌 모드의 관문이 거부한다.
+    """
     await made.rest(side)
     made.reset()
     APPROVED[case](made)
     account = await made.accounts.get(ACCOUNT)
     assert (account.trading_mode is TradingMode.VIRTUAL) is (case == "virtual_account")
+    if case == "virtual_account":
+        await _approved_then_gated(made)
+        return
     for _ in range(2):
         seen = await made.publish(made.modify())
         seen.assert_addressed()
         assert seen.outcome == (0, 1, [])
         assert "\n".join(seen.trace()) == _written()[f"modify/{side}/plain/pass"]
+
+
+async def _approved_then_gated(made: Bench) -> None:
+    """룰이 판정해 통과를 냈고 게이트웨이가 그 승인을 썼는데, 요청은 0이다."""
+    assert made.scripted is not None
+    assert made.scripted.result is RuleResult.PASS
+    for turn in (1, 2):
+        event = made.modify()
+        seen = await made.publish(event)
+        seen.assert_addressed()
+        assert len(made.scripted.seen) == turn
+        assert getattr(event, "_approved", None) is False
+        assert seen.outcome == (0, 0, [GATED])
+
+
+@pytest.mark.parametrize("side", SIDES)
+async def test_a_rule_refuses_a_virtual_modify_before_the_gate(
+    made: Bench, side: str
+) -> None:
+    """규칙이 거부한 가상 계좌의 정정은 실전과 같은 규칙의 사유로 끝난다."""
+    await made.rest(side)
+    made.reset()
+    made.rule(RuleResult.REJECT)
+    made.desk.account.trading_mode = TradingMode.VIRTUAL
+    event = made.modify()
+    seen = await made.publish(event)
+    assert getattr(event, "_approved", None) is None
+    assert GATED not in seen.reasons
+    assert "\n".join(seen.trace()) == _written()[f"modify/{side}/plain/reject"]
 
 
 # ── 승인이 없는 정정 ──
