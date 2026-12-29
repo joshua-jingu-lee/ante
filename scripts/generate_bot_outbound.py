@@ -71,7 +71,7 @@ DEPARTURE_LABELS = {
 }
 STANDING_LABELS = {
     "LISTED": "목록에 있음",
-    "STOPPED": "보내기 앞의 기다림의 사이에 멈춤",
+    "STOPPED": "게이트웨이가 받은 뒤 기다리는 사이에 멈춤",
     "DELETING": "삭제로 감(멈춘 삭제 포함)",
     "ABSENT": "목록에 없음",
 }
