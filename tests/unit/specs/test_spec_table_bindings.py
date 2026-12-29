@@ -69,6 +69,7 @@ from ante.strategy.registry import StrategyStatus
 from ante.trade.models import TradeType
 from ante.trade.recorder import TradeRecorder
 from ante.treasury.treasury import Treasury
+from tests.unit._async_test_utils import hooks_done, put_lines_on
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _SPECS = _REPO_ROOT / "docs" / "specs"
@@ -640,6 +641,7 @@ def _order_update_samples() -> set[tuple[str, str, frozenset[str]]]:
 
     bot.strategy = SimpleNamespace(on_order_update=record)  # type: ignore[assignment]
     bot._run = None  # type: ignore[assignment]
+    put_lines_on(bot)
     bot._ctx = SimpleNamespace(  # type: ignore[assignment]
         _open_scope=lambda run, keeps: None, _close_scope=lambda token: []
     )
@@ -653,6 +655,7 @@ def _order_update_samples() -> set[tuple[str, str, frozenset[str]]]:
             await bot.on_order_update(
                 event_type(account_id="spec-3645", bot_id=bot.bot_id)
             )
+            await hooks_done(bot)
             assert len(updates) == before + 1, (
                 f"{event_type.__name__} 가 전략에 통보를 하나 넘기지 않았다"
             )

@@ -21,6 +21,7 @@ from ante.eventbus.events import (
     OrderRequestEvent,
 )
 from ante.strategy.base import Signal, Strategy, StrategyMeta
+from tests.unit._async_test_utils import hooks_done
 
 # ── 테스트 전략 ──────────────────────────────────
 
@@ -289,6 +290,7 @@ class TestChannelEventForwarding:
         )
 
         await eventbus.publish(fill_event)
+        await hooks_done(bot)
 
         # 전략의 on_fill이 호출됨
         bot.strategy.on_fill.assert_called_once()
@@ -371,6 +373,7 @@ class TestChannelEventForwarding:
             )
 
             await eventbus.publish(fill_event)
+            await hooks_done(bot)
 
             # 봇의 on_fill 호출됨
             bot.strategy.on_fill.assert_called_once()

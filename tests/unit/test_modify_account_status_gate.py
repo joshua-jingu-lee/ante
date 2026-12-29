@@ -41,6 +41,7 @@ from ante.strategy import (
     StrategyMeta,
 )
 from ante.trade.order_tracker import OrderTracker
+from tests.unit._async_test_utils import hooks_done
 
 ACC = "main"
 BOT = "bot-3714"
@@ -498,6 +499,7 @@ class TestOperatorAndStrategy:
             await rig.suspend(persist=False)
 
             await rig.bus.publish(rig.modify())
+            await hooks_done(bot)
 
             assert len(strategy.updates) == 1
             update = strategy.updates[0]

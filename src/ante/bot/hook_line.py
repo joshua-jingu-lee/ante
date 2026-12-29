@@ -103,7 +103,8 @@ class HookLine:
         if error is not None:
             level = logging.ERROR if isinstance(error, Exception) else logging.WARNING
             args = (type(error).__name__, self._hook, self._bot_id, work.order_id)
-            logger.log(level, "훅이 끝남[%s] — %s: %s (%s)", *args, exc_info=error)
+            trace = None if task.cancelled() else error
+            logger.log(level, "훅이 끝남[%s] — %s: %s (%s)", *args, exc_info=trace)
         if self._now is work:
             self._now = None
             self._next()

@@ -166,10 +166,10 @@ class StopRig(SubmitRig):
             self.tracker.open_submitted = slow  # type: ignore[method-assign]
         return hold
 
-    async def buying(self, place: str = "response") -> str:
-        """체결의 후속이 낸 매수를 그 자리에 세운다. 주문의 ID를 준다."""
+    async def buying(self, place: str = "response", by: Any = None) -> str:
+        """체결의 후속(이나 ``by``)이 낸 매수를 그 자리에 세운다. 주문의 ID를 준다."""
         hold = self.hold_at(place)
-        self.spawn(self.bus.publish(fill()))
+        self.spawn(self.bus.publish(by or fill()))
         await until(lambda: hold.seen, seconds=WAIT)
         (order_id,) = self.treasury.get_reservations(BOT)
         assert await self.left() == []
@@ -384,7 +384,7 @@ async def _cut_before_the_submit(rig: StopRig) -> str:
     await rig.running(BuyOnFill)
     order_id = await rig.buying("connecting")
     await rig.stop()
-    (task,) = rig.tasks
+    (task,) = rig.manager._bots[BOT]._fill_line._works.values()
     task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await asyncio.wait_for(task, QUICK)
@@ -607,13 +607,15 @@ def test_every_reason_that_reclaims_has_a_cell() -> None:
 
 @pytest.mark.parametrize("reason", list(STOPS))
 async def test_every_reason_keeps_the_reservation(rig: StopRig, reason: Reason) -> None:
-    exhausts = reason is Reason.RESTART_EXHAUSTED
-    await rig.create(
-        FailsWhenTold if exhausts else BuyOnFill, auto_restart=not exhausts
-    )
+    """종료가 끊지 않는 제출은 외부 시그널의 것이다(체결의 후속은 종료가 끊는다)."""
+    exhausts, shuts = reason is Reason.RESTART_EXHAUSTED, reason is Reason.SHUTDOWN
+    strategy = FailsWhenTold if exhausts else BuyOnSignal if shuts else BuyOnFill
+    await rig.create(strategy, auto_restart=not exhausts)
     await rig.treasury.allocate(BOT, BUDGET)
     await rig.start()
-    order_id = await rig.buying()
+    if shuts:
+        await rig.bus.publish(fill())
+    order_id = await rig.buying(by=_external() if shuts else None)
     supervisor = rig.sup()
     await STOPS[reason](rig)
     assert supervisor.state.reason is reason

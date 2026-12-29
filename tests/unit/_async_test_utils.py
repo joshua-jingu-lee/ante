@@ -22,6 +22,9 @@ import asyncio
 import inspect
 from collections.abc import Callable
 from typing import Any
+from unittest.mock import AsyncMock
+
+from ante.bot.hook_line import HookLine
 
 # 읽을 때 묶는다 — 테스트가 asyncio.sleep을 가짜로 바꿔도 실제로 쉰다.
 _real_sleep = asyncio.sleep
@@ -67,6 +70,13 @@ async def hooks_done(owner: Any) -> None:
         bots = [e._bot for e in (*owner._executors.values(), *owner._retired)]
     lines = [line for bot in bots for line in (bot._fill_line, bot._update_line)]
     await until(lambda: not any(line._works for line in lines), "훅의 줄이 빔")
+
+
+def put_lines_on(bot: Any) -> None:
+    """생성자를 거치지 않은 봇에 빈 훅의 줄 둘을 단다."""
+    bot._own_tasks = set()
+    bot._fill_line = HookLine(bot.bot_id, "on_fill", AsyncMock())
+    bot._update_line = HookLine(bot.bot_id, "on_order_update", AsyncMock())
 
 
 def _source(condition: Callable[[], object]) -> str:
