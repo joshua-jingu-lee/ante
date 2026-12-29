@@ -506,7 +506,7 @@ class FillReconcileScheduler:
             orders = await self._tracker.orders_by_number(self._account_id, number)
             if at:
                 orders = [
-                    replace(o, revised=True)
+                    replace(o, revised=True, counted=0.0, amount=0.0)
                     for o in orders
                     if o.record.order_type == "limit"
                 ]

@@ -14,8 +14,10 @@ from ante.account.errors import AccountNotFoundError
 from ante.account.scoping import require_account_id
 from ante.account.timezone import day_zone
 from ante.core import clock
+from ante.core.amounts import slack
 from ante.core.fill_report import (
     HeldFillError,
+    PriceBasis,
     UnfitFill,
     order_number_key,
     sent_symbol,
@@ -145,11 +147,14 @@ CREATE INDEX IF NOT EXISTS idx_order_broker_numbers_key
 """
 
 _BY_NUMBER = """JOIN (
-    SELECT order_id, submitted_date AS number_date, 0 AS revised FROM order_tracker o
+    SELECT order_id, submitted_date AS number_date, 0 AS revised,
+           recorded_filled_qty AS counted,
+           recorded_filled_qty * avg_fill_price AS amount FROM order_tracker o
      WHERE account_id = ?1 AND LTRIM(TRIM(broker_order_id), '0') = ?2 AND NOT EXISTS (
          SELECT 1 FROM order_broker_numbers n WHERE n.order_id = o.order_id)
     UNION ALL
-    SELECT order_id, number_date, 1 AS revised FROM order_broker_numbers
+    SELECT order_id, number_date, 1 AS revised, filled_qty, filled_amount
+      FROM order_broker_numbers
      WHERE account_id = ?1 AND LTRIM(TRIM(broker_order_id), '0') = ?2
 ) m ON m.order_id = t.order_id"""
 "증권사의 번호로 주문을 찾는 유일한 자리. ``?2`` 는 ``order_number_key`` 의 꼴이다."
@@ -162,15 +167,39 @@ class RecordFillResult:
     Attributes:
         delta: 적용된 증분(``new_cumulative - 이전 recorded``). no-op이면 0.
         confirmed_cumulative: **CAS ``RETURNING recorded_filled_qty`` 로 확정된**
-            누적 체결량. ``delta>0`` 일 때 advance 된 확정값(= new_cumulative)을
-            담고, no-op(``delta<=0``)이면 직전 recorded 값을 그대로 반영한다.
+            누적 체결량(= new_cumulative). no-op이면 직전 recorded 값이다.
         new_status: advance 후 확정된 주문 상태(``filled``·``partially_filled``,
             종결된 행이면 유지한 그 상태). no-op 이면 직전 status 다.
+        price: 그 체결분의 단가. no-op 이면 0이다.
     """
 
     delta: float
     confirmed_cumulative: float
     new_status: str = ""
+    price: float = 0.0
+
+
+def priced_fill(
+    booked_qty: float,
+    booked_average: float,
+    cumulative: float,
+    average: float,
+    price: float,
+    basis: PriceBasis,
+) -> tuple[float, float]:
+    """늘어난 체결분의 단가와 저장할 평균(spec 18 §4.4, §5.5).
+
+    ``average`` 는 주문의 새 누적 평균이고 ``price`` 는 그 관측이 온 번호의 가격이다.
+    """
+    delta = cumulative - booked_qty
+    booked, seen = booked_qty * booked_average, cumulative * average
+    gap, allowed = seen - booked, slack(seen, booked)
+    if basis is PriceBasis.FILLED:
+        if abs(gap - delta * average) <= allowed:
+            return average, average
+        if gap > allowed:
+            return gap / delta, average
+    return price, (booked + delta * price) / cumulative
 
 
 @dataclass(frozen=True, slots=True)
@@ -258,11 +287,15 @@ class OrderTrackerRecord:
 
 @dataclass(frozen=True, slots=True)
 class NumberedOrder:
-    """번호로 찾은 주문과 그 번호의 날짜. ``revised`` 면 정정한 주문이다."""
+    """번호로 찾은 주문과 그 번호의 날짜. ``revised`` 면 정정한 주문이다.
+
+    ``counted`` 와 ``amount`` 는 그 번호에 앞서 적은 누적 수량과 금액이다."""
 
     record: OrderTrackerRecord
     date: str
     revised: bool
+    counted: float = 0.0
+    amount: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -560,8 +593,11 @@ class OrderTracker:
         order_id: str,
         new_cumulative: float,
         avg_price: float,
+        *,
+        price: float | None = None,
+        basis: PriceBasis = PriceBasis.FILLED,
     ) -> RecordFillResult:
-        """원자 CAS advance. ``RecordFillResult`` 반환(delta, confirmed, new_status).
+        """원자 CAS advance. 결과를 반환하고, 단가는 ``priced_fill`` 이 정한다.
 
         행이 없으면 ``(0, 0, "")``. ``delta = new_cumulative - 이전 recorded``가 0
         이하이거나 CAS(조건부 UPDATE)가 행을 돌려주지 않으면 delta 0, confirmed는
@@ -572,7 +608,8 @@ class OrderTracker:
         invariant: 이 메서드는 **인메모리 open 캐시를 절대 건드리지 않는다.**
         """
         row = await self._db.execute_fetch_one(
-            """SELECT recorded_filled_qty, ordered_qty, status, terminal_at
+            """SELECT recorded_filled_qty, avg_fill_price, ordered_qty, status,
+                      terminal_at
                  FROM order_tracker WHERE order_id = ?""",
             (order_id,),
         )
@@ -589,6 +626,14 @@ class OrderTracker:
                 new_status=str(row["status"]),
             )
 
+        unit, average = priced_fill(
+            prev,
+            float(row["avg_fill_price"] or 0.0),
+            new_cumulative,
+            avg_price,
+            avg_price if price is None else price,
+            basis,
+        )
         prev_status = str(row["status"])
         now = _utc_text()
         keep_terminal = prev_status in TERMINAL_STATUSES
@@ -613,7 +658,7 @@ class OrderTracker:
             RETURNING recorded_filled_qty""",
             (
                 new_cumulative,
-                avg_price,
+                average,
                 new_status,
                 now,
                 terminal_at,
@@ -637,7 +682,10 @@ class OrderTracker:
             )
         confirmed = float(updated["recorded_filled_qty"] or 0.0)
         return RecordFillResult(
-            delta=delta, confirmed_cumulative=confirmed, new_status=new_status
+            delta=delta,
+            confirmed_cumulative=confirmed,
+            new_status=new_status,
+            price=unit,
         )
 
     def mirror_fill_to_cache(
@@ -951,26 +999,31 @@ class OrderTracker:
         *,
         filled_qty: float,
         price: float,
+        basis: PriceBasis,
         row_qty: float,
         ordered_qty: float,
     ) -> FoldedFills | None:
         """그 번호의 누적을 적고 주문의 누적을 준다. 정정하지 않은 주문이면 ``None``.
 
         **FillApplier 의 트랜잭션 안에서만 호출.** 번호마다의 누적은 줄지 않는다.
+        주문가로 메운 관측이면 늘어난 몫에만 그 가격을 곱해 더한다.
         """
         await self._db.execute(
             """UPDATE order_broker_numbers
                   SET row_qty = MAX(row_qty, ?1),
-                      filled_amount = CASE WHEN filled_qty < ?2 THEN ?3
-                                           ELSE filled_amount END,
+                      filled_amount = CASE
+                          WHEN filled_qty >= ?2 THEN filled_amount
+                          WHEN ?6 THEN filled_amount + (?2 - filled_qty) * ?3
+                          ELSE ?2 * ?3 END,
                       filled_qty = MAX(filled_qty, ?2)
                 WHERE order_id = ?4 AND LTRIM(TRIM(broker_order_id), '0') = ?5""",
             (
                 row_qty,
                 filled_qty,
-                filled_qty * price,
+                price,
                 order_id,
                 order_number_key(number),
+                basis is PriceBasis.ORDERED,
             ),
         )
         rows = await self._numbers(order_id)
@@ -1144,7 +1197,7 @@ class OrderTracker:
         rows = await self._rows(
             f"{_BY_NUMBER} ORDER BY m.number_date DESC, t.rowid",
             (validated, order_number_key(number)),
-            columns=", m.number_date, m.revised",
+            columns=", m.number_date, m.revised, m.counted, m.amount",
             inside=False,
         )
         return [
@@ -1152,6 +1205,8 @@ class OrderTracker:
                 OrderTrackerRecord.from_row(row),
                 str(row["number_date"]),
                 bool(row["revised"]),
+                float(row["counted"]),
+                float(row["amount"]),
             )
             for row in rows
         ]

@@ -17,7 +17,7 @@ import pytest
 
 from ante.eventbus.events import NotificationEvent, PositionMismatchEvent
 from tests.unit._held_reconcile_table import CELLS, OUTSIDE, Kept, held, line
-from tests.unit._received_rows_table import DAY, HELD, WHOLE, Bench
+from tests.unit._received_rows_table import DAY, HELD, WHOLE, Bench, bench
 from tests.unit._stop_limit_rig import SYMBOL, Hands, hands
 from tests.unit._unfinished_rig import ACCOUNT, NO_KEYS
 from tests.unit.held_reconcile_before import (
@@ -172,3 +172,32 @@ async def test_two_bots_are_never_corrected(hands: Hands) -> None:
     assert isinstance(told, NotificationEvent)
     assert told.title == "계좌 단위 포지션 불일치"
     assert (await ready.book())[0] == HELD
+
+
+@pytest.mark.parametrize("shape", [WHOLE, NO_KEYS])
+@pytest.mark.parametrize("side", ["buy", "sell"])
+async def test_a_fill_whose_amount_did_not_grow_rests_too(
+    hands: Hands, side: str, shape: str
+) -> None:
+    """누적 금액이 늘지 않은 시장가의 체결(#3989)의 보류도 같은 판정에 든다."""
+    ready = await bench(hands)
+    sign = 1.0 if side == "buy" else -1.0
+    odno = await ready.order(side, kind="market")
+    row = ready.exchange.orders[odno].row
+    row["ord_unpr"] = "0"
+    ready.exchange.fill(2.0, odno=odno)
+    await ready.poll()
+    assert (await ready.book())[0] == HELD + 2 * sign
+    ready.exchange.fill(2.0, price=0.0, odno=odno)
+    await ready.poll()
+    assert len(ready.desk.tracker.held_fills(ACCOUNT)) == 1
+    actual = HELD + 4 * sign + 5 * sign
+    ready.exchange.positions = {SYMBOL: actual}
+    for _ in range(2):
+        await ready.reconcile(shape)
+        assert (await ready.book())[0] == HELD + 2 * sign
+    row["tot_ccld_amt"] = "4000"
+    await ready.poll()
+    assert (await ready.book())[0] == HELD + 4 * sign
+    await ready.reconcile(shape)
+    assert (await ready.book())[0] == actual

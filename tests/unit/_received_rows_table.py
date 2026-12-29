@@ -142,7 +142,12 @@ class Bench:
             )
 
     async def order(
-        self, side: str, status: str = "", symbol: str = SYMBOL, quantity: float = SIZE
+        self,
+        side: str,
+        status: str = "",
+        symbol: str = SYMBOL,
+        quantity: float = SIZE,
+        kind: str = "limit",
     ) -> str:
         """증권사와 추적에 주문을 둔다. ``status`` 를 주면 그 상태로 끝낸다."""
         odno = f"{len(self.exchange.orders) + 1:010d}"
@@ -171,7 +176,7 @@ class Bench:
             broker_order_id=odno,
             symbol=symbol,
             side=side,
-            order_type="limit",
+            order_type=kind,
             ordered_qty=quantity,
             submitted_date=day,
             submitted_at=clock.now(UTC).isoformat(),
