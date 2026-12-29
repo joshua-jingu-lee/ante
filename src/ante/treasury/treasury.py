@@ -27,7 +27,7 @@ from ante.broker.models import without_repeats
 from ante.core import clock
 from ante.core.amounts import movable, slack
 from ante.core.database import DatabaseError
-from ante.core.fill_report import HeldFillError
+from ante.core.fill_report import HeldFillError, sent_symbol
 from ante.core.money import money, plain_money
 from ante.core.notice_interval import NoticeInterval
 from ante.core.price import SYNCED_PRICE_MISSING, SYNCED_PRICE_STALE, is_valid_price
@@ -2015,8 +2015,8 @@ class Treasury:
             return self._external_eval_amount
         ledger, rows = self._outside
         held = ledger.held_symbols_sync(self._account_id)
-        named = [symbol for symbol, _ in rows]
-        held |= {symbol for symbol in named if named.count(symbol) > 1}
+        named = [sent_symbol(symbol) for symbol, _ in rows]
+        held |= {s for s, _ in rows if named.count(sent_symbol(s)) > 1}
         return self._external_eval_amount - sum(
             value for symbol, value in rows if symbol in held and value > 0
         )

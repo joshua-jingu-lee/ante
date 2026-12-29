@@ -360,7 +360,7 @@ class OrderTracker:
         self._history_since: dict[str, str] = {}
         self._history_whole: set[str] = set()
         self._history_seen: set[str] = set()
-        self._nameless: dict[str, frozenset[str]] = {}
+        self._nameless: dict[str, set[str]] = {}
         self._list_cut: set[str] = set()
         self._held: dict[str, dict[str, HeldFill]] = {}
         self._unlooked: dict[str, OrderTrackerRecord] = {}
@@ -1137,9 +1137,7 @@ class OrderTracker:
         """폴이 끊긴 목록을 받아 만료가 쉰다. 연속 키가 깨진 응답은 세지 않는다."""
         if error is None:
             return
-        self._nameless[account_id] = (
-            self._nameless.get(account_id, frozenset()) | error.nameless
-        )
+        self._nameless.setdefault(account_id, set()).update(error.nameless)
         if not error.cursor_broken:
             self._list_cut.add(account_id)
 
@@ -1148,18 +1146,14 @@ class OrderTracker:
         self._list_cut.discard(account_id)
 
     async def sell_may_fill(self, account_id: str, bot_id: str, symbol: str) -> bool:
-        """그 봇의 그 종목에 체결이 더 올 수 있는 매도가 있는지(trade/03-07).
-
-        마지막 이력이 온전하면 없다. 아니면 상태를 가리지 않고 다 체결되지 않은 매도를
-        보고, 제출일과 정정으로 난 번호의 날짜가 모두 그 이력의 시작일보다 앞이면 뺀다.
-        """
+        """그 봇의 그 종목에 더 체결될 수 있는 매도가 있는지. 온전한 이력 뒤면 없다."""
         if account_id in self._history_whole:
             return False
         found = await self._may_fill(account_id, symbol)
         return any(o.bot_id == bot_id and o.side == "sell" for o in found)
 
     async def _may_fill(self, account_id: str, symbol: str) -> list[OrderTrackerRecord]:
-        """마지막으로 물은 이력에서 체결이 더 올 수 있는 주문. 상태를 가리지 않는다."""
+        """마지막 이력의 시작일부터의 주문 가운데 다 체결되지 않은 것(끝난 것도)."""
         found = await self._records(
             """WHERE account_id = ?1 AND recorded_filled_qty < ordered_qty
                    AND (submitted_date >= ?2 OR EXISTS (
@@ -1169,19 +1163,20 @@ class OrderTracker:
         )
         return [o for o in found if sent_symbol(o.symbol) == sent_symbol(symbol)]
 
-    async def fill_doubt(self, account_id: str, symbol: str) -> FillDoubt | None:
-        """그 계좌의 그 종목의 체결을 다 반영했다고 말할 수 없는 까닭(trade/03-07).
-
-        기동 뒤 이력을 물은 적이 있고 온전히 읽은 적이 없는 계좌만 ``UNSEEN`` 이다.
-        폴러가 없는 계좌는 이력을 묻지 않는다.
-        """
+    def known_doubt(self, account_id: str, symbol: str) -> FillDoubt | None:
+        """``fill_doubt`` 의 까닭 가운데 메모리만 읽고 기다림 없이 답하는 것."""
         held = {sent_symbol(h.record.symbol) for h in self.held_fills(account_id)}
         if sent_symbol(symbol) in held:
             return FillDoubt.HELD
-        nameless = self._nameless.get(account_id, frozenset())
+        nameless = self._nameless.get(account_id, ())
         named = {sent_symbol(name.strip()).upper() for name in nameless}
-        if named & {"", sent_symbol(symbol).upper()}:
-            return FillDoubt.NAMELESS
+        doubtful = named & {"", sent_symbol(symbol).upper()}
+        return FillDoubt.NAMELESS if doubtful else None
+
+    async def fill_doubt(self, account_id: str, symbol: str) -> FillDoubt | None:
+        """그 계좌의 그 종목의 체결을 다 반영했다고 말할 수 없는 까닭(trade/03-07)."""
+        if (known := self.known_doubt(account_id, symbol)) is not None:
+            return known
         asked = self._history_since.keys() - self._history_seen
         if account_id in asked and await self._may_fill(account_id, symbol):
             return FillDoubt.UNSEEN

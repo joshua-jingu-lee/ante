@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Collection, Iterable
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from ante.core.fill_report import sent_symbol
@@ -138,6 +139,8 @@ class PositionReconciler:
         }
 
         corrections: list[dict[str, Any]] = []
+        tracker = self._order_tracker
+        known = tracker.known_doubt if tracker is not None else lambda *_: None
 
         for symbol in _compared(
             internal_map, broker_positions, received_only=received_only
@@ -208,8 +211,8 @@ class PositionReconciler:
                 reason = REASON_QTY_MISMATCH
 
             doubt = None
-            if self._order_tracker is not None and not is_detect_only:
-                doubt = await self._order_tracker.fill_doubt(account_id, symbol)
+            if tracker is not None and not is_detect_only:
+                doubt = await tracker.fill_doubt(account_id, symbol)
             if doubt is not None:
                 reason, is_external_buy = doubt.value, False
 
@@ -294,8 +297,12 @@ class PositionReconciler:
                 avg_price=b_avg if b_avg > 0 else None,
                 reason=reason,
                 account_id=account_id,
+                unless=partial(known, account_id, symbol),
             )
-            corrections.append(correction)
+            if correction:
+                corrections.append(correction)
+            else:
+                logger.warning("그 사이에 안 까닭으로 보정하지 않음: %s", symbol)
 
         if corrections:
             logger.info(

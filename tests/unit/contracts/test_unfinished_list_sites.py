@@ -293,8 +293,8 @@ CORRECTS = ("trade/reconciler.py", "PositionReconciler.reconcile")
 
 
 ASKED = (
-    "if self._order_tracker is not None and (not is_detect_only):\n"
-    "    doubt = await self._order_tracker.fill_doubt(account_id, symbol)"
+    "if tracker is not None and (not is_detect_only):\n"
+    "    doubt = await tracker.fill_doubt(account_id, symbol)"
 )
 "체결을 다 반영했다고 말할 수 없는지 묻는 하나뿐인 문장."
 
@@ -350,6 +350,46 @@ def test_the_books_are_corrected_only_after_the_doubt_is_asked() -> None:
     assert ((other, "_other"), False) in corrected_after_the_doubt(added)
 
 
+WRITE = ("trade/service.py", "TradeService.correct_position")
+
+
+def asked_before_the_write(sources: _Sources) -> list[str]:
+    """보정의 함수에서 장부를 쓰는 문장까지의 문장 가운데 마지막 둘."""
+    body = next(
+        node.body
+        for _, node in _nodes({WRITE[0]: sources[WRITE[0]]})
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "correct_position"
+    )
+    [at] = [n for n, s in enumerate(body) if "force_update" in ast.unparse(s)]
+    return [ast.unparse(s).split("(")[0] for s in body[at - 1 : at + 1]]
+
+
+def test_the_write_asks_again_with_no_wait_in_between() -> None:
+    """쓰기의 바로 앞 문장이 까닭을 다시 묻고, 그 물음은 메모리만 읽는 동기다."""
+    asked = ["if unless", "await self._position_history.force_update"]
+    assert asked_before_the_write(_sources()) == asked
+    assert called(_sources(), "force_update") == [WRITE]
+    given = [
+        ast.unparse(keyword.value)
+        for site, node in _nodes(_sources())
+        if isinstance(node, ast.Call)
+        and ast.unparse(node.func).endswith(".correct_position")
+        for keyword in node.keywords
+        if keyword.arg == "unless"
+    ]
+    assert given == ["partial(known, account_id, symbol)"]
+    known = next(
+        node
+        for _, node in _nodes({TRACKER: _sources()[TRACKER]})
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+        and node.name == "known_doubt"
+    )
+    assert isinstance(known, ast.FunctionDef)
+    line = "        if unless():\n            return {}\n"
+    late = _changed(WRITE[0], line, line + "        await self._recorder.flush()\n")
+    assert asked_before_the_write(late) != asked
+
+
 WRITERS = {
     "asking_history": 1,
     "history_applied": 2,
@@ -360,7 +400,7 @@ WRITERS = {
 FACTS = {
     "_history_since": {"asking_history", "_may_fill", "fill_doubt"},
     "_history_seen": {"history_applied", "fill_doubt"},
-    "_nameless": {"history_applied", "list_cut", "fill_doubt"},
+    "_nameless": {"history_applied", "list_cut", "known_doubt"},
     "_history_whole": {"asking_history", "history_applied", "sell_may_fill"},
     "_list_cut": {"list_cut", "expiry_done", "get_open_orders_for"},
 }

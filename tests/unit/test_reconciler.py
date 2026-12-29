@@ -1751,7 +1751,10 @@ async def _three_notices(**extra):
             await reconciler.reconcile("bot-1", positions, account_id="acc")
         else:
             await reconciler.detect_account_level(positions, account_id="acc")
-        corrections += [call.kwargs for call in trades.correct_position.call_args_list]
+        corrections += [
+            {k: v for k, v in call.kwargs.items() if k != "unless"}
+            for call in trades.correct_position.call_args_list
+        ]
     return seen, corrections
 
 

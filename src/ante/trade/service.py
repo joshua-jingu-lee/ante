@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -154,6 +155,7 @@ class TradeService:
         account_id: str,
         avg_price: float | None = None,
         reason: str = "",
+        unless: Callable[[], object] = lambda: None,
     ) -> dict[str, Any]:
         """포지션을 브로커 기준으로 강제 보정. Reconciler가 호출.
 
@@ -161,7 +163,7 @@ class TradeService:
         force_update는 즉시 DB commit하므로, invalid 값이 일시적으로라도
         positions 테이블에 들어가지 않도록 사전 차단해야 한다. avg_price가 없거나
         0이면 평단을 유지한다. 반환 키는 symbol·old_quantity·new_quantity·
-        old_avg_price·new_avg_price·reason.
+        old_avg_price·new_avg_price·reason. ``unless`` 가 막으면 빈 dict다.
         """
         from ante.account.scoping import require_account_id
 
@@ -173,6 +175,8 @@ class TradeService:
         old_qty = old.get("quantity", 0)
         old_avg = old.get("avg_entry_price", 0.0)
 
+        if unless():
+            return {}
         await self._position_history.force_update(
             bot_id=bot_id,
             symbol=symbol,
