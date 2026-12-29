@@ -3,7 +3,7 @@
 가짜 증권사는 실제의 상태와 목록이 보여 주는 상태를 따로 갖는다. 목록의 행마다 늦음이
 다르고 빠진 행도 있다. 살아 있는 주문의 남은 수량을 0으로 보일 수도 있다. 취소의 행의
 「완료」만은 이루어진 뒤에 적는다(그 앞에 적는 것은 스펙의 대가의 첫째다). 주문은 현지의
-하루를 넘겨 살지 않는다. 행은 실제의 읽는 함수를 지난다.
+하루를 넘겨 살지 않고, 넘겨 사는 세계는 따로 본다. 행은 실제의 읽는 함수를 지난다.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from ante.broker.exceptions import IncompleteListError
@@ -39,6 +39,7 @@ class Book:
     filled: dict[tuple[str, str], int] = field(default_factory=dict)
     shown: dict[tuple[str, str], list[Cells]] = field(default_factory=dict)
     waiting: list[tuple[tuple[str, str], tuple[str, str]]] = field(default_factory=list)
+    overnight: bool = False
     day: int = 0
     issued: int = 0
 
@@ -104,9 +105,10 @@ class Book:
         self.write(key, 0, self.filled[key], prcs_stat_name=DONE)
 
     def sleep(self) -> None:
-        """현지의 하루가 바뀐다. 어제의 주문은 끝나고 번호는 다시 1부터다."""
+        """현지의 하루가 바뀐다. 번호는 다시 1부터다."""
         self.day, self.issued = self.day + 1, 0
-        self.alive.clear()
+        if not self.overnight:
+            self.alive.clear()
 
     def refuse(self, key: tuple[str, str]) -> None:
         del self.alive[key]
@@ -129,9 +131,12 @@ STEPS = (
 )
 
 
-def played(draw: Any) -> Book:
-    book = Book()
+def played(draw: Any, overnight: bool = False) -> Book:
+    book = Book(overnight=overnight)
     book.place()
+    if overnight:
+        book.sleep()
+        book.place()
     for step in draw(st.lists(st.sampled_from(STEPS), max_size=14)):
         living = sorted(book.alive)
         if step == "place":
@@ -145,7 +150,8 @@ def played(draw: Any) -> Book:
             if step == "fill":
                 book.fill(key, draw(st.integers(1, SIZE)))
             elif step == "blur":
-                book.blur(key)
+                if not overnight or key[1] == DAYS[0]:
+                    book.blur(key)
             elif step == "cancel":
                 book.ask_cancel(key)
             elif step == "change":
@@ -162,12 +168,14 @@ def read(cells: Cells) -> KISOverseasOrderRow:
 
 
 @st.composite
-def markets(draw: Any) -> tuple[Book, list[KISOverseasOrderRow]]:
-    """장부와, 행마다 다른 때의 꼴로 보인 목록."""
-    book = played(draw)
+def markets(
+    draw: Any, overnight: bool = False
+) -> tuple[Book, list[KISOverseasOrderRow]]:
+    """장부와, 행마다 다른 때의 꼴로 보인 목록. 밤을 넘기는 세계에는 빠진 행이 없다."""
+    book = played(draw, overnight)
     rows = []
     for versions in book.shown.values():
-        late = draw(st.integers(0, len(versions)))
+        late = draw(st.integers(0, len(versions) - overnight))
         if late < len(versions):
             rows.append(read(versions[-1 - late]))
     return book, draw(st.permutations(rows))
@@ -177,6 +185,21 @@ def markets(draw: Any) -> tuple[Book, list[KISOverseasOrderRow]]:
 def test_a_living_order_is_never_read_as_cancelled(
     market: tuple[Book, list[KISOverseasOrderRow]],
 ) -> None:
+    book, rows = market
+    for order in rows:
+        if (order.order_id, order.order_date) in book.alive:
+            assert not cancel_ended(order, rows)
+
+
+@settings(max_examples=600)
+@given(markets(overnight=True))
+def test_an_order_that_lives_over_the_night_is_not_read_as_cancelled(
+    market: tuple[Book, list[KISOverseasOrderRow]],
+) -> None:
+    """주문이 하루를 넘겨 살고 번호가 날마다 다시 쓰이는 세계.
+
+    남은 수량을 앞서 0으로 보이는 것은 첫날의 주문뿐이다.
+    """
     book, rows = market
     for order in rows:
         if (order.order_id, order.order_date) in book.alive:

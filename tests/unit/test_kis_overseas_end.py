@@ -85,7 +85,16 @@ CANCELS = (
     "전날",
     "다음 날",
     "두 날 뒤",
+    "완료와 거부의 두 행",
+    "거부와 완료의 두 행",
+    "완료와 전송의 두 행",
+    "완료와 거부사유의 두 행",
+    "완료와 다른 주문을 가리키는 두 행",
+    "완료와 정정의 두 행",
+    "완료의 같은 행이 둘",
+    "거부된 다른 번호와 완료",
 )
+REUSED = ("없음", "전날에", "다음 날에")
 CHANGES = ("없음", "완료", "전송", "거부", "구분을 모름")
 TWINS = ("하나", "같은 행이 둘", "다른 행이 둘")
 DAYS = {"현지": LOCAL, "한국": KOREAN}
@@ -97,12 +106,14 @@ ENDED = {
     "체결": ("없음", "일부"),
     "상태명": ("완료",),
     "거부사유": ("비었다",),
-    "취소의 행": ("완료", "다음 날"),
+    "취소의 행": ("완료", "다음 날", "완료의 같은 행이 둘", "거부된 다른 번호와 완료"),
     "정정의 행": ("없음", "거부"),
     "같은 번호": ("하나", "같은 행이 둘"),
     "날짜": ("현지", "한국"),
 }
-"취소인 칸의 전부. 축마다 이 값들이고, 하나라도 다르면 취소가 아니다."
+"""취소인 칸의 전부. 축마다 이 값들이고, 하나라도 다르면 취소가 아니다.
+
+같은 번호가 다음 날 다시 쓰였으면 다음 날의 취소도 취소가 아니다."""
 
 
 def _cancels(days: tuple[str, ...]) -> dict[str, list[KISOverseasOrderRow]]:
@@ -118,6 +129,42 @@ def _cancels(days: tuple[str, ...]) -> dict[str, list[KISOverseasOrderRow]]:
         "전날": [cancel(ord_dt=before)],
         "다음 날": [cancel(ord_dt=after)],
         "두 날 뒤": [cancel(ord_dt=later)],
+        "완료와 거부의 두 행": [
+            cancel(ord_dt=day),
+            cancel(ord_dt=day, prcs_stat_name=REFUSED),
+        ],
+        "거부와 완료의 두 행": [
+            cancel(ord_dt=day, prcs_stat_name=REFUSED),
+            cancel(ord_dt=day),
+        ],
+        "완료와 전송의 두 행": [
+            cancel(ord_dt=day),
+            cancel(ord_dt=day, prcs_stat_name=SENT),
+        ],
+        "완료와 거부사유의 두 행": [
+            cancel(ord_dt=day),
+            cancel(ord_dt=day, rjct_rson=WHY),
+        ],
+        "완료와 다른 주문을 가리키는 두 행": [
+            cancel(ord_dt=day),
+            cancel(ord_dt=day, orgn_odno=OTHER),
+        ],
+        "완료와 정정의 두 행": [
+            cancel(ord_dt=day),
+            cancel(ord_dt=day, rvse_cncl_dvsn="01", orgn_odno=OTHER),
+        ],
+        "완료의 같은 행이 둘": [cancel(ord_dt=day), cancel(ord_dt=day)],
+        "거부된 다른 번호와 완료": [
+            row(
+                "0000000007",
+                ord_dt=day,
+                rvse_cncl_dvsn="02",
+                orgn_odno=ORDER,
+                prcs_stat_name=REFUSED,
+                rjct_rson=WHY,
+            ),
+            cancel(ord_dt=day),
+        ],
     }
 
 
@@ -157,21 +204,29 @@ def test_the_grid_of_the_seven_conditions() -> None:
                 filled=FILLS[filled],
                 prcs_stat_name=SENT,
             )
+            reused = {
+                "없음": [],
+                "전날에": [row(ORDER, ord_dt=days[0])],
+                "다음 날에": [row(ORDER, ord_dt=days[2])],
+            }
             twins = {"하나": [], "같은 행이 둘": [order], "다른 행이 둘": [open_twin]}
-            for sent, changed, twin in itertools.product(CANCELS, CHANGES, TWINS):
+            for sent, changed, twin, again in itertools.product(
+                CANCELS, CHANGES, TWINS, REUSED
+            ):
                 cell = (kind, original, left, filled, state, reason)
                 cell += (sent, changed, twin, basis)
                 rows = [*twins[twin], order, *cancels[sent], *changes[changed]]
+                rows += reused[again]
                 expected = all(
                     value in allowed
                     for value, allowed in zip(cell, ENDED.values(), strict=True)
-                )
+                ) and (sent, again) != ("다음 날", "다음 날에")
                 found = cancel_ended(order, rows)
                 tally[found] += 1
                 if found is not expected:
-                    wrong.append(cell)
+                    wrong.append((*cell, again))
     assert wrong[:5] == []
-    assert tally == {True: 64, False: 486_000 - 64}
+    assert tally == {True: 352, False: 2_624_400 - 352}
 
 
 NAMED: dict[str, tuple[dict[str, Any], list[KISOverseasOrderRow]]] = {
@@ -280,6 +335,46 @@ def test_the_second_cancel_counts_when_the_first_was_refused() -> None:
         rjct_rson=WHY,
     )
     assert cancel_ended(order, [order, refused, cancel()])
+
+
+def test_the_cancel_of_tomorrows_order_is_not_of_todays() -> None:
+    """번호가 날마다 다시 쓰인다. 다음 날의 취소는 그 날 그 번호의 주문의 것이다."""
+    order, again = row(ORDER), row(ORDER, ord_dt="20261229")
+    late = cancel(ord_dt="20261229")
+    assert cancel_ended(order, [order, late])
+    assert not cancel_ended(order, [order, again, late])
+    assert cancel_ended(again, [order, again, late])
+    same_day = cancel()
+    assert cancel_ended(order, [order, again, same_day])
+
+
+@pytest.mark.parametrize(
+    "twin",
+    [
+        {"prcs_stat_name": REFUSED},
+        {"prcs_stat_name": SENT},
+        {"rjct_rson": WHY},
+        {"rjct_rson": GONE},
+    ],
+)
+def test_the_rows_of_one_cancel_must_all_be_done(twin: dict[str, Any]) -> None:
+    order = row(ORDER)
+    for rows in ([cancel(), cancel(**twin)], [cancel(**twin), cancel()]):
+        assert not cancel_ended(order, [order, *rows])
+    assert cancel_ended(order, [order, cancel(), cancel()])
+
+
+def test_a_change_written_as_a_cancel_ends_the_old_number_only() -> None:
+    """스펙의 대가. 새 번호의 주문은 이 판정이 다루지 않는다."""
+    old, new = row(ORDER), row(CHANGE, left=10)
+    rows = [old, cancel(), new]
+    assert cancel_ended(old, rows)
+    assert not cancel_ended(new, rows)
+
+
+def test_an_original_number_of_zeros_is_empty() -> None:
+    order = row(ORDER, orgn_odno="0000000000")
+    assert cancel_ended(order, [order, cancel()])
 
 
 def test_a_number_that_is_not_finite_is_not_a_cancel() -> None:
