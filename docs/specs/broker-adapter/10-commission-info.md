@@ -23,7 +23,7 @@ API 장애 시 연쇄 호출을 방지하는 서킷 브레이커. CLOSED → OPE
 
 공개 메서드: `src/ante/broker/circuit_breaker.py`의 `CircuitBreaker`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
-상태 전환 시 `CircuitBreakerEvent`를 EventBus에 발행한다. 닫힘에서 열림이 되면 사람에게 알리고, 다시 열리면 6시간마다 알리고, 알린 뒤 닫히면 한 번 알린다([17](17-notification-events.md)의 2와 3). 요청은 발행을 기다리지 않는다.
+상태 전환 시 `CircuitBreakerEvent`를 EventBus에 발행한다. 사람에게 알리는 때와 간격은 [17](17-notification-events.md)의 2와 3이 정한다. 요청은 발행을 기다리지 않는다.
 
 **무엇을 세는가 (normative, #3951)**: 차단기는 증권사에 닿지 못했거나 증권사가 받지 못한 것과 접수 여부를 알 수 없는 것만 실패로 센다. 증권사가 답한 분명한 거부는 오류 코드가 등록됐든 아니든 세지 않고, 성공으로도 적지 않는다. 이 표가 회계의 정본이다. 되풀이의 규칙은 아래 「에러 처리 및 재시도」가 정하고 셈과 따로다.
 
