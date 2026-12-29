@@ -59,6 +59,11 @@ REFUSALS = {
     "403/one/APBK0919",
     f"418/one/{MODEL}",
     "418/one/APBK0919",
+    *(
+        f"{status}/{shape}"
+        for status in (200, 400, 403, 418)
+        for shape in ("refused-empty-number", "refused-plain-two-names")
+    ),
 }
 SHAPES: dict[str, Outcome] = {
     **wide_answers(),
@@ -79,16 +84,17 @@ def counted(name: str) -> int:
     if "/" not in name:
         return int(name in ("timeout", "reset"))
     status, result, *rest = name.split("/")
-    code = rest[0] if rest else ""
+    code = rest[0] if rest else EXTRAS.get(result, {}).get("msg_cd", "")
+    known = bool(rest) or result in EXTRAS
     permanent = code in ("APBK0919", "APBK0013")
     if status == "200":
         text = code not in ("null", "number")
         refused = expected(name) in (REFUSED, ACCEPTED)
         plain = text and not permanent and code != "EGW00133"
-        return int((bool(rest) or result in EXTRAS) and plain and not refused)
+        return int(known and plain and not refused)
     if status not in ("429", "500", "502", "503"):
         return 0
-    read = rest and result not in ("absent", "empty", "zero")
+    read = known and result not in ("absent", "empty", "zero")
     return int(not (read and permanent))
 
 
@@ -150,7 +156,7 @@ async def test_only_a_limit_reply_sends_the_order_again() -> None:
                 wrong.append(f"{tr_id} {name}: {got}")
             ends[expected(name)] += 1
     assert not wrong, (len(wrong), wrong[:20])
-    assert ends == {RESENT: 76, REFUSED: 52, ACCEPTED: 72, UNKNOWN: 7784}
+    assert ends == {RESENT: 76, REFUSED: 84, ACCEPTED: 72, UNKNOWN: 8192}
 
 
 @pytest.mark.parametrize("limits", [1, 2, 3])
@@ -200,6 +206,13 @@ async def test_the_reply_after_a_limit_decides_the_end(limits: int) -> None:
         "429/numbered-no-code",
         "200/numbered-limit",
         "500/numbered-by-int",
+        "200/refused-other-name-301",
+        "200/refused-other-name-302",
+        "200/refused-two-names",
+        "400/refused-permanent-two-names",
+        "200/refused-numbered-no-code",
+        "200/refused-numbered-permanent",
+        "400/refused-numbered",
         "200/padded-APBK0919",
         "400/padded-APBK0919",
         "200/padded-EGW00301",
@@ -236,4 +249,4 @@ async def test_the_domestic_requests_end_as_before() -> None:
             for what, after in row.items():
                 assert after == before[name][what], f"{is_paper} {name} {what}"
                 cells += 1
-    assert cells == 25935
+    assert cells == 27365

@@ -35,6 +35,9 @@ WIDE_STATUSES = (*STATUSES, 403, 408, 418)
 WIDE_RESULTS = {**RESULTS, "zero": "0"}
 WIDE_CODES = {**CODES, "APBK0013": "APBK0013"}
 LIMIT = {"rt_cd": "1", "msg_cd": "EGW00201"}
+STRANGE = {"rt_cd": "1", "msg_cd": "ZZZZ0001"}
+PERMANENT = {"rt_cd": "1", "msg_cd": "APBK0919"}
+NUMBERED = {"output": {"ODNO": "0000001"}}
 EXTRAS: dict[str, dict[str, Any]] = {
     "other-name-unsure": {"error_code": "EGW00301"},
     "other-name-unknown": {"error_code": "ZZZZ0001"},
@@ -47,6 +50,16 @@ EXTRAS: dict[str, dict[str, Any]] = {
     "numbered-by-int": {**LIMIT, "output": {"ODNO": 1}},
     "numbered-no-code": {"output": {"ODNO": "0000001"}},
     "empty-number": {**LIMIT, "output": {"ODNO": ""}},
+    "refused-other-name-301": {"rt_cd": "1", "error_code": "EGW00301"},
+    "refused-other-name-302": {"rt_cd": "1", "error_code": "EGW00302"},
+    "refused-other-name-padded": {**STRANGE, "error_code": "EGW00301 "},
+    "refused-two-names": {**STRANGE, "error_code": "EGW00301"},
+    "refused-permanent-two-names": {**PERMANENT, "error_code": "EGW00302"},
+    "refused-numbered": {**STRANGE, **NUMBERED},
+    "refused-numbered-permanent": {**PERMANENT, **NUMBERED},
+    "refused-numbered-no-code": {"rt_cd": "1", **NUMBERED},
+    "refused-empty-number": {**PERMANENT, "output": {"ODNO": ""}},
+    "refused-plain-two-names": {**STRANGE, "error_code": "ZZZZ0002"},
     **{
         f"padded-{code.strip()}": {"rt_cd": "1", "msg_cd": code}
         for code in ("APBK0919 ", " APBK0013", " EGW00201", "EGW00301 ", " ZZZZ0001 ")

@@ -93,6 +93,11 @@ def test_one_definition_decides_the_overseas_orders() -> None:
         (KIS, "_marked"): 1,
         UNKNOWN: 1,
     }
+    assert _names(sources, "_MAYBE_PLACED_ATTR") == {
+        (KIS, ""): 1,
+        (KIS, "_marked"): 1,
+        OVERSEAS_REFUSED: 1,
+    }
     assert _names(sources, "_OVERSEAS_NEW_ORDER_TR_IDS") == {
         (KIS, ""): 3,
         UNKNOWN: 1,

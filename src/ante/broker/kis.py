@@ -61,6 +61,7 @@ from ante.broker.kis_response import (
     KISPrice,
     KISResponse,
     KISTokenResponse,
+    text_or_empty,
 )
 from ante.broker.models import CommissionInfo, LivingOrder, StopLimitTerms
 from ante.broker.unfinished_lists import NAMELESS_FILLS, UnfinishedLists
@@ -129,6 +130,7 @@ _ORDER_OUTCOME_UNKNOWN_PREFIX = "주문 접수 여부 미상 — 다시 보내�
 _RT_CD_MISSING_ATTR = "_kis_rt_cd_missing"
 _ANSWERED_ATTR = "_kis_answered_refusal"
 _LIMITED_ATTR = "_kis_call_limited"
+_MAYBE_PLACED_ATTR = "_kis_maybe_placed"
 
 _CALL_LIMIT_MSG_CODE = "EGW00201"
 _OVERSEAS_ACCEPTED_EXAMPLE_MSG_CODE = "APBK0013"
@@ -298,6 +300,7 @@ def _overseas_refused(error: Exception, tr_id: str) -> bool:
         tr_id in _OVERSEAS_NEW_ORDER_TR_IDS
         and isinstance(error, APIError)
         and bool(getattr(error, _ANSWERED_ATTR, False))
+        and not getattr(error, _MAYBE_PLACED_ATTR, False)
         and error.status_code < 500
         and error.status_code != 408
         and error.error_code != _OVERSEAS_ACCEPTED_EXAMPLE_MSG_CODE
@@ -345,9 +348,11 @@ def _marked(error: APIError, resp: KISResponse) -> APIError:
     codes = error_code_values(resp.body)
     named = resp.code == _CALL_LIMIT_MSG_CODE or (over and not codes)
     alone = all(code == _CALL_LIMIT_MSG_CODE for code in codes)
-    unplaced = KISOrderOutput.from_body(resp.body).odno in (None, "")
+    placed = KISOrderOutput.from_body(resp.body).odno not in (None, "")
+    unsure = any(text_or_empty(code).strip() in UNSURE_MSG_CODES for code in codes)
     heard = error.status_code == 0 or is_retryable_http_status(error.status_code)
-    setattr(error, _LIMITED_ATTR, told and named and alone and unplaced and heard)
+    setattr(error, _LIMITED_ATTR, told and named and alone and not placed and heard)
+    setattr(error, _MAYBE_PLACED_ATTR, placed or unsure)
     return error
 
 
