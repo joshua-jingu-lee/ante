@@ -42,7 +42,7 @@ ante signal connect --key sk_a1b2c3d4
 → {"type": "signal", "symbol": "005930", "side": "buy", "quantity": 10, "reason": "..."}
 
 # Ante → 외부: 체결 통보
-← {"type": "fill", "order_id": "ORD-001", "symbol": "005930", "side": "buy", "qty": 10, "price": 58200}
+← {"type": "fill", "order_id": "ORD-001", "symbol": "005930", "side": "buy", "quantity": 10, "price": 58200}
 
 # 외부 → Ante: 데이터 조회 요청
 → {"type": "query", "method": "positions"}
