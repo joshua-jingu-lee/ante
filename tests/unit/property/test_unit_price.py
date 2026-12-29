@@ -104,7 +104,7 @@ def test_broken_amounts_are_ordered_or_held_and_made_up_later(
     counted = average = 0.0
     true = given_ = booked = allowed = Fraction(0)
     cumulative = 0
-    for (quantity, price), how in zip(lots, seen, strict=False):
+    for at, ((quantity, price), how) in enumerate(zip(lots, seen, strict=False)):
         cumulative += quantity
         true += quantity * price
         if how == KNOWN:
@@ -118,13 +118,15 @@ def test_broken_amounts_are_ordered_or_held_and_made_up_later(
         answer = read_fill(row, _order(kind, total, counted, average))
         width = slack(float(given_), counted * average)
         stuck = counted > 0 and float(given_) - counted * average <= width / 2
+        whole = all(shown == KNOWN for shown in seen[: at + 1])
         if isinstance(answer, UnfitFill):
+            assert not whole
             assert kind == "market" and answer.filled
             assert how != KNOWN or abs(true - booked) <= allowed + Fraction(width) * 2
             continue
         assert isinstance(answer, FillReport)
         unknown = answer.basis is PriceBasis.ORDERED
-        assert not (unknown and kind == "market")
+        assert not (unknown and (kind == "market" or whole))
         assert unknown or not (cell is None or stuck)
         delta = cumulative - counted
         unit, average = priced_fill(

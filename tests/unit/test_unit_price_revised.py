@@ -241,3 +241,18 @@ async def test_a_changed_amount_waits_for_its_own_number(two: Any, came: float) 
         assert fills == [(2.0, came / 2), (1.0, 980.0), (7.0, 980.0)]
         assert (await at.record()).status == "filled"
         assert sum(q * p for q, p in fills) == came + 7840
+
+
+async def test_a_part_at_the_average_of_the_order_keeps_that_price(two: Any) -> None:
+    """체결분의 단가가 접은 평균과 같아도 그 번호의 평균(925)으로 적지 않는다."""
+    async with two() as at:
+        await at.submit()
+        order = Two(at)
+        await order.modify(9)
+        order.show(OLD, 1, 1000)
+        await order.poll()
+        order.show(NEW, 1, 900)
+        await order.poll()
+        order.show(NEW, 2, 1850)
+        await order.poll()
+        assert await order.fills() == [(1.0, 1000.0), (1.0, 900.0), (1.0, 950.0)]

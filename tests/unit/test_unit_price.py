@@ -17,8 +17,8 @@ from typing import Any
 import pytest
 
 from ante.core.amounts import slack
-from tests.unit._revised_rig import Revised, fresh
-from tests.unit._stop_limit_rig import Hands, hands
+from tests.unit._revised_rig import Revised, fresh, revised
+from tests.unit._stop_limit_rig import Hands, hands, within
 from tests.unit._unfit_rig import DAY, FREED, HELD, TOLD, place, polled, seen
 from tests.unit._unit_price_rig import (
     ABROAD,
@@ -241,6 +241,7 @@ async def test_broken_amounts_leave_more_only_in_the_accepted_cells(
             if quantity != count:
                 held += 1
                 assert cell.kind == "market"
+                assert set(cell.seen[: at + 1]) != {KNOWN}
                 if cell.side == BUY:
                     last = new["after"][at - 1] if at else [500_000.0 - 3_600, 3_600.0]
                     assert [available, reserved] == last[:2]
@@ -417,6 +418,122 @@ async def test_what_was_booked_before_stays_off(tmp_path: Path) -> None:
         till.at.show(BUY, 3, 3, 3000.0)
         await till.poll()
         assert await till.fills() == [[1.0, 900.0], [1.0, 950.0], [1.0, 1100.0]]
+
+
+@pytest.mark.parametrize(
+    ("side", "ordered", "units"),
+    [(SELL, 800.0, (11_200.0, 1000.0)), (BUY, 1200.0, (1200.0, 1200.0))],
+)
+async def test_an_order_ordered_before_the_upgrade_is_made_up_once(
+    tmp_path: Path, side: str, ordered: float, units: tuple[float, float]
+) -> None:
+    """F. 올리기 전에는 주문가로 적은 관측의 뒤에 누적 전체의 평균이 주문가로 남았다.
+
+    100주 900 뒤의 1주가 그렇게 적힌 주문에 1000의 체결이 1주씩 온다. 매도는 첫 체결분이
+    차이를 떠안고 그 뒤는 맞다(합은 10000 크다). 매수는 적은 금액이 증권사의 것을 넘어
+    있어 넘지 않을 때까지 주문가로 적힌다(합이 크다).
+    """
+    async with ledger(tmp_path / "upgraded.db") as db:
+        till = Till(db, HOME, "upgraded-1")
+        await till.place(side, "limit", 103)
+        till.at.show(side, 103, 100, 90_000.0)
+        await till.poll()
+        till.at.show(side, 103, 101, 0.0)["tot_ccld_amt"] = ""
+        await till.poll()
+        await db.execute("UPDATE order_tracker SET avg_fill_price = ?", (ordered,))
+        await till.boot()
+        for filled, amount in ((102, 92_000.0), (103, 93_000.0)):
+            till.at.show(side, 103, filled, amount)
+            await till.poll()
+        fills = await till.fills()
+        assert fills[:2] == [[100.0, 900.0], [1.0, ordered]]
+        assert fills[2:] == [[1.0, unit] for unit in units]
+        if side == SELL:
+            assert total(fills) - 93_000.0 == 10_000.0
+        else:
+            assert total(fills) > 93_000.0
+
+
+async def test_a_part_seen_before_the_upgrade_is_made_up_once(tmp_path: Path) -> None:
+    """F. 올리기 앞의 마지막 관측에 금액이 400만 왔다. 다음 체결분이 1600이 된다."""
+    async with ledger(tmp_path / "upgraded.db") as db:
+        till = Till(db, HOME, "upgraded-2")
+        await till.place(BUY, "limit", 103)
+        for filled, amount in ((100, 90_000.0), (101, 90_400.0)):
+            till.at.show(BUY, 103, filled, amount)
+            await till.poll()
+        older = 90_400.0 / 101
+        await db.execute("UPDATE trades SET price = ? WHERE quantity = 1", (older,))
+        await till.boot()
+        for filled, amount in ((102, 92_000.0), (103, 93_000.0)):
+            till.at.show(BUY, 103, filled, amount)
+            await till.poll()
+        fills = await till.fills()
+        assert near(fills[2][1], 1600.0, 92_000.0) and near(fills[3][1], 1000.0, 93_000)
+        assert near(total(fills) - 93_000.0, older - 400.0, 93_000.0)
+
+
+@pytest.mark.parametrize("quantity", [10, 100, 300])
+async def test_the_price_that_makes_up_grows_with_what_came_before(
+    tmp_path: Path, quantity: int
+) -> None:
+    """B와 G. 900의 체결 1주의 단가가 앞의 수량에 비례해 멀어진다. 합은 맞다."""
+    whole = 900.0 * (quantity + 1)
+    async with ledger(tmp_path / "far.db") as db:
+        for name, side, first, unit in (
+            ("ordered", SELL, None, 900.0 + 100.0 * quantity),
+            ("partly", BUY, 450.0 * quantity, 900.0 + 450.0 * quantity),
+        ):
+            till = Till(db, HOME, f"far-{name}")
+            await till.place(side, "limit", quantity + 1)
+            row = till.at.show(side, quantity + 1, quantity, first or 0.0)
+            if first is None:
+                row["tot_ccld_amt"] = ""
+            await till.poll()
+            till.at.show(side, quantity + 1, quantity + 1, whole)
+            await till.poll()
+            fills = await till.fills()
+            assert near(fills[1][1], unit, whole) and near(total(fills), whole)
+
+
+async def test_a_whole_market_row_below_what_was_booked_is_held(tmp_path: Path) -> None:
+    """C. 반올림된 평균가만 온 300주 뒤의 온전한 전량. 보류와 예약이 남고 알린다."""
+    async with ledger(tmp_path / "rounded.db") as db:
+        till = Till(db, HOME, "rounded-1")
+        await till.place(BUY, "market", 301)
+        till.at.show(BUY, 301, 300, 0.0).update(tot_ccld_amt="", avg_prvs="101")
+        await till.poll()
+        before = await till.money()
+        till.at.show(BUY, 301, 301, 300 * 100.5 + 100.0)
+        for _ in range(3):
+            await till.poll()
+        assert await till.money() == before and before[1] > 0
+        assert len(till.tracker.held_fills(till.account)) == 1
+        assert [n.title for n in till.notices].count(HELD) == 1
+
+
+async def test_a_held_whole_market_row_ends_with_the_bot(hands: Hands) -> None:
+    """C. 증권사가 앞의 금액을 낮춰 고친 전량. 날이 지나도 남고 봇의 삭제로 끝난다."""
+    at = await revised(hands)
+    row = await place(at, "market")
+    at.exchange.fill(5.0, 1000.0)
+    await at.poll()
+    at.exchange.fill(5.0, 500.0)
+    row["tot_ccld_amt"] = "4900"
+    for _ in range(3):
+        await at.poll()
+    hands.clock.advance(DAY)
+    for _ in range(2):
+        await at.poll()
+    await at.desk.treasury._release_expired_reservations()
+    cell = await seen(at)
+    assert (cell["trades"], cell["status"]) == ([[5.0, 1000.0]], "partially_filled")
+    assert cell["reserved"] > 0 and HELD in cell["titles"]
+    assert len(at.desk.tracker.held_fills("acc")) == 1
+    assert at.desk.manager is not None
+    await within(at.desk.manager.delete_bot("bot-a"))
+    assert at.desk.tracker.held_fills("acc") == [] and at.desk.reserved() == {}
+    assert (await at.record()).status == "expired"
 
 
 async def test_a_part_of_the_amount_is_made_up_by_the_next_fill(
