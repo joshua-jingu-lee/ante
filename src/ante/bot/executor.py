@@ -527,14 +527,10 @@ class BotEffects:
             )
         if tracker is None:
             return
-        account_id = self._bot.config.account_id
-        records = await tracker.get_open_orders(account_id)
-        closable = await tracker.closable(account_id, bot_id)
-        left = [
-            r.order_id
-            for r in records
-            if r.bot_id == bot_id and r.order_id not in closable
-        ]
+        records = await tracker.get_open_orders(self._bot.config.account_id)
+        own = [r for r in records if r.bot_id == bot_id]
+        closable = tracker.closable(own)
+        left = [r.order_id for r in own if r.order_id not in closable]
         if left:
             raise RuntimeError(
                 f"열린 주문이 남아 예산을 환수하지 않는다: {bot_id} — {', '.join(left)}"

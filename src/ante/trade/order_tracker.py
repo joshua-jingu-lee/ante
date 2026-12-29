@@ -1189,15 +1189,18 @@ class OrderTracker:
         self._unlooked = {o: a for o, a in self._unlooked.items() if a != account_id}
         self._stuck[account_id] = stuck
 
-    async def closable(self, account_id: str, bot_id: str) -> set[str]:
+    def closable(self, records: list[OrderTrackerRecord]) -> set[str]:
         """봇의 삭제를 막지 않는 지난 날의 주문. 보류되지 않은 것은 여기서 보류한다."""
-        for order_id, reason in self._stuck.get(account_id, {}).items():
-            record = await self.get(order_id)
-            if record is not None and record.bot_id == bot_id and record.is_open:
+        for record in records:
+            stuck = self._stuck.get(record.account_id, {})
+            if record.is_open and (reason := stuck.get(record.order_id)) is not None:
                 unfit = UnfitFill("", record.submitted_date, reason, filled=False)
                 self.hold_fill(record, unfit)
-        held = self.held_fills(account_id, bot_id)
-        return {h.record.order_id for h in held if self.is_past_day(h.record)}
+        return {
+            r.order_id
+            for r in records
+            if r.order_id in self._held and self.is_past_day(r)
+        }
 
     async def is_refunded(self, bot_id: str) -> bool:
         """삭제가 예산을 환수한 봇인지. 그런 봇의 주문에는 보류를 걸지 않는다."""
