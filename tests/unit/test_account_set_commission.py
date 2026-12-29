@@ -31,7 +31,7 @@ from click.testing import CliRunner, Result
 
 import ante.main as main_module
 from ante.account.crypto import decrypt_credentials
-from ante.account.errors import AccountError
+from ante.account.errors import AccountAlreadySuspendedError, AccountError
 from ante.account.models import Account, AccountStatus, TradingMode
 from ante.account.service import AccountService
 from ante.audit import AuditLogger
@@ -51,7 +51,7 @@ from ante.treasury.treasury import TREASURY_SCHEMA
 from tests.unit._leftover_rig import relisted, restored
 from tests.unit._stop_limit_rig import ACCOUNT as DESK
 from tests.unit._stop_limit_rig import BOT as DESK_BOT
-from tests.unit._stop_limit_rig import Hands, signal, within
+from tests.unit._stop_limit_rig import Desk, Hands, signal, within
 from tests.unit._virtual_fee_rig import QUOTE, Book
 
 _SRC = Path(main_module.__file__).parent
@@ -702,6 +702,7 @@ def test_the_command_says_which_bots_hold_the_money(env: Env) -> None:
     assert re.findall(r"ante (\w+ \w+)", message) == GUIDE
     for step in ("suspend", "activate"):
         assert re.search(rf"ante account {step} {ACC}\b", message)
+    assert "이미 정지된 계좌면" in message and "거래를 이으려면" in message
     assert env.row() == before
     assert env.set("--sell-rate", "0").exit_code == 0
     assert env.rates() == {**STORED, SELL: 0.0}
@@ -709,11 +710,12 @@ def test_the_command_says_which_bots_hold_the_money(env: Env) -> None:
 
 FIRST = ["account suspend"]
 SECOND = ["account activate", "bot start", "bot stop"]
+RESUMED = ["system start", "account activate"]
 GUIDE = [
-    *("system start", *FIRST, "system stop"),
+    *("system start", *FIRST, "system stop", *RESUMED),
     *("system start", *SECOND, "system stop"),
 ]
-"오류의 글이 이르는 명령의 차례. 둘째 줄은 또 거부될 때의 것이다."
+"오류의 글이 이르는 명령의 차례. 첫 줄의 끝은 거래를 잇는 것, 둘째 줄은 또 거부될 때다."
 
 
 async def _left_by_a_shutdown(hands: Hands, left: str) -> None:
@@ -730,12 +732,37 @@ async def _left_by_a_shutdown(hands: Hands, left: str) -> None:
         await within(desk.poller._poll_and_apply())
 
 
+BOOT_ONLY = ["system start"]
+"이미 정지된 계좌: 서버를 띄우기만 한다."
+
+
+async def _booted_while_suspended(desk: Desk) -> None:
+    """정지로 저장된 계좌의 기동. 다시 낸 정지는 거부되고, 복원의 끝이 정리를 띄운다."""
+    async with opened(desk.path) as (db, service):
+        await db.execute(
+            "UPDATE accounts SET status = 'suspended' WHERE account_id = ?", (DESK,)
+        )
+        account = await service.get(DESK)
+        account.status = AccountStatus.SUSPENDED
+        with pytest.raises(AccountAlreadySuspendedError):
+            await service.suspend(DESK, "t", "t")
+    desk.account.status = AccountStatus.SUSPENDED
+    manager = desk.manager
+    assert manager is not None
+    manager._account_service = desk.accounts
+    await within(manager.restore_bots())
+    await desk.swept()
+
+
 async def _served(hands: Hands, steps: list[str], listed: bool) -> None:
     """서버를 다시 띄워 ``steps`` 를 밟는다."""
     desk = await (relisted if listed else restored)(hands)
     await within(desk.publisher.catch_up_once())
     manager = desk.manager
     assert manager is not None and (DESK_BOT in manager._bots) is listed
+    if steps == BOOT_ONLY:
+        await _booted_while_suspended(desk)
+        return
     if "account activate" in steps:
         desk.account.status = AccountStatus.SUSPENDED
     for step in steps:
@@ -780,6 +807,7 @@ def _until_off(hands: Hands, work: Coroutine[Any, Any, None]) -> None:
         ("partial", False, [FIRST], [0], 1),
         ("untracked", False, [FIRST, SECOND], [1, 1], 0),
         ("unsettled", False, [FIRST, SECOND], [1, 1], 0),
+        ("open", True, [BOOT_ONLY], [0], 1),
         ("open", True, [SECOND], [0], 1),
         ("open", True, [["bot stop"]], [1], 0),
         ("untracked", True, [["bot stop"]], [1], 0),
