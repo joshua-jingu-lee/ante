@@ -778,6 +778,8 @@ def test_the_exit_past_the_deadline_leaves_no_hook_behind(
     assert [r.getMessage() for r in caplog.records if r.name == "asyncio"] == []
     assert (seen["told"], len(seen["player"].fills)) == (1, 1)
     assert len(seen["placed"]) == 3 + (shape == "sending")
+    failed = count(tmp_path / "exit.db", "trades WHERE status = 'failed'")
+    assert failed == (shape == "sending"), "끊긴 제출의 끝이 DB에 적히지 않았다"
     assert [name for name in seen["late"] if name.startswith("on_")] == []
 
 
