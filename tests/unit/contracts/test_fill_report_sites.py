@@ -32,6 +32,8 @@ TAKE = (POLLER, "FillReconcileScheduler._take")
 FALLBACK = (POLLER, "FillReconcileScheduler._apply_position_fallback")
 HOLD = (POLLER, "FillReconcileScheduler._hold")
 LET_GO = (POLLER, "FillReconcileScheduler._let_go")
+UNLOOKED = (POLLER, "FillReconcileScheduler._hold_unlooked")
+DAY = (POLLER, "FillReconcileScheduler._ask_held_day")
 REQUIRED = {
     "order_id",
     "symbol",
@@ -87,6 +89,18 @@ LIVES = (
         "test_a_stop_in_the_middle_of_a_delete_holds_nothing_again",
     ),
     Life(
+        "보지 못한 채 창을 지난 끝난 주문을 건다(_hold_unlooked)",
+        "없음",
+        "test_a_day_never_seen_is_asked_until_it_is_answered",
+        "test_a_day_past_the_watch_is_asked_after_a_reboot",
+    ),
+    Life(
+        "그 날의 온전한 답이 번호 없는 보류를 푼다(_ask_held_day)",
+        "없음",
+        "test_a_day_never_seen_is_asked_until_it_is_answered",
+        "test_a_day_seen_without_a_fill_ends_the_hold",
+    ),
+    Life(
         "반영이 푼다(_apply_whole)",
         "뒤",
         "test_a_failed_fill_keeps_the_hold",
@@ -111,6 +125,55 @@ LIVES = (
         "test_a_stop_in_the_middle_of_a_delete_holds_nothing_again",
     ),
 )
+
+MAKE, AWAITING, FILLS, READ, START = (
+    (TRACKER, f"{TRACKED}.{name}")
+    for name in (
+        "hold_fill",
+        "awaiting_settlement",
+        "awaiting_fills",
+        "held_fills",
+        "__init__",
+    )
+)
+HELD_USES = Counter(
+    {
+        (START, "self._held: Store"): 1,
+        (MAKE, "self._held.setdefault"): 1,
+        (RELEASE, "self._held.get"): 1,
+        (RELEASE, "self._held.pop"): 1,
+        (MIRROR, "self._held.get"): 1,
+        (MIRROR, "self._held.pop"): 1,
+        (CLOSE, "self._held.pop"): 1,
+        (AWAITING, "self._held.keys"): 1,
+        (FILLS, "self._held: Load"): 1,
+        (READ, "self._held.values"): 1,
+        (CLOSABLE, "self._held: Load"): 1,
+    }
+)
+"추적기의 보류의 사전을 만지는 자리 전부와 그 꼴. 비우기와 다시 대입도 든다."
+
+
+def held_uses(sources: _Sources) -> Counter[tuple[_Site, str]]:
+    """추적기의 ``_held`` 가 나오는 자리와, 부르는 메서드나 읽기인지 쓰기인지."""
+    found: Counter[tuple[_Site, str]] = Counter()
+    for site, node in _nodes(sources):
+        for child in ast.iter_child_nodes(node):
+            if not isinstance(child, ast.Attribute) or child.attr != "_held":
+                continue
+            owner = ast.unparse(child.value)
+            if site[0] != TRACKER and "tracker" not in owner:
+                continue
+            outer = f"{owner}._held"
+            if isinstance(node, ast.Attribute):
+                outer = ast.unparse(node)
+            elif isinstance(node, ast.Subscript):
+                outer += f"[]: {type(node.ctx).__name__}"
+            else:
+                outer += f": {type(child.ctx).__name__}"
+            found[(site, outer)] += 1
+    return found
+
 
 COMPARED: dict[_Site, str] = {
     ("core/fill_report.py", "FillReport.misfit"): (
@@ -231,27 +294,22 @@ def test_holds_are_made_and_let_go_in_a_closed_list() -> None:
         {
             ("_hold", TAKE): 2,
             ("_hold", FALLBACK): 1,
+            ("_hold", UNLOOKED): 1,
             ("hold_fill", HOLD): 1,
             ("hold_fill", CLOSABLE): 1,
             ("release_fill", LET_GO): 1,
+            ("release_fill", DAY): 1,
             ("release_fill", WHOLE): 1,
         }
     )
-    dropped = {
-        site
-        for site, node in _nodes(_sources())
-        if isinstance(node, ast.Call)
-        and ast.unparse(node.func) == "self._held.pop"
-        and site[0] == TRACKER
-    }
-    assert dropped == {MIRROR, RELEASE, CLOSE}
+    assert held_uses(_sources()) == HELD_USES
     named = (Path(__file__).parents[1] / "test_held_fill_lives.py").read_text() + (
         Path(__file__).parents[1] / "test_held_fills.py"
     ).read_text()
     for life in LIVES:
         for cell in (life.failing, life.rebooted):
             assert cell.startswith("test_") is (f"async def {cell}(" in named), cell
-    assert len(LIVES) == 8
+    assert len(LIVES) == 10
     assert sites(_sources(), "_let_go") == [TAKE]
     assert sites(_sources(), "close_held") == [
         ("bot/executor.py", "BotEffects._refund")
@@ -307,6 +365,25 @@ def test_control_a_hold_after_the_fill_is_found() -> None:
     moved = _changed(POLLER, line, "")
     moved[POLLER] = moved[POLLER].replace(later, line + later)
     assert not in_order(moved, TAKE, "_sort", "_hold", "_let_go", "apply_cumulative")
+
+
+def test_control_every_way_to_empty_the_holds_is_found() -> None:
+    line = "        numbers.pop(key, None)\n"
+    for way in (
+        "self._held.clear()",
+        "del self._held[order_id]",
+        "self._held = {}",
+        "self._held[order_id] = {}",
+        "self._held.update({})",
+    ):
+        edited = _changed(TRACKER, line, line + f"        {way}\n")
+        assert held_uses(edited) != HELD_USES, way
+    outside = _changed(
+        POLLER,
+        "        self._let_go(rows, blocked)\n",
+        "        self._tracker._held.clear()\n",
+    )
+    assert (TAKE, "self._tracker._held.clear") in held_uses(outside)
 
 
 def test_control_a_raw_comparison_is_found() -> None:

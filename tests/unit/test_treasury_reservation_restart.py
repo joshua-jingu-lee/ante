@@ -998,6 +998,13 @@ async def sync_rounds(node: Node, broker: SyncBroker, rounds: int = 2) -> None:
         await node.treasury.stop_sync()
 
 
+async def looked(node: Node, kept: dict[str, float]) -> None:
+    """기동이 남긴 예약을 확인하고, 이력을 한 번 본 다음의 회수를 돌린다(#3903)."""
+    assert node.treasury.get_reservations(BOT) == kept
+    node.tracker.looked(ACCOUNT_ID, {})
+    await sync_rounds(node, SyncBroker())
+
+
 async def expire(node: Node, account_id: str = ACCOUNT_ID) -> None:
     assert await node.tracker.expire_stale(account_id, before_date=EXPIRE_BEFORE) > 0
 
@@ -1023,6 +1030,7 @@ async def test_restart_releases_expired_reservation(db: Database) -> None:
     await expire(node)
 
     node = await boot(db)
+    await looked(node, {ORDER: RESERVED})
 
     assert node.treasury.get_reservations(BOT) == {}
     assert await stored(db) == {}
@@ -1055,6 +1063,7 @@ async def test_restart_releases_rest_of_partially_filled_expired(
     assert node.treasury.get_reservations(BOT) == {ORDER: RESERVED - first}
 
     node = await boot(db)
+    await looked(node, {ORDER: RESERVED - first})
 
     assert node.treasury.get_reservations(BOT) == {}
     assert await stored(db) == {}
@@ -1237,6 +1246,7 @@ async def test_reclaim_takes_only_expired_order_among_bots(db: Database) -> None
     )
 
     node = await boot(db)
+    await looked(node, {ORDER: RESERVED})
 
     assert node.treasury.get_reservations(BOT) == {}
     assert node.treasury.get_reservations(BOT_B) == {OTHER: OTHER_AMOUNT}
@@ -1271,6 +1281,7 @@ async def test_late_fill_after_reclaim_settles_like_no_reclaim(
     cost = qty * price
 
     node = await boot(db)
+    await looked(node, {ORDER: RESERVED})
     assert node.treasury.get_reservations(BOT) == {}
     await fill(node, qty, qty, price)
 
@@ -1285,6 +1296,7 @@ async def test_reclaim_twice_releases_once(db: Database) -> None:
 
     node = await boot(db)
     node = await boot(db)
+    await looked(node, {ORDER: RESERVED})
     await sync_rounds(node, SyncBroker())
 
     assert_budget(budget_of(node), ALLOCATED, 0.0)
@@ -1410,6 +1422,10 @@ async def test_failed_boot_reclaim_still_initializes(
     node = await funded(db)
     await reserve(node, tracked=True)
     await expire(node)
+    # 기동이 이력을 보기 전에도 회수하는 것은 끝난 지 이틀이 지난 주문뿐이다(#3903).
+    await db.execute(
+        "UPDATE order_tracker SET terminal_at = datetime('now', '-3 days')"
+    )
 
     async def failing(self, bot_id: str, order_id: str) -> None:
         raise RuntimeError("io")
@@ -1469,6 +1485,7 @@ async def test_reclaim_logs_one_info_line(
 
     with caplog.at_level(logging.INFO, logger="ante.treasury.treasury"):
         node = await boot(db)
+        await looked(node, {ORDER: RESERVED, OTHER: OTHER_AMOUNT})
 
     assert reclaim_logs(caplog) == [
         f"{RECLAIM_LOG}: 2건, 130,000원 (account={ACCOUNT_ID})"

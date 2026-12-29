@@ -305,17 +305,15 @@ class FillReconcileScheduler:
         zone = self._tracker.day_zone(self._account_id)
         today = business_date(started, zone)
 
+        watching = await self._tracker.get_late_fill_watch(
+            self._account_id, self._late_fill_watch_since(today, zone)
+        )
+        await self._hold_unlooked({o.order_id for o in watching})
         held = self._tracker.held_fills(self._account_id)
         apart = {h.record.order_id for h in held if h.unfit.date < today}
         everything = await self._tracker.get_open_orders(self._account_id)
         open_orders = [o for o in everything if o.order_id not in apart]
-        watch = [
-            o
-            for o in await self._tracker.get_late_fill_watch(
-                self._account_id, self._late_fill_watch_since(today, zone)
-            )
-            if o.order_id not in apart
-        ]
+        watch = [o for o in watching if o.order_id not in apart]
         candidate_dates = [o.submitted_date for o in [*open_orders, *watch]]
         candidate_dates.extend(e.submitted_date for e in self._fallback_verify.values())
         candidate_dates.extend(h.unfit.date for h in held if h.unfit.date >= today)
@@ -388,6 +386,15 @@ class FillReconcileScheduler:
         freed = {h.record.order_id for h in held if h.record.is_open} - left
         reason = "만료를 기다리는 지난 날의 주문이다"
         self._tracker.looked(self._account_id, dict.fromkeys(freed, reason) | stuck)
+
+    async def _hold_unlooked(self, watched: set[str]) -> None:
+        """다시 띄운 뒤 못 본 채 감시의 창을 지난 주문을 그 날의 답까지 보류한다."""
+        for record in self._tracker.unlooked(self._account_id):
+            if record.order_id not in watched:
+                reason = "다시 띄운 뒤 그 날의 내역을 보지 못했다"
+                await self._hold(
+                    record, UnfitFill("", record.submitted_date, reason, False)
+                )
 
     async def _take(
         self, rows: list[SeenRow], watched: set[str]
@@ -543,6 +550,9 @@ class FillReconcileScheduler:
             if incomplete is not None:
                 logger.warning("보류된 날의 체결 내역이 끝까지 안 옴: %s", incomplete)
             else:
+                for left_over in self._tracker.held_fills(self._account_id):
+                    if (left_over.unfit.key, left_over.unfit.date) == ("", day):
+                        self._tracker.release_fill(left_over.record.order_id, "")
                 await self._tracker.expire_stale(self._account_id, before_date=today)
             return applied
         return 0

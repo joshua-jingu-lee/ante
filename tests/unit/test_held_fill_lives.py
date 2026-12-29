@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from ante.bot.exceptions import BotStateConflict
+from ante.broker.exceptions import IncompleteListError
 from ante.broker.fill_scheduler import business_date_kst
 from ante.core import clock
 from ante.eventbus.events import NotificationEvent
@@ -22,6 +23,7 @@ from tests.unit._stop_limit_rig import (
     ACCOUNT,
     BOT,
     SYMBOL,
+    Desk,
     Hands,
     Placed,
     hands,
@@ -208,24 +210,168 @@ async def test_a_cancelled_hold_keeps_the_reservation_over_a_reboot(
     assert at.desk.available() == pytest.approx(CASH - 4 * PRICE)
 
 
-async def test_an_expired_hold_loses_the_reservation_over_a_reboot(
-    hands: Hands,
-) -> None:
-    """알려진 한계: 만료된 뒤에 온 통보의 보류는 재기동에서 예약을 지키지 못한다."""
-    at = await revised(hands)
-    row = await place(at, "limit")
+async def _expired(at: Revised, hands: Hands, kind: str) -> dict[str, Any]:
+    """만료된 뒤에 온 4주의 체결."""
+    row = await place(at, kind)
     at.exchange.close()
     hands.clock.advance(DAY)
     await at.poll()
     assert (await at.record()).status == "expired"
     at.exchange.fill(4.0, PRICE)
-    row["tot_ccld_qty"] = ""
+    return row
+
+
+async def test_an_expired_hold_keeps_the_reservation_over_a_reboot(
+    tmp_path: Path, hands: Hands
+) -> None:
+    """만료된 주문의 예약도 이력을 볼 때까지 둔다. 그 뒤의 답이 끝을 정한다."""
+    cells = {
+        "수량": put(tot_ccld_qty=""),
+        "종목": put(pdno="000660"),
+        "체결가": unpriced(),
+    }
+    for kind in ("market", "limit", "stop_limit"):
+        for name, change in cells.items():
+            async with fresh(tmp_path / f"{kind}-{name}.db", hands) as at:
+                row = await _expired(at, hands, kind)
+                change(row)
+                await at.poll()
+                on_order = name == "체결가" and kind != "market"
+                kept = {} if on_order else {at.order_id: RESERVED}
+                before = at.desk.available()
+                await at.desk.shut()
+                desk = Desk(tmp_path / f"{kind}-{name}.db", at.exchange)
+                await desk.open(fund=False)
+                at.desk = desk
+                try:
+                    for _ in range(2):
+                        await desk.treasury._release_expired_reservations()
+                        await at.poll()
+                    await desk.treasury._release_expired_reservations()
+                    assert (desk.reserved() == kept) is True, (kind, name)
+                    assert desk.available() <= before + 1e-6 or on_order
+                    row.update(tot_ccld_qty="4", tot_ccld_amt="3980", pdno=SYMBOL)
+                    await at.poll()
+                    await desk.treasury._release_expired_reservations()
+                    assert desk.reserved() == {}, (kind, name)
+                    if not on_order:
+                        assert desk.available() == pytest.approx(CASH - 4 * PRICE)
+                finally:
+                    await within(desk.close())
+
+
+# ── 다시 띄운 뒤 온전한 폴이 없다 ──
+
+
+async def _blind(hands: Hands) -> tuple[Revised, dict[str, Any], Any]:
+    """취소된 보류를 두고 다시 띄운 뒤, 감시의 창이 지나도록 이력의 요청이 실패한다."""
+    at, row = await _unread(hands)
+    await at.cancel()
+    at.desk = await hands.reboot()
+    real = at.desk.broker.get_order_history
+    at.desk.broker.get_order_history = AsyncMock(side_effect=RuntimeError("down"))
+    for _ in range(3):
+        await polled(at)
+        await at.desk.treasury._release_expired_reservations()
+        hands.clock.advance(DAY)
+    assert at.desk.reserved() == {at.order_id: RESERVED}
+    return at, row, real
+
+
+async def test_a_day_never_seen_is_asked_until_it_is_answered(hands: Hands) -> None:
+    """창이 지나도 보지 않은 날을 본 것으로 치지 않고, 이어지면 알린다."""
+    at, row, real = await _blind(hands)
+    for _ in range(3):
+        await polled(at)
+    await at.desk.treasury._release_expired_reservations()
+    assert at.desk.reserved() == {at.order_id: RESERVED}
+    assert HELD in at.desk.titles()
+    at.desk.broker.get_order_history = real
+    row["tot_ccld_qty"] = "4"
     await at.poll()
+    await at.desk.treasury._release_expired_reservations()
+    assert reasons(at) == [] and at.desk.reserved() == {}
+    assert at.desk.available() == pytest.approx(CASH - 4 * PRICE)
+
+
+@pytest.mark.parametrize("gone", [False, True])
+async def test_a_day_seen_without_a_fill_ends_the_hold(
+    hands: Hands, gone: bool
+) -> None:
+    """그 날의 온전한 답에 체결이 없으면(행이 없어도) 풀리고 더 묻지 않는다."""
+    at, row, real = await _blind(hands)
+    at.desk.broker.get_order_history = real
+    row.update(tot_ccld_qty="0", tot_ccld_amt="0")
+    if gone:
+        del at.exchange.orders[row["odno"]]
+    await at.poll()
+    await at.desk.treasury._release_expired_reservations()
+    assert reasons(at) == [] and at.desk.available() == CASH
+    asked = at.exchange.queries
+    await at.poll()
+    assert at.exchange.queries == asked
+
+
+async def test_a_cut_answer_does_not_end_the_day(hands: Hands) -> None:
+    """끝까지 오지 않은 목록은 그 날을 본 것이 아니다."""
+    at, _, _ = await _blind(hands)
+    cut = IncompleteListError("cut", query="inquire-daily-ccld", received=[])
+    at.desk.broker.get_order_history = AsyncMock(side_effect=cut)
+    for _ in range(2):
+        await polled(at)
+    assert reasons(at) == ["다시 띄운 뒤 그 날의 내역을 보지 못했다"]
+    assert at.desk.reserved() == {at.order_id: RESERVED}
+
+
+async def test_a_day_seen_unfit_is_held_by_its_number(hands: Hands) -> None:
+    at, _, real = await _blind(hands)
+    at.desk.broker.get_order_history = real
+    await at.poll()
+    assert reasons(at) == ["체결 수량을 모른다"]
+    assert at.desk.reserved() == {at.order_id: RESERVED}
+
+
+async def test_a_delete_ends_a_day_never_seen(hands: Hands) -> None:
+    at, _, _ = await _blind(hands)
+    await polled(at)
+    assert reasons(at) == ["다시 띄운 뒤 그 날의 내역을 보지 못했다"]
+    await _delete(at)
+    assert reasons(at) == [] and at.desk.reserved() == {}
+
+
+async def test_a_day_past_the_watch_is_asked_after_a_reboot(hands: Hands) -> None:
+    """감시의 창은 지났고 끝난 지 이틀이 안 된 주문은 첫 폴이 그 날을 묻는다."""
+    at, row = await _unread(hands)
+    await at.cancel()
+    hands.clock.advance(2 * DAY)
+    at.desk = await hands.reboot()
+    row["tot_ccld_qty"] = "4"
+    await at.poll()
+    assert (await seen(at))["trades"] == [[4.0, PRICE]]
+    assert reasons(at) == []
+
+
+async def test_a_reboot_two_days_after_the_end_frees_the_reservation(
+    hands: Hands,
+) -> None:
+    """알려진 한계: 끝난 지 이틀이 지난 뒤 다시 띄우면 기동의 회수가 예약을 푼다."""
+    at, _ = await _unread(hands)
+    await at.cancel()
+    hands.clock.advance(3 * DAY)
     assert at.desk.reserved() == {at.order_id: RESERVED}
     at.desk = await hands.reboot()
     assert at.desk.reserved() == {}
-    await at.poll()
-    assert reasons(at) == ["체결 수량을 모른다"]
+
+
+async def test_a_look_at_one_account_keeps_the_others(hands: Hands) -> None:
+    at, _ = await _unread(hands)
+    await at.cancel()
+    at.desk = await hands.reboot()
+    tracker = at.desk.tracker
+    tracker.looked("other", {})
+    assert at.order_id in await tracker.awaiting_settlement()
+    tracker.looked(ACCOUNT, {})
+    assert at.order_id not in await tracker.awaiting_settlement()
 
 
 # ── 앱에서 정정한 새 번호 ──

@@ -114,7 +114,7 @@ async def test_a_reboot_after_the_watch_window_asks_no_more(hands: Hands) -> Non
     at.exchange.fill(4.0, PRICE)
     row["tot_ccld_qty"] = ""
     await at.poll()
-    hands.clock.advance(2 * DAY)
+    hands.clock.advance(3 * DAY)
     at.desk = await hands.reboot()
     row["tot_ccld_qty"] = "4"
     asked = at.exchange.queries

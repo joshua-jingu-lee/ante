@@ -315,7 +315,7 @@ class OrderTracker:
         self._unknown_since: dict[str, float] = {}
         self._old_answers: dict[str, str] = {}
         self._held: dict[str, dict[str, HeldFill]] = {}
-        self._unlooked: dict[str, str] = {}
+        self._unlooked: dict[str, OrderTrackerRecord] = {}
         self._stuck: dict[str, dict[str, str]] = {}
 
     def day_zone(self, account_id: str) -> tzinfo:
@@ -359,13 +359,12 @@ class OrderTracker:
         )
         if last is not None:
             self._last = (last["row"], last["order_id"])
-        rows = await self._db.fetch_all(
-            """SELECT order_id, account_id FROM order_tracker
-                WHERE status = ? AND recorded_filled_qty < ordered_qty
+        ended = await self._records(
+            """WHERE status IN (?, ?) AND recorded_filled_qty < ordered_qty
                   AND terminal_at >= ?""",
-            (OrderStatus.CANCELLED, _utc_text(_LATE_FILL_WINDOW)),
+            (*sorted(LATE_FILL_WATCH_STATUSES), _utc_text(_LATE_FILL_WINDOW)),
         )
-        self._unlooked = {row["order_id"]: row["account_id"] for row in rows}
+        self._unlooked = {record.order_id: record for record in ended}
         logger.info("OrderTracker 초기화 완료 (open 캐시 %d건)", len(self._open_cache))
 
     async def _records(
@@ -1136,7 +1135,7 @@ class OrderTracker:
     async def awaiting_settlement(self) -> frozenset[str]:
         """체결 이벤트의 발행이 끝나지 않았거나 체결의 통보가 보류된 주문.
 
-        기동한 뒤 아직 이력을 보지 못한 취소된 주문도 든다(보류는 메모리에 있다).
+        기동한 뒤 아직 이력을 보지 못한 끝난 주문도 든다(보류는 메모리에 있다).
         """
         unsure = self._held.keys() | self._unlooked.keys()
         if self._outbox is None:
@@ -1180,13 +1179,18 @@ class OrderTracker:
         if not numbers:
             self._held.pop(order_id, None)
 
+    def unlooked(self, account_id: str) -> list[OrderTrackerRecord]:
+        """기동한 뒤 아직 이력을 보지 못한 끝난 주문."""
+        return [r for r in self._unlooked.values() if r.account_id == account_id]
+
     def looked(self, account_id: str, stuck: dict[str, str]) -> None:
         """이력의 행을 모두 본 폴이 끝났다. 끝난 주문의 보류를 이제 안다.
 
         ``stuck`` 은 지난 날의 것인데 열려 있어 봇의 삭제가 보류하고 닫을 주문의
         ID와 까닭이다.
         """
-        self._unlooked = {o: a for o, a in self._unlooked.items() if a != account_id}
+        for record in self.unlooked(account_id):
+            del self._unlooked[record.order_id]
         self._stuck[account_id] = stuck
 
     def closable(self, records: list[OrderTrackerRecord]) -> set[str]:
