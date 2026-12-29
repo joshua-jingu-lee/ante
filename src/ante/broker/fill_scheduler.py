@@ -109,6 +109,12 @@ class CatchUpResult:
     list_incomplete: bool = False
 
 
+def _halted(orders: list[OrderTrackerRecord], today: str) -> dict[str, str]:
+    """번호 없는 체결로 만료가 멈춘 지난 날의 주문과 그 까닭."""
+    reason = "그 날의 내역에 번호 없는 체결이 있다"
+    return {o.order_id: reason for o in orders if o.submitted_date < today}
+
+
 class FillReconcileScheduler:
     """계좌별 체결 백스톱 폴러."""
 
@@ -317,7 +323,8 @@ class FillReconcileScheduler:
         watch = [o for o in watching if o.order_id not in apart]
         candidate_dates = [o.submitted_date for o in [*open_orders, *watch]]
         candidate_dates.extend(e.submitted_date for e in self._fallback_verify.values())
-        candidate_dates.extend(h.unfit.date for h in held if h.unfit.date >= today)
+        fresh = [h for h in held if h.unfit.date >= today]
+        candidate_dates.extend(h.unfit.date for h in fresh)
         if not candidate_dates:
             await self._tell_stop_limits()
             self._unfit.unasked()
@@ -330,13 +337,12 @@ class FillReconcileScheduler:
 
         await self._ask_numbers(open_orders)
         try:
-            with unrecorded(max(candidate_dates) < today):
+            with unrecorded(self._asks_only_stuck([*open_orders, *watch], fresh)):
                 rows, incomplete = await self._ask(from_date, today, zone)
         except ValueError:
             self._unfit.unreadable()
             raise
-        if incomplete is None:
-            self._unfit.readable()
+        self._unfit.readable(whole=incomplete is None)
         watched = {o.order_id for o in watch}
         applied, filled, undated = await self._take(rows, watched)
         history_complete = incomplete is None and not undated
@@ -349,6 +355,7 @@ class FillReconcileScheduler:
 
         if incomplete is None:
             await self._tracker.expire_stale(self._account_id, before_date=today)
+        if incomplete is None or incomplete.query == NAMELESS_FILLS:
             self._expire_stale_fallback_verify(before_date=today)
             self._last_success_poll_date = today
         await self._watch_stop_limits(
@@ -359,21 +366,27 @@ class FillReconcileScheduler:
             from_date=from_date,
             complete=history_complete,
         )
-        asked = ""
+        day = ""
         if incomplete is None:
             applied += await self._ask_held_day(
                 held, today if from_date == today else "", today, zone
             )
             self._end(held, {})
-            asked = self._asked_day
+            day = self._asked_day
         elif incomplete.query == NAMELESS_FILLS:
-            reason = "그 날의 내역에 번호 없는 체결이 있다"
-            past = [o.order_id for o in open_orders if o.submitted_date < today]
-            self._end(held, dict.fromkeys(past, reason))
-        self._unfit.looked(self._tracker.held_fills(self._account_id), asked)
+            self._end(held, _halted(open_orders, today))
+        self._unfit.looked(self._tracker.held_fills(self._account_id), day)
         if incomplete is not None:
             raise incomplete
         return applied
+
+    def _asks_only_stuck(
+        self, orders: list[OrderTrackerRecord], held: list[HeldFill]
+    ) -> bool:
+        """번호 없는 체결로 만료가 멈춘 지난 날의 주문만 묻는지."""
+        asked = {o.order_id for o in orders} | {h.record.order_id for h in held}
+        stuck = self._tracker.are_stuck(self._account_id, asked)
+        return stuck and not self._fallback_verify
 
     async def _ask(
         self, start: str, end: str, zone: tzinfo

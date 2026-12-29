@@ -1193,6 +1193,10 @@ class OrderTracker:
             del self._unlooked[record.order_id]
         self._stuck[account_id] = stuck
 
+    def are_stuck(self, account_id: str, order_ids: set[str]) -> bool:
+        """모두 봇의 삭제가 닫을 지난 날의 주문인지(``looked`` 가 받은 것)."""
+        return order_ids <= self._stuck.get(account_id, {}).keys()
+
     def closable(self, records: list[OrderTrackerRecord]) -> set[str]:
         """봇의 삭제를 막지 않는 지난 날의 주문. 보류되지 않은 것은 여기서 보류한다."""
         for record in records:

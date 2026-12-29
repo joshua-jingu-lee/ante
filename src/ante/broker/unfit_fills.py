@@ -65,9 +65,10 @@ class UnfitFills:
         """해석 오류로 끝난 이력의 조회를 센다."""
         self._polls[_HISTORY] += 1
 
-    def readable(self) -> None:
-        """끝까지 읽은 이력이다. 해석 오류의 셈을 지운다."""
-        self._clear(_HISTORY)
+    def readable(self, *, whole: bool) -> None:
+        """해석한 이력이다. 끝까지 온 것이면 해석 오류의 셈을 지운다."""
+        if whole:
+            self._clear(_HISTORY)
 
     def unasked(self) -> None:
         """이력을 묻지 않은 폴. 해석 오류가 이어지는지 모르므로 셈과 기억을 지운다."""

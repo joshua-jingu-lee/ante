@@ -11,12 +11,13 @@ from typing import Any
 
 import pytest
 
+from ante.account.readiness import ReadinessFlag
 from ante.broker.circuit_breaker import CircuitState
 from ante.core import clock
 from ante.eventbus.events import NotificationEvent
 from tests.unit._revised_rig import Revised, revised
 from tests.unit._stop_limit_rig import ACCOUNT, BOT, Hands, _Answer, hands, signal
-from tests.unit._unfinished_rig import NOTICE
+from tests.unit._unfinished_rig import NOTICE, register, services
 from tests.unit._unfit_rig import DAY, HELD, PRICE, UNREAD, place, polled
 from tests.unit.test_kis_order_outcome_unknown import _status
 
@@ -71,11 +72,28 @@ async def _nameless(at: Revised, hands: Hands) -> None:
 
 
 async def _nameless_rebooted(at: Revised, hands: Hands) -> None:
+    """실제 기동의 등록이 그 날을 읽어 표지를 다시 세운 뒤에 고장 난다."""
     await _nameless(at, hands)
     at.desk = await hands.reboot(start=True)
+    made = services(at.desk)
+    await register(at.desk, made)
+    assert made.runtime_readiness is not None
+    assert made.runtime_readiness.is_ready(ACCOUNT, ReadinessFlag.FILL_RECONCILE)
+    at.desk.poller = made.fill_schedulers[ACCOUNT]
 
 
-@pytest.mark.parametrize("arrange", [_unseen, _held, _nameless, _nameless_rebooted])
+async def _nameless_beside_a_cancel(at: Revised, hands: Hands) -> None:
+    """같은 날에 취소된 보통의 주문이 함께 있다. 그 날을 읽었으면 더 묻지 않는다."""
+    await place(at, "limit", symbol="000100")
+    await at.poll()
+    await at.cancel()
+    await _nameless(at, hands)
+
+
+ARRANGED = [_unseen, _held, _nameless, _nameless_rebooted, _nameless_beside_a_cancel]
+
+
+@pytest.mark.parametrize("arrange", ARRANGED)
 @pytest.mark.parametrize("side", ["sell", "buy"])
 async def test_the_orders_leave_while_a_past_day_fails(
     hands: Hands, arrange: Any, side: str
@@ -93,6 +111,64 @@ async def test_the_orders_leave_while_a_past_day_fails(
     placed = len(at.exchange.placed)
     await at.desk.give(signal("market", side=side))
     assert len(at.exchange.placed) == placed + 1
+
+
+@pytest.mark.parametrize("side", ["sell", "buy"])
+@pytest.mark.parametrize("late", ["buy", "sell", "none"])
+async def test_an_ordinary_order_of_yesterday_is_recorded(
+    hands: Hands, late: str, side: str
+) -> None:
+    """서버가 켜진 채 날이 바뀐 보통의 주문의 조회는 실패를 적어 차단기가 열린다."""
+    at = await revised(hands)
+    await at.desk.hold()
+    if late == "sell":
+        await at.desk.give(signal("limit", side="sell", quantity=5.0))
+    else:
+        await place(at, "limit", symbol=LEFT)
+    await at.poll()
+    _break(at)
+    if late != "none":
+        at.exchange.fill(5.0, 900.0)
+    hands.clock.advance(DAY)
+    breaker = at.desk.broker.circuit_breaker
+    await polled(at)
+    assert breaker.failure_count == 3
+    hands.clock.advance(60)
+    await polled(at)
+    assert breaker.state == CircuitState.OPEN
+    placed = len(at.exchange.placed)
+    await at.desk.give(signal("market", side=side))
+    assert len(at.exchange.placed) == placed
+
+
+async def test_a_boot_that_cannot_read_is_not_ready(hands: Hands) -> None:
+    """기동 때 이력이 고장이면 표지가 없어도 준비가 서지 않아 주문이 나가지 않는다."""
+    at = await revised(hands)
+    await at.desk.hold()
+    await _nameless(at, hands)
+    at.desk = await hands.reboot(start=True)
+    _break(at)
+    made = services(at.desk)
+    assert not await register(at.desk, made)
+    placed = len(at.exchange.placed)
+    await at.desk.give(signal("market", side="sell"))
+    assert len(at.exchange.placed) == placed
+
+
+@pytest.mark.parametrize("arrange", [_held, _nameless])
+async def test_a_success_of_the_past_day_closes_a_half_open_breaker(
+    hands: Hands, arrange: Any
+) -> None:
+    """성공은 다른 요청처럼 적는다."""
+    at = await revised(hands)
+    await arrange(at, hands)
+    breaker = at.desk.broker.circuit_breaker
+    for _ in range(5):
+        breaker.record_failure()
+    hands.clock.advance(61)
+    assert breaker.state == CircuitState.HALF_OPEN
+    await polled(at)
+    assert (breaker.state, breaker.failure_count) == (CircuitState.CLOSED, 0)
 
 
 async def test_the_question_of_today_is_recorded(hands: Hands) -> None:
