@@ -157,17 +157,17 @@ def match_submissions(
         claims = [(r, _claim(r, only, terms, touched)) for r, only in counted]
         picked = [row for row, claim in claims if claim]
         others = groups.keys() - {terms}
-        unclear = [row for row, claim in claims if claim is None]
-        unclear += [r for r in picked if any(same_terms(_terms(r), o) for o in others)]
+        doubtful = [row for row, claim in claims if claim is None]
+        doubtful += [r for r in picked if any(same_terms(_terms(r), o) for o in others)]
         several = len(picked) > len(group) or len({o.bot_id for o in group}) > 1
         paid = [(row.filled or 0) * (row.amount("price") or 0) for row in picked]
         if over and several and len(picked) > 1 and 0 in paid:
-            unclear = picked
-        if unclear or (picked and several):
-            kind = NoticeKind.UNCLEAR if unclear else NoticeKind.SEVERAL
-            if over or not unclear:
-                found.notices.append((kind, group, unclear or picked))
-            if unclear or not over:
+            doubtful = picked
+        if doubtful or (picked and several):
+            kind = NoticeKind.UNCLEAR if doubtful else NoticeKind.SEVERAL
+            if over or not doubtful:
+                found.notices.append((kind, group, doubtful or picked))
+            if doubtful or not over:
                 continue
         ranked = sorted(
             zip(paid, picked), key=lambda p: p[0], reverse=terms.side == "buy"
