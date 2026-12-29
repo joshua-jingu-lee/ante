@@ -6,6 +6,9 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING, Any
 
+from ante.broker.exceptions import APIError, IncompleteListError
+from ante.broker.models import one_row_each
+
 if TYPE_CHECKING:
     from ante.bot.manager import BotManager
     from ante.broker.base import BrokerAdapter
@@ -142,10 +145,28 @@ class ReconcileScheduler:
             logger.debug("대사 대상 봇 없음 (account=%s)", account_id)
             return all_corrections
 
+        received_only = False
         try:
             broker_positions = await self._broker.get_account_positions()
+        except IncompleteListError as exc:
+            if exc.cursor_broken or not exc.whole_rows:
+                logger.exception(
+                    "대사 쉼 — 받은 보유를 쓸 수 없음 (account=%s)", account_id
+                )
+                return all_corrections
+            logger.warning(
+                "보유가 끝까지 오지 않아 받은 종목만 대사 (account=%s): %s",
+                account_id,
+                exc,
+            )
+            broker_positions, received_only = exc.received, True
         except Exception:
             logger.exception("대사 중 브로커 포지션 조회 실패 (account=%s)", account_id)
+            return all_corrections
+        try:
+            broker_positions = one_row_each(broker_positions)
+        except APIError as exc:
+            logger.warning("대사 쉼 (account=%s) — %s", account_id, exc)
             return all_corrections
 
         bot_count = len(account_bots)
@@ -161,6 +182,7 @@ class ReconcileScheduler:
                     account_id=account_id,
                     skip_external_buy=skip_external_buy,
                     dry_run=not is_running,
+                    received_only=received_only,
                 )
                 all_corrections.extend(corrections)
             except Exception:
@@ -175,6 +197,7 @@ class ReconcileScheduler:
                 await self._reconciler.detect_account_level(
                     broker_positions,
                     account_id=account_id,
+                    received_only=received_only,
                 )
             except Exception:
                 logger.exception("계좌 단위 대사 실패 [%s]", account_id)

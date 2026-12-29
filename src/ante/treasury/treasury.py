@@ -23,10 +23,11 @@ from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, TypeGuard
 
 from ante.account.scoping import InvalidAccountIdError, require_account_id
 from ante.broker.exceptions import IncompleteListError
+from ante.broker.models import without_repeats
 from ante.core import clock
 from ante.core.amounts import movable, slack
 from ante.core.database import DatabaseError
-from ante.core.fill_report import HeldFillError
+from ante.core.fill_report import HeldFillError, sent_symbol
 from ante.core.money import money, plain_money
 from ante.core.notice_interval import NoticeInterval
 from ante.core.price import SYNCED_PRICE_MISSING, SYNCED_PRICE_STALE, is_valid_price
@@ -2009,11 +2010,13 @@ class Treasury:
         )
 
     def _external_eval_now(self) -> float:
-        """동기화가 적은 외부 평가액에서 지금 장부에 있는 종목의 몫을 뺀 값."""
+        """외부 평가액에서 지금 장부에 있거나 값이 다르게 두 번 온 종목의 몫을 뺀 값."""
         if self._outside is None:
             return self._external_eval_amount
         ledger, rows = self._outside
         held = ledger.held_symbols_sync(self._account_id)
+        named = [sent_symbol(symbol) for symbol, _ in rows]
+        held |= {s for s, _ in rows if named.count(sent_symbol(s)) > 1}
         return self._external_eval_amount - sum(
             value for symbol, value in rows if symbol in held and value > 0
         )
@@ -2089,6 +2092,7 @@ class Treasury:
                 raise
             incomplete = exc
             broker_positions = exc.received
+        broker_positions = without_repeats(broker_positions)
         handled_symbols: set[str] = set()
         for pos in broker_positions:
             handled_symbols.add(pos["symbol"])

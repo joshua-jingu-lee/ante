@@ -1,0 +1,88 @@
+"""두 표기로 있는 장부의 대사를 고치기 전의 소스에서 뜬 표 (#3958).
+
+``MAIN`` 은 ``26889aa1`` (#3903의 앞 ``b36915e0`` 도 글자까지 같다), ``ONE_SPELLING`` 은
+받은 행을 한 표기에만 견주던 때(``4ad0a584``)의 소스에서 ``_two_spellings_table`` 을
+돌려 낸 글자다. ``MAIN`` 은 보유가 끊긴 회를 쉰다. 초록을 만들려고 고치지 않는다.
+"""
+
+from __future__ import annotations
+
+type Rows = dict[tuple[str, str, str, str], str]
+
+MAIN: Rows = {
+    ("canonical", "none", "whole", "running"): "10:10:10:10 13:13:13:13 7:7:7:7",
+    ("canonical", "none", "whole", "two"): "10:10:10:10 10:10:10:10 10:10:10:10",
+    ("canonical", "none", "no_keys", "running"): "10:10:10:10 10:10:10:13 10:10:10:7",
+    ("canonical", "none", "no_keys", "two"): "10:10:10:10 10:10:10:10 10:10:10:10",
+    ("canonical", "buy", "whole", "running"): "13:13:16:13 16:16:19:16 10:10:13:10",
+    ("canonical", "buy", "whole", "two"): "10:10:13:13 10:10:13:13 10:10:13:13",
+    ("canonical", "buy", "no_keys", "running"): "10:10:13:13 10:10:13:16 10:10:13:10",
+    ("canonical", "buy", "no_keys", "two"): "10:10:13:13 10:10:13:13 10:10:13:13",
+    ("canonical", "sell", "whole", "running"): "7:7:7:7 10:10:10:10 4:4:4:4",
+    ("canonical", "sell", "whole", "two"): "10:10:7:7 10:10:7:7 10:10:7:7",
+    ("canonical", "sell", "no_keys", "running"): "10:10:7:7 10:10:7:10 10:10:7:4",
+    ("canonical", "sell", "no_keys", "two"): "10:10:7:7 10:10:7:7 10:10:7:7",
+    ("short", "none", "whole", "running"): "0:0:0:0 0:0:0:0 0:0:0:0",
+    ("short", "none", "whole", "two"): "10:10:10:10 10:10:10:10 10:10:10:10",
+    ("short", "none", "no_keys", "running"): "10:10:10:0 10:10:10:0 10:10:10:0",
+    ("short", "none", "no_keys", "two"): "10:10:10:10 10:10:10:10 10:10:10:10",
+    ("short", "buy", "whole", "running"): "0:0:3:0 0:0:3:0 0:0:3:0",
+    ("short", "buy", "whole", "two"): "10:10:13:13 10:10:13:13 10:10:13:13",
+    ("short", "buy", "no_keys", "running"): "10:10:13:0 10:10:13:0 10:10:13:0",
+    ("short", "buy", "no_keys", "two"): "10:10:13:13 10:10:13:13 10:10:13:13",
+    ("short", "sell", "whole", "running"): "0:0:0:0 0:0:0:0 0:0:0:0",
+    ("short", "sell", "whole", "two"): "10:10:7:7 10:10:7:7 10:10:7:7",
+    ("short", "sell", "no_keys", "running"): "10:10:7:0 10:10:7:0 10:10:7:0",
+    ("short", "sell", "no_keys", "two"): "10:10:7:7 10:10:7:7 10:10:7:7",
+    ("three", "none", "whole", "running"): "10:10:10:10 13:13:13:13 7:7:7:7",
+    ("three", "none", "whole", "two"): "10:10:10:10 10:10:10:10 10:10:10:10",
+    ("three", "none", "no_keys", "running"): "10:10:10:10 10:10:10:13 10:10:10:7",
+    ("three", "none", "no_keys", "two"): "10:10:10:10 10:10:10:10 10:10:10:10",
+    ("three", "buy", "whole", "running"): "13:13:16:13 16:16:19:16 10:10:13:10",
+    ("three", "buy", "whole", "two"): "10:10:13:13 10:10:13:13 10:10:13:13",
+    ("three", "buy", "no_keys", "running"): "10:10:13:13 10:10:13:16 10:10:13:10",
+    ("three", "buy", "no_keys", "two"): "10:10:13:13 10:10:13:13 10:10:13:13",
+    ("three", "sell", "whole", "running"): "12:12:9:9 15:15:12:12 9:9:6:6",
+    ("three", "sell", "whole", "two"): "10:10:7:7 10:10:7:7 10:10:7:7",
+    ("three", "sell", "no_keys", "running"): "10:10:7:9 10:10:7:12 10:10:7:6",
+    ("three", "sell", "no_keys", "two"): "10:10:7:7 10:10:7:7 10:10:7:7",
+}
+
+ONE_SPELLING: Rows = {
+    ("canonical", "none", "whole", "running"): "10:10:10:10 13:13:13:13 7:7:7:7",
+    ("canonical", "none", "whole", "two"): "10:10:10:10 10:10:10:10 10:10:10:10",
+    ("canonical", "none", "no_keys", "running"): "16:16:16:10 19:19:19:13 13:13:13:7",
+    ("canonical", "none", "no_keys", "two"): "10:10:10:10 10:10:10:10 10:10:10:10",
+    ("canonical", "buy", "whole", "running"): "13:13:16:13 16:16:19:16 10:10:13:10",
+    ("canonical", "buy", "whole", "two"): "10:10:13:13 10:10:13:13 10:10:13:13",
+    ("canonical", "buy", "no_keys", "running"): "19:19:22:13 22:22:25:16 16:16:19:10",
+    ("canonical", "buy", "no_keys", "two"): "10:10:13:13 10:10:13:13 10:10:13:13",
+    ("canonical", "sell", "whole", "running"): "7:7:7:7 10:10:10:10 4:4:4:4",
+    ("canonical", "sell", "whole", "two"): "10:10:7:7 10:10:7:7 10:10:7:7",
+    ("canonical", "sell", "no_keys", "running"): "13:13:10:7 16:16:13:10 10:10:7:4",
+    ("canonical", "sell", "no_keys", "two"): "10:10:7:7 10:10:7:7 10:10:7:7",
+    ("short", "none", "whole", "running"): "10:10:10:10 13:13:13:13 7:7:7:7",
+    ("short", "none", "whole", "two"): "10:10:10:10 10:10:10:10 10:10:10:10",
+    ("short", "none", "no_keys", "running"): "16:16:16:10 19:19:19:13 13:13:13:7",
+    ("short", "none", "no_keys", "two"): "10:10:10:10 10:10:10:10 10:10:10:10",
+    ("short", "buy", "whole", "running"): "13:13:16:13 16:16:19:16 10:10:13:10",
+    ("short", "buy", "whole", "two"): "10:10:13:13 10:10:13:13 10:10:13:13",
+    ("short", "buy", "no_keys", "running"): "19:19:22:13 22:22:25:16 16:16:19:10",
+    ("short", "buy", "no_keys", "two"): "10:10:13:13 10:10:13:13 10:10:13:13",
+    ("short", "sell", "whole", "running"): "7:7:7:7 10:10:10:10 4:4:4:4",
+    ("short", "sell", "whole", "two"): "10:10:7:7 10:10:7:7 10:10:7:7",
+    ("short", "sell", "no_keys", "running"): "13:13:10:7 16:16:13:10 10:10:7:4",
+    ("short", "sell", "no_keys", "two"): "10:10:7:7 10:10:7:7 10:10:7:7",
+    ("three", "none", "whole", "running"): "10:10:10:10 13:13:13:13 7:7:7:7",
+    ("three", "none", "whole", "two"): "10:10:10:10 10:10:10:10 10:10:10:10",
+    ("three", "none", "no_keys", "running"): "18:18:18:10 21:21:21:13 15:15:15:7",
+    ("three", "none", "no_keys", "two"): "10:10:10:10 10:10:10:10 10:10:10:10",
+    ("three", "buy", "whole", "running"): "13:13:16:13 16:16:19:16 10:10:13:10",
+    ("three", "buy", "whole", "two"): "10:10:13:13 10:10:13:13 10:10:13:13",
+    ("three", "buy", "no_keys", "running"): "21:21:24:13 24:24:27:16 18:18:21:10",
+    ("three", "buy", "no_keys", "two"): "10:10:13:13 10:10:13:13 10:10:13:13",
+    ("three", "sell", "whole", "running"): "12:12:9:9 15:15:12:12 9:9:6:6",
+    ("three", "sell", "whole", "two"): "10:10:7:7 10:10:7:7 10:10:7:7",
+    ("three", "sell", "no_keys", "running"): "15:15:12:9 18:18:15:12 12:12:9:6",
+    ("three", "sell", "no_keys", "two"): "10:10:7:7 10:10:7:7 10:10:7:7",
+}

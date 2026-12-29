@@ -33,7 +33,11 @@ from tests.unit._unfinished_rig import (
     sells,
     services,
 )
-from tests.unit.test_unfinished_lists_consumers import holding, reconciling
+from tests.unit.test_unfinished_lists_consumers import (
+    MISMATCH,
+    holding,
+    reconciling,
+)
 
 __all__ = ["hands"]
 
@@ -169,7 +173,7 @@ async def test_exactly_a_full_page_goes_on_until_the_count_changes(
 async def test_the_rows_after_an_empty_page_are_received_and_the_round_fails(
     hands: Hands,
 ) -> None:
-    """모은 행이 온전했더라도 그 회는 오류다. 대사는 쉬고 평가는 받은 행으로 고친다."""
+    """모은 행이 온전했더라도 그 회는 오류다. 대사와 평가는 받은 행으로 고친다."""
     desk, exchange = await holding(hands, 7.0)
     exchange.hidden = set()
     exchange.prices = {SYMBOL: 800.0}
@@ -179,12 +183,14 @@ async def test_the_rows_after_an_empty_page_are_received_and_the_round_fails(
     error = await _sync(desk)
     assert error is not None
     assert desk.treasury.get_synced_price(SYMBOL) == (800.0, None)
-    for _ in range(2):
-        assert await scheduler.run_once() == []
-    assert await _held(desk) == LOT
-    assert desk.titles() == [NOTICE]
+    (corrected,) = await scheduler.run_once()
+    assert (corrected["symbol"], corrected["new_quantity"]) == (SYMBOL, 7.0)
+    assert await _held(desk) == 7.0
+    assert desk.titles() == [MISMATCH] * 2
+    assert await scheduler.run_once() == []
+    assert desk.titles() == [MISMATCH] * 2 + [NOTICE, MISMATCH]
     exchange.cut = {}
-    await scheduler.run_once()
+    assert await scheduler.run_once() == []
     assert await _held(desk) == 7.0
 
 

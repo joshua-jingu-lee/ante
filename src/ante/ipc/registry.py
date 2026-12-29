@@ -14,6 +14,7 @@ from ante.account.errors import (
 )
 from ante.account.models import missing_required_credentials
 from ante.account.presets import BROKER_PRESETS
+from ante.broker.models import one_row_each
 from ante.contracts.cli_errors import ConfigUnsupportedKeyError, InvalidDateRangeError
 from ante.contracts.order_history import public_order_history
 from ante.core import clock
@@ -1224,7 +1225,7 @@ async def _handle_broker_reconcile(
 
     await svc.account.ensure_reconcile_applicable(account_id)
     broker = await svc.account.get_broker(account_id)
-    broker_positions = await broker.get_account_positions()
+    broker_positions = one_row_each(await broker.get_account_positions())
 
     bot_manager = getattr(svc, "bot_manager", None)
     account_bots: list[str] = []

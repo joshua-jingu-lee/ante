@@ -62,8 +62,8 @@ async def test_a_held_sell_leaves_the_holding_to_be_sold_again(hands: Hands) -> 
     assert len(at.exchange.placed) == before + 1
 
 
-async def test_the_reconciler_before_the_whole_row_counts_twice(hands: Hands) -> None:
-    """취소된 주문에만 있다. 열린 주문은 대사가 우리 체결로 본다."""
+async def test_the_reconciler_before_the_whole_row_leaves_it(hands: Hands) -> None:
+    """취소된 주문의 보류된 체결도 대사가 적지 않아 한 번만 든다(#3958)."""
     at = await revised(hands)
     row = await place(at, "limit")
     await at.cancel()
@@ -83,10 +83,11 @@ async def test_the_reconciler_before_the_whole_row_counts_twice(hands: Hands) ->
         account_id=ACCOUNT,
     )
     broker = [{"symbol": SYMBOL, "quantity": 5.0, "avg_price": PRICE}]
-    await reconciler.reconcile(BOT, broker, account_id=ACCOUNT)
+    assert await reconciler.reconcile(BOT, broker, account_id=ACCOUNT) == []
+    assert (await seen(at))["holding"][0] == 1.0
     row["tot_ccld_qty"] = "4"
     await at.poll()
-    assert (await seen(at))["holding"][0] == 9.0
+    assert (await seen(at))["holding"][0] == 5.0
     await reconciler.reconcile(BOT, broker, account_id=ACCOUNT)
     assert (await seen(at))["holding"][0] == 5.0
 

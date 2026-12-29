@@ -1692,6 +1692,7 @@ def _label_reconciler(eventbus, *, held, open_qty=0.0, **extra):
     trades.get_all_positions.return_value = [position]
     trades.correct_position.return_value = {"symbol": "005930"}
     tracker = AsyncMock()
+    tracker.fill_doubt.return_value = None
     tracker.get_open_orders_for.return_value = [
         SimpleNamespace(ordered_qty=open_qty, recorded_filled_qty=0.0)
     ]
@@ -1750,7 +1751,10 @@ async def _three_notices(**extra):
             await reconciler.reconcile("bot-1", positions, account_id="acc")
         else:
             await reconciler.detect_account_level(positions, account_id="acc")
-        corrections += [call.kwargs for call in trades.correct_position.call_args_list]
+        corrections += [
+            {k: v for k, v in call.kwargs.items() if k != "unless"}
+            for call in trades.correct_position.call_args_list
+        ]
     return seen, corrections
 
 

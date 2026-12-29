@@ -26,7 +26,7 @@ NAMELESS_FILLS = "order-history-nameless"
 _uncounted: ContextVar[bool] = ContextVar("uncounted_lists", default=False)
 
 _HOLDINGS_EFFECT = (
-    "대사가 쉬고 보유의 시세와 평가가 온전하지 않습니다. "
+    "받지 못한 종목의 대사가 쉬고 보유의 시세와 평가가 온전하지 않습니다. "
     "증권사 앱에서 보유를 확인하세요."
 )
 _HISTORY_EFFECT = (

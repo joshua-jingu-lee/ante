@@ -321,6 +321,8 @@ class FillReconcileScheduler:
         fresh = [h for h in held if h.unfit.date >= today]
         candidate_dates.extend(h.unfit.date for h in fresh)
         if not candidate_dates:
+            self._tracker.history_applied(self._account_id)
+            self._tracker.expiry_done(self._account_id)
             await self._tell_stop_limits()
             self._unfit.unasked()
             applied = await self._ask_held_day(held, "", today, zone)
@@ -334,8 +336,10 @@ class FillReconcileScheduler:
         excused = not self._fallback_verify and self._excused(asked, today)
 
         await self._ask_numbers(open_orders)
+        self._tracker.asking_history(self._account_id, from_date)
         with self._unfit.reading(excused), unrecorded(excused):
             rows, incomplete = await self._ask(from_date, today, zone)
+        self._tracker.list_cut(self._account_id, incomplete)
         nameless = incomplete is not None and incomplete.query == NAMELESS_FILLS
         self._unfit.readable(whole=incomplete is None or nameless)
         past = {o.order_id for o in open_orders if o.submitted_date < today}
@@ -346,13 +350,16 @@ class FillReconcileScheduler:
         history_complete = incomplete is None and not undated
 
         if incomplete is None:
+            self._tracker.history_applied(self._account_id)
             try:
                 applied += await self._apply_position_fallback()
             except IncompleteListError as exc:
                 incomplete = exc
+                self._tracker.list_cut(self._account_id, exc)
 
         if incomplete is None:
             await self._tracker.expire_stale(self._account_id, before_date=today)
+            self._tracker.expiry_done(self._account_id)
         if incomplete is None or nameless:
             self._expire_stale_fallback_verify(before_date=today)
             self._last_success_poll_date = today
