@@ -952,6 +952,7 @@ async def test_on_order_update_after_the_close_keeps_the_cancel_and_drops_the_mo
     await rig.start()
     await drive.fail_run(wait=True)
     await asyncio.wait_for(rig.bus.publish(_rejected()), 5.0)
+    await hooks_done(rig.manager)
     await drive.next_run("restart")
     assert _cancels(rig) == ["c-rejected"]
     assert _modifies(rig) == []
@@ -974,6 +975,7 @@ async def test_a_callback_called_again_inside_a_follow_up_publish_is_judged_alon
     await rig.create(Both)
     await rig.start()
     await asyncio.wait_for(rig.bus.publish(fill()), 5.0)
+    await hooks_done(rig.manager)
     await drive.step()
     assert _cancels(rig) == ["c-rejected"]
     assert _modifies(rig) == ["m-rejected"]

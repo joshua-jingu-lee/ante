@@ -633,6 +633,7 @@ async def delivered_twice(stack: Stack) -> list[str]:
     await stack.order("buy", 70_000.0)
     await stack.db.execute("UPDATE fill_outbox SET published = 0")
     assert await stack.publisher.catch_up_once() == 1
+    await hooks_done(stack.manager)
     assert len(orders) == 2
     return sorted(set(orders))
 
