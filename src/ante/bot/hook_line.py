@@ -26,6 +26,7 @@ _FREED_BY = {
 class HookWork:
     """줄의 일. ``begun`` 은 전략의 코드에 닿음, ``sending`` 은 후속 주문을 내는 중."""
 
+    hook: str
     order_id: str
     run: Callable[[HookWork], Coroutine[Any, Any, None]]
     begun: bool = False
@@ -55,7 +56,7 @@ class HookLine:
         self, order_id: str, run: Callable[[HookWork], Coroutine[Any, Any, None]]
     ) -> None:
         """줄의 끝에 넣고 기다리지 않는다. 닫힌 줄이면 로그를 남기고 버린다."""
-        self._waiting.append(HookWork(order_id, run))
+        self._waiting.append(HookWork(self._hook, order_id, run))
         if self._closed:
             self.close()
         self._next()
@@ -92,7 +93,8 @@ class HookLine:
         task = asyncio.create_task(work.run(work), name=name, context=Context())
         task.add_done_callback(lambda task: self._ended(work, task))
         self._works[work] = task
-        self._watch(work, MAX_STEP_TIMEOUT_SECONDS)
+        loop, limit = asyncio.get_running_loop(), MAX_STEP_TIMEOUT_SECONDS
+        work.timer = loop.call_later(limit, self._slow, work, limit)
 
     def _ended(self, work: HookWork, task: asyncio.Task[None]) -> None:
         """일의 끝: 보통이 아닌 끝을 로그로 남기고 다음 일로 간다."""
@@ -109,11 +111,6 @@ class HookLine:
             self._now = None
             self._next()
 
-    def _watch(self, work: HookWork, seconds: int) -> None:
-        """그 일이 ``seconds`` 초째에도 도는지 볼 때를 잡는다."""
-        loop, limit = asyncio.get_running_loop(), MAX_STEP_TIMEOUT_SECONDS
-        work.timer = loop.call_later(limit, self._slow, work, seconds)
-
     def _slow(self, work: HookWork, seconds: int) -> None:
         """한도를 넘긴 일: 끊지 않고 로그를 남기고 알림을 띄운다."""
         told = (
@@ -124,7 +121,8 @@ class HookLine:
         task = asyncio.create_task(self._tell(told), context=Context())
         self._telling.add(task)
         task.add_done_callback(self._told)
-        self._watch(work, seconds + MAX_STEP_TIMEOUT_SECONDS)
+        loop, limit = asyncio.get_running_loop(), MAX_STEP_TIMEOUT_SECONDS
+        work.timer = loop.call_later(limit, self._slow, work, seconds + limit)
 
     async def _tell(self, told: str) -> None:
         """간격이 지났으면 알린다."""

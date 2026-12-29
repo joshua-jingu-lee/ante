@@ -489,8 +489,9 @@ async def test_a_fill_whose_strategy_is_gone_is_dropped_with_a_log(
     pair.hook.go.set()
     await hooks_done(desk.bot)
     assert len(pair.mine.fills) == 1
-    logs = [r for r in caplog.records if "훅 버림" in r.getMessage()]
-    assert [r.levelno for r in logs] == [logging.WARNING]
+    [log] = [r for r in caplog.records if "전략 없음" in r.getMessage()]
+    assert log.levelno == logging.WARNING
+    assert log.getMessage() == f"전략 없음 — on_fill 버림: {BOT} ()"
 
 
 @pytest.mark.parametrize("hook", HOOKS)

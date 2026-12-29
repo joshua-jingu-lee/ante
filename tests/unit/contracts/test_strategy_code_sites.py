@@ -1,7 +1,8 @@
 """전략의 코드가 불리는 자리와 그것이 도는 곳을 소스에서 잠근다 (#3983).
 
 - 전략의 메서드와 생성자와 로드를 부르는 자리의 닫힌 표.
-- 체결과 주문 갱신의 처리기는 제 태스크의 갈래에서만 기다린다.
+- 체결과 주문 갱신의 처리기는 ``Bot._call_hook`` 하나로 갈라지고, 그것은 남이 낸 것의
+  갈래에서 기다리지 않는다.
 - 제 태스크의 표에 더하는 자리는 셋이다: 실행 루프, ``on_data`` 의 뒤, 줄의 일.
 - 훅의 줄을 기다리는 자리는 없다: 줄의 메서드 가운데 기다릴 수 있는 것은 알림뿐이고,
   줄을 닫는 자리는 구독의 해제와 실행기의 닫기다.
@@ -13,8 +14,6 @@ from __future__ import annotations
 
 import ast
 from collections import Counter
-
-import pytest
 
 from tests.unit.contracts.test_leftover_order_sites import calls
 from tests.unit.contracts.test_order_type_definitions import (
@@ -74,7 +73,11 @@ LOADS = {
 }
 "모듈의 최상위 코드가 도는 자리(동기)."
 
-HANDLERS = ["on_order_filled", "on_order_update"]
+SPLIT = "asyncio.current_task() not in self._own_tasks"
+HANDLERS = {
+    (BOT, "Bot.on_order_filled"): "self._call_hook",
+    (BOT, "Bot.on_order_update"): "self._call_hook",
+}
 OWNED = {
     (BOT, "Bot.begin_run"): 1,
     (BOT, "Bot.on_external_signal"): 1,
@@ -91,29 +94,35 @@ def _loads(sources: _Sources) -> Counter[_Site]:
     )
 
 
-def _waits_for_others(sources: _Sources, handler: str) -> list[str]:
-    """그 처리기의 기다림 가운데 제 태스크의 갈래(``own`` 의 참) 밖의 것."""
-    [function] = [
+def _waits(node: ast.AST) -> list[str]:
+    """그 아래에서 기다리는 것."""
+    waits = ast.Await | ast.AsyncFor | ast.AsyncWith
+    return [
+        ast.unparse(getattr(w, "value", w)).split("(")[0]
+        for w in ast.walk(node)
+        if isinstance(w, waits)
+    ]
+
+
+def _function(sources: _Sources, name: str) -> ast.AsyncFunctionDef:
+    [found] = [
         node
         for site, node in _nodes({BOT: sources[BOT]})
         if site[1] == "Bot"
         and isinstance(node, ast.AsyncFunctionDef)
-        and node.name == handler
+        and node.name == name
     ]
-    waits = ast.Await | ast.AsyncFor | ast.AsyncWith
-    inside = {
-        id(node)
-        for branch in ast.walk(function)
-        if isinstance(branch, ast.If)
-        and ast.unparse(branch.test) in ("own", "update and own")
-        for line in branch.body
-        for node in ast.walk(line)
-    }
-    return [
-        ast.unparse(node)
-        for node in ast.walk(function)
-        if isinstance(node, waits) and id(node) not in inside
+    return found
+
+
+def _waits_for_others(sources: _Sources) -> list[str]:
+    """남이 낸 것의 갈래에서 기다리는 것. 갈래가 하나가 아니면 실패한다."""
+    [split] = [
+        node
+        for node in ast.walk(_function(sources, "_call_hook"))
+        if isinstance(node, ast.If) and ast.unparse(node.test) == SPLIT
     ]
+    return [name for line in split.body for name in _waits(line)]
 
 
 def _line_waits(sources: _Sources) -> set[str]:
@@ -143,9 +152,13 @@ def test_the_sites_that_call_strategy_code_are_listed() -> None:
     assert _loads(sources) == LOADS
 
 
-@pytest.mark.parametrize("handler", HANDLERS)
-def test_a_handler_waits_only_for_its_own_task(handler: str) -> None:
-    assert _waits_for_others(_sources(), handler) == []
+def test_a_handler_waits_only_for_its_own_task() -> None:
+    sources = _sources()
+    assert {
+        site: _waits(_function(sources, site[1].split(".")[1])) for site in HANDLERS
+    } == {site: [name] for site, name in HANDLERS.items()}
+    assert set(calls(sources, "_call_hook")) == set(HANDLERS)
+    assert _waits_for_others(sources) == []
 
 
 def test_three_sites_mark_a_task_as_the_bots_own() -> None:
@@ -170,6 +183,7 @@ def test_nothing_waits_for_a_line() -> None:
         (BOT, "Bot.close_hooks"),
         (BOT, "Bot.cut_hooks"),
         (BOT, "Bot._owned"),
+        (BOT, "Bot._call_hook"),
         (BOT, "Bot.on_order_filled"),
         (BOT, "Bot.on_order_update"),
     }
@@ -182,11 +196,10 @@ def test_nothing_waits_for_a_line() -> None:
 # ── 대조군 ──
 
 
-def test_control_a_wait_outside_the_own_branch_is_found() -> None:
-    line = "            self._fill_line.put(\n"
-    more = "            await self._fill(event)\n"
-    changed = _changed(BOT, line, more + line)
-    assert _waits_for_others(changed, "on_order_filled") == ["await self._fill(event)"]
+def test_control_a_wait_in_the_branch_of_the_others_is_found() -> None:
+    line = "            line.put(order, partial(self._in_line, hook, told))\n"
+    changed = _changed(BOT, line, line + "            await hook(told)\n")
+    assert _waits_for_others(changed) == ["hook"]
 
 
 def test_control_another_site_is_found() -> None:

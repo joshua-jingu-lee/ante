@@ -4,7 +4,7 @@
 > 생성 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_project_structure.py`
 > Check 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_project_structure.py --check`
 > 생성 기준: 현재 Git 추적/비무시 파일 트리 (`git ls-files --cached --others --exclude-standard`)
-> 마지막 생성 시점: 2026-12-28 (KST)
+> 마지막 생성 시점: 2026-12-29 (KST)
 
 ## 최상위 구조
 
@@ -82,6 +82,7 @@ src/ante/
 │   ├── desired_store.py
 │   ├── exceptions.py
 │   ├── executor.py
+│   ├── hook_line.py
 │   ├── info.py
 │   ├── leftover_orders.py
 │   ├── lifecycle.py

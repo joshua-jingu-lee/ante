@@ -143,14 +143,26 @@ class Bot:
         finally:
             self._own_tasks.discard(task)
 
+    async def _call_hook(
+        self,
+        line: HookLine,
+        hook: Callable[..., Awaitable[None]],
+        told: Any,
+        order: str,
+    ) -> None:
+        """제 태스크가 낸 것이면 훅을 그 자리에서 부르고, 남이 낸 것이면 줄에 넣는다."""
+        if asyncio.current_task() not in self._own_tasks:
+            line.put(order, partial(self._in_line, hook, told))
+        elif self.strategy is not None:
+            await hook(told)
+
     async def _in_line(
         self, hook: Callable[..., Awaitable[None]], told: object, work: HookWork
     ) -> None:
         """줄의 일: 차례가 왔을 때의 인스턴스로 훅을 부른다. 없으면 버린다."""
         if self.strategy is None:
-            logger.warning(
-                "전략 없음 — 훅 버림: %s 주문 %s", self.bot_id, work.order_id
-            )
+            args = (work.hook, self.bot_id, work.order_id)
+            logger.warning("전략 없음 — %s 버림: %s (%s)", *args)
             return
         work.begun = True
         await self._owned(hook, told, work)
@@ -399,21 +411,12 @@ class Bot:
         """
         if not isinstance(event, OrderFilledEvent) or event.bot_id != self.bot_id:
             return
-        own = asyncio.current_task() in self._own_tasks
-        if own and not self.strategy:
-            return
-
         if event.fill_dedup_key and self._fill_dedup_guard.seen_or_add(
             event.fill_dedup_key
         ):
             return
 
-        if own:
-            await self._fill(event)
-        else:
-            self._fill_line.put(
-                event.order_id, partial(self._in_line, self._fill, event)
-            )
+        await self._call_hook(self._fill_line, self._fill, event, event.order_id)
 
     async def _fill(
         self, event: OrderFilledEvent, work: HookWork | None = None
@@ -450,8 +453,7 @@ class Bot:
             OrderSubmittedEvent,
         )
 
-        own = asyncio.current_task() in self._own_tasks
-        if getattr(event, "bot_id", None) != self.bot_id or (own and not self.strategy):
+        if getattr(event, "bot_id", None) != self.bot_id:
             return
 
         update: dict[str, Any] = {}
@@ -512,12 +514,9 @@ class Bot:
                 "reason": event.reason,
             }
 
-        if update and own:
-            await self._update(update)
-        elif update:
-            self._update_line.put(
-                update["order_id"], partial(self._in_line, self._update, update)
-            )
+        if update:
+            order_id = update["order_id"]
+            await self._call_hook(self._update_line, self._update, update, order_id)
 
     async def _update(self, update: dict[str, Any], _: HookWork | None = None) -> None:
         """주문의 갱신을 전략에 전한다."""
