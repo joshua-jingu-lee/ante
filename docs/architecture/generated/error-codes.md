@@ -7,7 +7,7 @@
 > 생성 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_error_codes.py`
 > Check 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_error_codes.py --check`
 
-- 코드: **164**개 (예외 클래스 매핑 있음 **157** / 없음 **7**)
+- 코드: **165**개 (예외 클래스 매핑 있음 **158** / 없음 **7**)
 
 코드·분류·종료 코드·의미는 그 코드의 `ErrorSpec`의 `code`·`category`·`exit_code`·`description`에서, 예외 클래스는 `EXCEPTION_TO_SPEC`에서 그 코드를 가진 `ErrorSpec`에 연결된 클래스에서 얻습니다. 예외 클래스가 `—`인 코드는 `EXCEPTION_TO_SPEC`에 연결된 클래스가 없고, 의미가 `—`인 코드는 `description`이 비어 있습니다. 분류의 뜻과 명명 규칙은 [error-taxonomy.md](../../specs/contracts/error-taxonomy.md)에서 봅니다.
 
@@ -25,6 +25,7 @@
 | `ACCOUNT_DELETED` | `state_conflict` | 1 | `ante.account.errors.AccountDeletedError` | — |
 | `ACCOUNT_DUPLICATE_CREDENTIAL_KEY` | `validation` | 1 | `ante.contracts.cli_errors.AccountDuplicateCredentialKeyError` | 같은 credential key를 `--credential`/`--credential-env`/`--credential-file` 중 둘 이상 채널로 중복 제공 |
 | `ACCOUNT_HAS_ACTIVE_BOTS` | `state_conflict` | 1 | `ante.account.errors.AccountHasActiveBotsError` | — |
+| `ACCOUNT_HAS_OPEN_RESERVATIONS` | `state_conflict` | 1 | `ante.account.errors.AccountHasOpenReservationsError` | 예약이 남은 매수가 있는 계좌의 매수 요율을 다른 값으로 바꾸려 함 |
 | `ACCOUNT_IMMUTABLE_FIELD` | `validation` | 1 | `ante.account.errors.AccountImmutableFieldError` | — |
 | `ACCOUNT_INVALID_BROKER_TYPE` | `validation` | 1 | `ante.account.errors.InvalidBrokerTypeError` | — |
 | `ACCOUNT_INVALID_STATUS` | `validation` | 1 | `ante.contracts.cli_errors.AccountInvalidStatusError` | — |

@@ -255,6 +255,7 @@ C=#1636 / D #1655 · #1724 / E #2683 / read-family #1657 /
 | `ante account activate <account_id>` | positional arg | `VALIDATION_ERROR` | match | **D — #1655** (동 lifecycle/mutation) |
 | `ante account delete <account_id>` | positional arg | `VALIDATION_ERROR` | match | **D — #1724** (동 lifecycle/mutation, cold-path) |
 | `ante account set-credentials <account_id>` | positional arg | `VALIDATION_ERROR` | match | **D — #1724** (동 lifecycle/mutation, cold-path) |
+| `ante account set-commission <account_id>` | positional arg | `VALIDATION_ERROR` | match | **D — #3962** (콜백이 `reject_invalid_account_id` 를 부르는 구조, cold-path) |
 | `ante account repair-timezone <account_id> <new_timezone>` | positional arg | `VALIDATION_ERROR` | match | **D — #1724** (동 lifecycle/mutation, cold-path) |
 | `ante account create --account-id <account_id>` | option | `VALIDATION_ERROR` | match | **D — #1724** (account-lifecycle / cold-path; `account_create` 콜백이 서비스 진입 전에 `reject_invalid_new_account_id` 로 거부하는 **구조** ( `src/ante/cli/commands/account.py` ); #1634/35/36 probe 집합 아님) |
 | `ante treasury allocate <bot_id> <amount> --account <account_id>` | option | `VALIDATION_ERROR` | match | **IPC 요청 모델의 계좌 ID 필드** (#2683) |
@@ -272,11 +273,11 @@ C=#1636 / D #1655 · #1724 / E #2683 / read-family #1657 /
 | `ante trade list --account <account_id>` | option | `VALIDATION_ERROR` | match | 문서수정 (#3420; 콜백이 값이 있을 때만 `reject_invalid_account_id` 를 부르는 구조, #2817 표면) |
 | `ante report performance --account <account_id>` | option | `VALIDATION_ERROR` | match | 문서수정 (#3420; 콜백이 값이 있을 때만 `reject_invalid_account_id` 를 부르는 구조, #2817 표면) |
 
-> row-count 동치 검증 (정적): 위 표 결정 row 31개 = code 표면
-> 31개( 등재 상태 ``match`` ; ``spec-only`` 0 / ``code-only`` 0).
-> enumerate된 unique CLI command path 수 31개와 동치(누락 0).
+> row-count 동치 검증 (정적): 위 표 결정 row 32개 = code 표면
+> 32개( 등재 상태 ``match`` ; ``spec-only`` 0 / ``code-only`` 0).
+> enumerate된 unique CLI command path 수 32개와 동치(누락 0).
 > ``treasury snapshot`` · ``strategy performance`` 포함.
-> #2412( ``broker order-history`` )와 #3420(9행)으로 31. **이 동치는
+> #2412( ``broker order-history`` )와 #3420(9행)과 #3962(1행)로 32. **이 동치는
 > Click decorator 산출 목록 vs 03-commands 기재의 정적 비교만으로
 > 검증하며, 런타임 trace 와 무관하다.**
 >
@@ -307,11 +308,11 @@ C=#1636 / D #1655 · #1724 / E #2683 / read-family #1657 /
 > construction lifecycle)** 로 불변이다(등재 상태 컬럼만 정정,
 > 분류·목표 코드·row 수 무변경).
 
-> D 는 #1655·#1724, read-family 는 #1657, E 는 #2683 으로
+> D 는 #1655·#1724·#3962, read-family 는 #1657, E 는 #2683 으로
 > 닫혔다. 세 계열은 진입 구조가 다르므로 **섞지 않는다**:
 >
 > - **D (account-lifecycle / cold-path)**: ``account create`` ,
->   ``account suspend/activate/delete/set-credentials/repair-timezone`` .
+>   ``account suspend/activate/delete/set-credentials/set-commission/repair-timezone`` .
 > - **E (non-broker mutating IPC)**: ``treasury allocate`` ,
 >   ``treasury deallocate`` , ``bot create`` **만**. IPC 요청 모델의
 >   계좌 ID 필드가 검증한다(#2683).

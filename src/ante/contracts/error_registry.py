@@ -16,6 +16,7 @@ from ante.account.errors import (
     AccountBrokerMismatchError,
     AccountDeletedError,
     AccountHasActiveBotsError,
+    AccountHasOpenReservationsError,
     AccountImmutableFieldError,
     AccountNotFoundError,
     AccountReconcileNotApplicableError,
@@ -304,6 +305,12 @@ _ACCOUNT_STRUCTURAL_CHANGE_SPEC: Final[ErrorSpec] = ErrorSpec(
 _ACCOUNT_HAS_ACTIVE_BOTS_SPEC: Final[ErrorSpec] = ErrorSpec(
     code="ACCOUNT_HAS_ACTIVE_BOTS",
     category="state_conflict",
+)
+
+_ACCOUNT_HAS_OPEN_RESERVATIONS_SPEC: Final[ErrorSpec] = ErrorSpec(
+    code="ACCOUNT_HAS_OPEN_RESERVATIONS",
+    category="state_conflict",
+    description="예약이 남은 매수가 있는 계좌의 매수 요율을 다른 값으로 바꾸려 함",
 )
 
 _ACCOUNT_SUSPEND_ALL_FAILED_SPEC: Final[ErrorSpec] = ErrorSpec(
@@ -1159,6 +1166,7 @@ EXCEPTION_TO_SPEC: Final[dict[type[BaseException], ErrorSpec]] = {
     BrokerReconnectFailedError: _BROKER_RECONNECT_FAILED_SPEC,
     AccountStructuralChangeRequiresStoppedServerError: _ACCOUNT_STRUCTURAL_CHANGE_SPEC,
     AccountHasActiveBotsError: _ACCOUNT_HAS_ACTIVE_BOTS_SPEC,
+    AccountHasOpenReservationsError: _ACCOUNT_HAS_OPEN_RESERVATIONS_SPEC,
     AccountReconcileNotApplicableError: _ACCOUNT_RECONCILE_NOT_APPLICABLE_SPEC,
     AccountSuspendAllFailedError: _ACCOUNT_SUSPEND_ALL_FAILED_SPEC,
     AccountActivateAllFailedError: _ACCOUNT_ACTIVATE_ALL_FAILED_SPEC,

@@ -5,10 +5,12 @@ from __future__ import annotations
 import math
 import re
 from datetime import date, datetime
+from decimal import Decimal
 from typing import TYPE_CHECKING
 
 import click
 
+from ante.account.models import is_storable_rate
 from ante.contracts.cli_errors import InvalidDateRangeError
 
 if TYPE_CHECKING:
@@ -109,6 +111,30 @@ def validate_nonnegative_finite_amount(
     return value
 
 
+def validate_commission_rate(
+    ctx: click.Context | None,
+    param: click.Parameter | None,
+    value: float | None,
+) -> Decimal | None:
+    """Click callback: 저장할 수 있는 수수료율(유한한 0 이상 1 미만)만 받는다.
+
+    ``None`` 입력은 그대로 ``None``을 반환한다 (옵션 미지정 분기 보존).
+
+    Raises:
+        click.BadParameter: 범위의 밖이거나 유한하지 않은 수.
+    """
+    if value is None:
+        return None
+    if not is_storable_rate(value):
+        raise click.BadParameter(
+            f"{value!r}은(는) 0 이상 1 미만의 유한한 수여야 합니다 "
+            "(비율입니다: 0.014%는 0.00014).",
+            ctx=ctx,
+            param=param,
+        )
+    return Decimal(str(abs(value)))
+
+
 def reject_inverted_date_range(
     from_value: str | None,
     to_value: str | None,
@@ -184,6 +210,7 @@ __all__ = [
     "reject_invalid_account_id",
     "reject_invalid_new_account_id",
     "reject_inverted_date_range",
+    "validate_commission_rate",
     "validate_iso_date",
     "validate_nonnegative_finite_amount",
     "validate_positive_finite_amount",

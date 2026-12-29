@@ -131,6 +131,12 @@ ACCOUNT_CONTRACTS: tuple[CliCommandContract, ...] = (
         execution="cold_path",
     ),
     CliCommandContract(
+        path=("account", "set-commission"),
+        auth=AuthContract(mode="scoped", scopes=frozenset({"account:write"})),
+        output=OutputContract(kind="envelope"),
+        execution="cold_path",
+    ),
+    CliCommandContract(
         path=("account", "delete"),
         auth=AuthContract(mode="scoped", scopes=frozenset({"account:write"})),
         output=OutputContract(kind="envelope"),
@@ -157,7 +163,7 @@ ACCOUNT_CONTRACTS: tuple[CliCommandContract, ...] = (
         ipc_command="account.activate",
     ),
 )
-"""Account domain 9 leaf 의 contract tuple.
+"""Account domain 10 leaf 의 contract tuple.
 """
 
 

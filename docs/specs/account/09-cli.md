@@ -65,6 +65,9 @@ ante account set-credentials <account_id> \
   --credential-env app_secret=KIS_APP_SECRET \
   --credential account_no=5012XXXX-01
 
+# 수수료율 고치기 (cold-path 전용)
+ante account set-commission <account_id> --buy-rate 0.00014 --sell-rate 0.00214
+
 # 시간대 고치기 (cold-path 전용)
 # 실제 시장에 붙는 증권사 타입은 프리셋의 시간대만 받는다 (04-account-service.md 「증권사 타입과의 짝」)
 ante account repair-timezone <account_id> <new_timezone>
@@ -81,7 +84,8 @@ ante system clear-halt              # 전역 정지 해제 (모든 SUSPENDED 계
 cold-path 전용 명령은 active Ante runtime guard로 서버 실행 여부를 먼저 확인한다.
 1.0 정책상 동일 OS user/home server 기준으로 active runtime은 항상 단일이며,
 runtime이 살아 있으면 `ACCOUNT_STRUCTURAL_CHANGE_REQUIRES_STOPPED_SERVER` 에러로 종료한다.
-cold-path 전용 명령(`cold_path`)은 이 확인을 DB를 고치기 전에 한 번만 한다(알려진 한계).
+`ante account set-commission`은 이 확인의 뒤에 서버의 [실행 잠금](../config/03-design-decisions.md#10-단일-active-runtime-정책)을 쥔 채 저장하므로 서버의 기동과 겹치지 않는다.
+나머지 cold-path 전용 명령(`cold_path`)은 이 확인을 DB를 고치기 전에 한 번만 한다(알려진 한계).
 확인 뒤 서버가 기동해 그 전의 계좌 정보를 읽었으면, 기동 때의 설정 이관(`broker.is_paper`)이 그 계좌를 고칠 때 재설정한 자격 증명이 되돌아갈 수 있다 — 서버 기동과 겹쳤으면 서버를 멈추고 `ante account list`로 삭제를 확인하고, 자격 증명은 다시 재설정한다.
 `ante account delete`는 IPC 런타임 커맨드가 아니다. cold-path CLI에서 직접
 `AccountService.delete()`를 호출하며, 해당 계좌에 활성(non-deleted) 봇이 남아 있으면

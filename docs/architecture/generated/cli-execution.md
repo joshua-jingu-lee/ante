@@ -7,7 +7,7 @@ CLI 계약 레지스트리(`src/ante/contracts/cli_registry.py`)에 등록된 �
 > 생성 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_cli_execution.py`
 > Check 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_cli_execution.py --check`
 
-- 명령: **96**개 (`bootstrap` **0** / `offline` **47** / `runtime_ipc` **41** / `cold_path` **4** / `long_running` **4**)
+- 명령: **97**개 (`bootstrap` **0** / `offline` **47** / `runtime_ipc` **41** / `cold_path` **5** / `long_running` **4**)
 
 실행 분류의 뜻은 [cli/03-commands.md](../../specs/cli/03-commands.md)에, IPC 명령의 대상 서비스는 [IPC 명령](ipc-commands.md)에 있습니다. CLI 계약 레지스트리에 없는 명령은 이 표에 없습니다.
 
@@ -22,6 +22,7 @@ CLI 계약 레지스트리(`src/ante/contracts/cli_registry.py`)에 등록된 �
 | `ante account info` | `offline` | — |
 | `ante account list` | `offline` | — |
 | `ante account repair-timezone` | `cold_path` | — |
+| `ante account set-commission` | `cold_path` | — |
 | `ante account set-credentials` | `cold_path` | — |
 | `ante account suspend` | `runtime_ipc` | `account.suspend` |
 | `ante approval approve` | `runtime_ipc` | `approval.approve` |

@@ -520,7 +520,8 @@ def _audit_targets() -> set[Hashable]:
     """감사가 남기는 ``(action, resource 의 꼴)``.
 
     등록의 ``audit_action`` 과 그 핸들러가 돌려주는 사전의 ``resource``, 그리고
-    ``registry.py`` 와 ``rule/config_update.py`` 의 ``audit_logger.log`` 의 상수
+    ``registry.py`` 와 ``rule/config_update.py`` 와 ``cli/commands/account.py`` 의
+    ``audit_logger.log`` 의 상수
     ``action`` 과 ``resource`` (``action`` 이 변수인 호출은 건너뛴다).
     """
     tree = ast.parse((_SRC / "ipc/registry.py").read_text(encoding="utf-8"))
@@ -554,7 +555,11 @@ def _audit_targets() -> set[Hashable]:
             if isinstance(k, ast.Constant) and k.value == "resource"
         }
         out |= {(action.value, s) for s in shapes or {"<resource 없음>"}}
-    for path in ("ipc/registry.py", "rule/config_update.py"):
+    for path in (
+        "ipc/registry.py",
+        "rule/config_update.py",
+        "cli/commands/account.py",
+    ):
         module = ast.parse((_SRC / path).read_text(encoding="utf-8"))
         for call in ast.walk(module):
             if not (
