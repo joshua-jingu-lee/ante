@@ -198,7 +198,7 @@ class TestReadableResponsesUnchanged:
         assert got.exc is None
         assert got.value == "0000001"
         assert (got.sends, got.breaker) == (1, 0)
-        assert got.cache == {"0000001": (ORGNO, business_date_kst())}
+        assert got.cache == {"1": (ORGNO, business_date_kst())}
 
     async def test_success_without_orgno_returns_number(self) -> None:
         got = await _place(_body({"ODNO": "0000001"}))
@@ -211,7 +211,7 @@ class TestReadableResponsesUnchanged:
         assert got.exc is None
         assert got.value == "   "
         assert (got.sends, got.breaker) == (1, 0)
-        assert got.cache == {"   ": (ORGNO, business_date_kst())}
+        assert got.cache == {"": (ORGNO, business_date_kst())}
 
     @pytest.mark.parametrize(("is_paper", "side"), _ORDERS, ids=_ORDER_IDS)
     async def test_rejection_unchanged(self, is_paper: bool, side: str) -> None:

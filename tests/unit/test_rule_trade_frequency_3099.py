@@ -30,6 +30,7 @@ from ante.rule.base import Rule, RuleAction, RuleContext, RuleEvaluation, RuleRe
 from ante.rule.strategy_rules import TradeFrequencyRule
 from ante.trade.performance import PerformanceTracker
 from tests.conftest import ManualClock
+from tests.unit._fill_reports import apply_fill
 from tests.unit.test_rule_daily_loss_source_2622 import (
     ACCT,
     BOT,
@@ -215,8 +216,8 @@ async def test_t2_partial_fills_straddling_window_count_once(
         "submitted_date": "20260102",
     }
     with clock.use_clock(ManualClock(NOW - timedelta(minutes=90))):
-        await stack.applier.apply_cumulative(**common, observed_cumulative=3.0)
-    await stack.applier.apply_cumulative(**common, observed_cumulative=6.0)
+        await apply_fill(stack.applier, **common, observed_cumulative=3.0)
+    await apply_fill(stack.applier, **common, observed_cumulative=6.0)
     stack.strategy_tf(10)
     srec = _StrategyRecorder()
     stack.engine.add_strategy_rule("s1", srec)
@@ -243,7 +244,8 @@ async def test_t3_partial_fills_of_one_order_count_once(stack: _TFStack) -> None
         submitted_date="20260102",
     )
     for cumulative in (2.0, 5.0, 10.0):
-        await stack.applier.apply_cumulative(
+        await apply_fill(
+            stack.applier,
             account_id=ACCT,
             broker_order_id="0002",
             observed_cumulative=cumulative,

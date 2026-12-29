@@ -33,7 +33,8 @@ HISTORY = (KIS, "KISDomesticAdapter.get_order_history")
 OVERSEAS_HOLDINGS = (OVERSEAS, "KISOverseasAdapter._holdings")
 OVERSEAS_HISTORY = (OVERSEAS, "KISOverseasAdapter.get_order_history")
 OVERSEAS_OPEN = (OVERSEAS, "KISOverseasAdapter._open_orders")
-POLL = (POLLER, "FillReconcileScheduler._poll_and_apply")
+POLL = (POLLER, "FillReconcileScheduler._poll")
+ASK = (POLLER, "FillReconcileScheduler._ask")
 CATCH_UP = (POLLER, "FillReconcileScheduler.catch_up_once")
 SYNC = ("treasury/treasury.py", "Treasury._do_sync")
 LOOP = (POLLER, "FillReconcileScheduler._loop")
@@ -136,7 +137,7 @@ def test_the_received_rows_are_read_in_seven_places_and_never_returned() -> None
         HISTORY,
         OVERSEAS_HOLDINGS,
         OVERSEAS_HISTORY,
-        POLL,
+        ASK,
         SYNC,
         RECONCILE,
     }
@@ -149,7 +150,7 @@ def test_the_received_rows_are_read_in_seven_places_and_never_returned() -> None
             OVERSEAS_OPEN,
             CATCH_UP,
             LOOP,
-            POLL,
+            ASK,
             POLL,
             SYNC,
             RECONCILE,

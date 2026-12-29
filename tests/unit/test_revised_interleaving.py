@@ -183,7 +183,7 @@ class _Weave:
         desk = self.at.desk
         self.after(desk.broker, "living_orders", 1)
         self.after(desk.broker, "get_order_history", 2)
-        self.after(desk.applier, "_trace", 3)
+        self.after(desk.applier, "trace", 3)
         self.after(desk.applier, "apply_cumulative", 4)
         await self.reach(0)
         await self.at.poll()

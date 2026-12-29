@@ -71,6 +71,7 @@ from ante.strategy.registry import StrategyRegistry
 from ante.trade.fill_outbox import FillOutboxPublisher
 from tests.conftest import ManualClock
 from tests.unit._async_test_utils import until
+from tests.unit._fill_reports import apply_fill
 
 _KST = timezone(timedelta(hours=9))
 _CREDS = {"app_key": "k", "app_secret": "s", "account_no": "1234567890"}
@@ -718,7 +719,8 @@ async def _apply_fill(
     s = asm.s
     record = await s.order_tracker.get(submitted.order_id)
     assert record is not None
-    return await s.fill_applier.apply_cumulative(
+    return await apply_fill(
+        s.fill_applier,
         account_id=submitted.account_id,
         broker_order_id=submitted.broker_order_id,
         observed_cumulative=cumulative,

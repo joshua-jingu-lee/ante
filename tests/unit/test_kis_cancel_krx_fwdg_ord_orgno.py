@@ -26,6 +26,7 @@ from ante.broker.kis import (
     DEFAULT_EXCG_ID_DVSN_CD,
     KISDomesticAdapter,
 )
+from ante.core.fill_report import order_number_key
 
 _ORGNO = "00950"
 
@@ -142,7 +143,7 @@ async def test_place_with_blank_orgno_is_cached() -> None:
     )
 
     order_id = await adapter.place_order("005930", "buy", 10, "market")
-    assert adapter._krx_fwdg_orgno_cache[order_id][0] == "   "
+    assert adapter._krx_fwdg_orgno_cache[order_number_key(order_id)][0] == "   "
 
     await adapter.cancel_order(order_id)
     assert _captured_cancel_body(request)["KRX_FWDG_ORD_ORGNO"] == "   "
@@ -154,7 +155,7 @@ async def test_cancel_stale_business_day_omits_field() -> None:
     request = _stub_request(adapter, {"output": {}})
 
     # 과거 영업일로 직접 캐시를 seed 해 odno 재사용 상황을 재현한다.
-    adapter._krx_fwdg_orgno_cache["0001234567"] = (_ORGNO, "20200101")
+    adapter._krx_fwdg_orgno_cache["1234567"] = (_ORGNO, "20200101")
     assert business_date_kst() != "20200101"
 
     result = await adapter.cancel_order("0001234567")

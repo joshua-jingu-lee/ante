@@ -144,6 +144,7 @@ KISBaseAdapter를 상속하여 국내주식 전용 로직을 구현한다. 기�
 - **수량 불변 invariant**: v1은 `ORD_QTY`를 원주문 수량으로 고정하고 `QTY_ALL_ORD_YN='Y'`로 전량 유지한다. 수량 변경 정정은 Gateway가 broker 호출 전 `modify_qty_change_unsupported`로 거부(후속 #2393).
 - **응답 (#3946)**: `output`의 `ODNO`가 살아 있는 번호다. `KRX_FWDG_ORD_ORGNO`는 그 번호와 짝지어 위의 캐시에 적어 다음 정정에 쓴다. 성공의 응답에서 `ODNO`를 읽지 못하면 접수 여부 미상의 오류다.
 - **살아 있는 주문 (#3946)**: `living_orders()`는 실전투자에서 `inquire-psbl-rvsecncl`의 `odno`, `orgn_odno`, `psbl_qty`를 읽는다. `psbl_qty`나 두 번호를 읽지 못한 행이 있으면 답 전체가 모름이다. 모의투자는 이 조회를 하지 못해 묻지 않고 모름이다. 그래서 모의투자의 모르는 번호는 이력의 원주문번호로만 찾는다.
+- **체결 내역의 행 (#3903)**: 체결이 있는 행의 체결가는 `tot_ccld_amt`를 체결 수량으로 나눈 값, `avg_prvs`의 차례이고 둘 다 모르면 0이다. 주문가로 메우지 않는다. 읽지 못한 칸의 이름은 `unread`에, `ord_unpr`은 `order_price`에 싣는다. 체결 수량이나 체결가를 모르는 행은 온전한 행과 접지 않고 따로 내며 온전한 행이 앞이다. 주문번호가 없는데 체결이 0이 아닌 행이 있으면 받은 행을 실은 `IncompleteListError`다. 모든 칸이 빈 행은 건너뛴다.
 - **live A/B pending caveat**: 정정(`RVSE_CNCL_DVSN_CD='01'`) 분기의 실전 KIS A/B 검증은 **사용자 oracle 후속(pending)**이다. 현재는 mock+모의 매핑/분기(RVSE_CNCL_DVSN_CD='01'·ORD_UNPR·QTY_ALL_ORD_YN='Y'·orgno hit/miss typed error)만 검증됐다. tr_id·EXCG·KRX_FWDG 호환은 취소(0013U) 라이브 검증(2026-06-12)과 동일 패밀리이나, 정정 고유의 응답 코드(예: `40650000` 정정 완료)는 oracle에서 확인 예정이다.
 
 정정 뒤의 번호에 대해 공개 자료가 말하는 것(2026-12-27). 구조는 어느 답에도 맞게 정했다([18](18-fill-recovery.md)).

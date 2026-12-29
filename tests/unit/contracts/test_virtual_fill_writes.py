@@ -44,6 +44,7 @@ WHOLE = Counter(
         (TREASURY, "Treasury._on_order_filled", "self._settle_fill"): 1,
         (APPLIER, "FillApplier.apply_cumulative", "self._apply_whole"): 1,
         (TRACKER, "OrderTracker._saved", "whole"): 1,
+        (TRACKER, "OrderTracker.close_held", "whole"): 1,
         (GATEWAY, _MODIFY, "self._begin_modify"): 1,
         (GATEWAY, _MODIFY, "self._finish_modify"): 1,
         (GATEWAY, "APIGateway._end_modify", "self._order_tracker.drop_modify"): 1,

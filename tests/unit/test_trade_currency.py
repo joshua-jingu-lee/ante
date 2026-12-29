@@ -40,6 +40,7 @@ from ante.eventbus.events import (
 from tests.conftest import ManualClock
 from tests.unit._account_day import ACCT, BOT, NEW_YORK, STRATEGY, account, utc
 from tests.unit._account_day_orders import Daemon, Scripted, daemon, live
+from tests.unit._fill_reports import apply_fill
 from tests.unit.test_trade_cli_output_bytes import _MASTER
 
 NOW = utc("2026-07-15T01:00")
@@ -82,7 +83,8 @@ async def broker_fill(made: Daemon, account_id: str, exchange: str) -> float:
         submitted_date="20260715",
         exchange=exchange,
     )
-    return await services.fill_applier.apply_cumulative(
+    return await apply_fill(
+        services.fill_applier,
         account_id=account_id,
         broker_order_id="0000001",
         observed_cumulative=4.0,
@@ -512,7 +514,8 @@ async def money_and_rows(path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     async with daemon(path, monkeypatch, given) as made:
         order = await made.submit()
         services = made.services
-        await services.fill_applier.apply_cumulative(
+        await apply_fill(
+            services.fill_applier,
             account_id=ACCT,
             broker_order_id=order.broker_order_id,
             observed_cumulative=4.0,
@@ -598,7 +601,8 @@ async def test_partial_fills_and_a_second_look_keep_their_rows_and_events(
     applier = everyone.services.fill_applier
     assert await broker_fill(everyone, "mock-usd", "US") == 4.0
     for seen, delta in ((4.0, 0.0), (10.0, 6.0), (10.0, 0.0)):
-        found = await applier.apply_cumulative(
+        found = await apply_fill(
+            applier,
             account_id="mock-usd",
             broker_order_id="0000001",
             observed_cumulative=seen,

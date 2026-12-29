@@ -31,7 +31,8 @@ from tests.unit.contracts.test_order_type_definitions import (
 
 WATCH, POLLER = "broker/stop_limit_watch.py", "broker/fill_scheduler.py"
 FOUR = {"original_order_id", "stop_price", "rejected_quantity", "cancelled"}
-POLL = (POLLER, "FillReconcileScheduler._poll_and_apply")
+POLL = (POLLER, "FillReconcileScheduler._poll")
+ASK = (POLLER, "FillReconcileScheduler._ask")
 STEP = (POLLER, "FillReconcileScheduler._watch_stop_limits")
 TELL = (POLLER, "FillReconcileScheduler._tell_stop_limits")
 JOINED = (POLLER, "FillReconcileScheduler._filled_since_start")
@@ -99,7 +100,7 @@ def watched_last(sources: _Sources) -> bool:
             (
                 isinstance(node, ast.Call)
                 and _name(node.func)
-                in {"apply_cumulative", "_apply_position_fallback", "expire_stale"}
+                in {"_take", "_apply_position_fallback", "expire_stale"}
             )
             or (
                 isinstance(node, ast.Attribute)
@@ -190,7 +191,10 @@ def test_the_watch_only_reads() -> None:
         "self._stop_limit_watch.remember",
         "self._eventbus.publish",
     }
-    assert imported(_sources(), WATCH) == {"ante.broker.base", "ante.eventbus.events"}
+    assert imported(_sources(), WATCH) == {
+        "ante.core.fill_report",
+        "ante.eventbus.events",
+    }
     waits = [
         node
         for _, node in _nodes({WATCH: _sources()[WATCH]})
@@ -216,7 +220,7 @@ def test_the_four_titles_are_written_in_the_watch() -> None:
 
 def test_the_history_leaves_only_through_the_public_columns() -> None:
     sites = {site for site, _ in calls(_sources(), "get_order_history")}
-    assert sites == {CLI, IPC, POLL}
+    assert sites == {CLI, IPC, ASK}
     assert [site for site, _ in calls(_sources(), "public_order_history")] == [CLI, IPC]
     assert imported(_sources(), "contracts/order_history.py") == set()
 
@@ -235,8 +239,8 @@ def test_an_earlier_or_second_watch_is_found() -> None:
     old = "                applied += await self._apply_position_fallback()\n"
     again = "                await self._watch_stop_limits([], [], [])\n"
     assert not watched_last(_changed(POLLER, old, again + old))
-    call = "        await self._watch_stop_limits(\n            history,"
-    moved = _changed(POLLER, call, "        await self._skip(\n            history,")
+    call = "        await self._watch_stop_limits(\n"
+    moved = _changed(POLLER, call, "        await self._skip(\n")
     moved[POLLER] = moved[POLLER].replace(old, again + old)
     assert not watched_last(moved)
 

@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Literal
 
 from ante.broker.models import LivingOrder
+from ante.core.fill_report import known_amount, order_number_key
 from ante.core.price import is_valid_price
 
 if TYPE_CHECKING:
@@ -92,14 +93,6 @@ def _amount_or_none(value: Any) -> float | None:
     return _finite_amount(value)
 
 
-def _amount_blank_zero(value: Any) -> float:
-    """null·빈 문자열·JSON의 수 0은 0.0, 그 밖은 유한한 수(못 읽으면 해석 오류)."""
-    if value is None or value == "":
-        return 0.0
-    amount = _required_amount(value)
-    return 0.0 if amount == 0 and not isinstance(value, str) else amount
-
-
 def _any_amount(value: Any) -> float:
     """음수와 유한하지 않은 수까지 읽은 값(수로 읽히지 않으면 해석 오류)."""
     if isinstance(value, (bool, list, dict)):
@@ -115,6 +108,19 @@ def _any_amount(value: Any) -> float:
 def _any_amount_or_zero(value: Any) -> float:
     """없거나 null이거나 빈 글이면 0.0, 그 밖은 ``_any_amount``."""
     return 0.0 if value is None or value == "" else _any_amount(value)
+
+
+def _text_or_blank(value: object) -> str:
+    """문자열이면 그 값, ``null`` 이면 빈 글, 그 밖은 해석 오류."""
+    return "" if value is None else _text(value)
+
+
+def _amount_or_unread(value: Any) -> float | None:
+    """유한한 수. 없거나 null·빈 글이거나 유한하지 않으면 모름, 그 밖은 해석 오류."""
+    if value is None or value == "":
+        return None
+    amount = _any_amount(value)
+    return amount if math.isfinite(amount) else None
 
 
 def _cancelled(flag: Any, *quantities: Any) -> bool | None:
@@ -914,22 +920,22 @@ class KISOrderRow:
 class KISFillRow:
     """일별 체결(``inquire-daily-ccld``)의 ``output1``의 행 하나.
 
-    행이 객체가 아니거나, 문자열의 필드가 문자열이 아니거나, 수가 유한한 수로
-    읽히지 않으면 해석 오류(``json.JSONDecodeError``)다. 없거나 null·빈 문자열인
-    수는 0, 없는 문자열은 ``""``이다. ``details``가 거짓이면 종목·구분·주문 수량과
-    아래의 네 칸을 읽지 않고 빈 값으로 둔다. 원주문번호, 조건 가격, 거부 수량, 취소의
-    표시는 못 읽어도 해석 오류가 아니다(``""``나 ``None``).
+    행이 객체가 아니거나, 문자열의 필드가 문자열이 아니거나, 수가 아닌 글이면 해석
+    오류(``json.JSONDecodeError``)다. 없거나 null·빈 문자열이거나 유한하지 않은 수는
+    모름(``None``), 없는 문자열은 ``""``이다. ``details``가 거짓이면 종목·구분·주문
+    수량과 아래의 네 칸을 읽지 않고 빈 값으로 둔다. 원주문번호, 조건 가격, 거부 수량,
+    취소의 표시는 못 읽어도 해석 오류가 아니다(``""``나 ``None``).
     """
 
     order_id: str
     order_date: str
     symbol: str
     side_code: str
-    quantity: float
-    filled_quantity: float
-    filled_amount: float
-    avg_price: float
-    order_price: float
+    quantity: float | None
+    filled_quantity: float | None
+    filled_amount: float | None
+    avg_price: float | None
+    order_price: float | None
     original_order_id: str = ""
     stop_price: float | None = None
     rejected_quantity: float | None = None
@@ -937,23 +943,23 @@ class KISFillRow:
 
     @classmethod
     def from_row(cls, row: object, *, details: bool = True) -> KISFillRow | None:
-        """행 하나를 읽는다(주문번호가 비거나 없으면 다른 필드를 읽지 않고 ``None``)."""
+        """행 하나를 읽는다. 주문번호가 없고 체결이 0이거나 모두 비었으면 ``None``."""
         if not isinstance(row, dict):
             raise _malformed()
-        order_id = _text(row.get("odno", ""))
-        if not order_id:
+        order_id, filled = _text_or_blank(row.get("odno")), row.get("tot_ccld_qty")
+        if not order_id and _amount_or_none(filled) == 0:
             return None
         stop_price = _amount_or_none(row.get("stpm_cndt_pric")) if details else None
-        return cls(
+        made = cls(
             order_id=order_id,
-            order_date=_text(row.get("ord_dt", "")),
-            symbol=_text(row.get("pdno", "")) if details else "",
-            side_code=_text(row.get("sll_buy_dvsn_cd", "")) if details else "",
-            quantity=_amount_blank_zero(row.get("ord_qty")) if details else 0.0,
-            filled_quantity=_amount_blank_zero(row.get("tot_ccld_qty")),
-            filled_amount=_amount_blank_zero(row.get("tot_ccld_amt")),
-            avg_price=_amount_blank_zero(row.get("avg_prvs")),
-            order_price=_amount_blank_zero(row.get("ord_unpr")),
+            order_date=_text_or_blank(row.get("ord_dt")),
+            symbol=_text_or_blank(row.get("pdno")) if details else "",
+            side_code=_text_or_blank(row.get("sll_buy_dvsn_cd")) if details else "",
+            quantity=_amount_or_unread(row.get("ord_qty")) if details else None,
+            filled_quantity=_amount_or_unread(filled),
+            filled_amount=_amount_or_unread(row.get("tot_ccld_amt")),
+            avg_price=_amount_or_unread(row.get("avg_prvs")),
+            order_price=_amount_or_unread(row.get("ord_unpr")),
             original_order_id=text_or_empty(row.get("orgn_odno")) if details else "",
             stop_price=stop_price if stop_price and stop_price > 0 else None,
             rejected_quantity=_amount_or_none(row.get("rjct_qty")) if details else None,
@@ -963,3 +969,37 @@ class KISFillRow:
             if details
             else None,
         )
+        blank = (order_id, made.order_date, made.filled_quantity, made.filled_amount)
+        return made if any(v not in ("", None) for v in blank) else None
+
+    @property
+    def is_nameless(self) -> bool:
+        """누구의 체결인지 모르는 행인지: 주문번호가 없고 체결이 0이 아니거나 모른다."""
+        return not order_number_key(self.order_id) and self.filled_quantity != 0
+
+    @property
+    def fill_price(self) -> float | None:
+        """체결가: 금액을 수량으로 나눈 값, 평균가의 차례. 둘 다 모르면 ``None``."""
+        amount = known_amount(self.filled_amount)
+        if amount is not None and self.filled_quantity:
+            return amount / self.filled_quantity
+        return known_amount(self.avg_price)
+
+    @property
+    def unread(self) -> tuple[str, ...]:
+        """읽지 못한 칸의 이름(반환 dict의 이름이다)."""
+        filled = self.filled_quantity
+        blank = {
+            "filled_quantity": filled is None or filled < 0,
+            "price": bool(filled and filled > 0) and self.fill_price is None,
+            "timestamp": not self.order_date,
+            "symbol": not self.symbol,
+            "side": self.side_code not in ("01", "02"),
+            "quantity": known_amount(self.quantity) is None,
+        }
+        return tuple(name for name, missing in blank.items() if missing)
+
+    @property
+    def is_whole(self) -> bool:
+        """몇 주가 얼마에 체결됐는지(체결이 없으면 0주인지)가 정해진 행인지."""
+        return not {"filled_quantity", "price"} & set(self.unread)

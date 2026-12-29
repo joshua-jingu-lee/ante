@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ante.broker.exceptions import APIError
+from ante.core.fill_report import order_number_key
 from ante.core.price import is_valid_price
 
 
@@ -71,21 +72,16 @@ class LivingAnswer:
     asked_at: float
 
 
-@dataclass(frozen=True, slots=True)
-class FillRow:
-    """체결을 관측한 이력의 행. ``chain`` 은 그 번호부터 원주문번호를 따라간 번호다."""
-
-    quantity: float = 0.0
-    symbol: str = ""
-    side: str = ""
-    chain: Sequence[str] = ()
-
-
 def traced_numbers(number: str, originals: dict[str, str]) -> Sequence[str]:
-    """그 번호에서 원주문번호를 따라간 번호들(그 번호부터). 고리는 한 번만 돈다."""
-    chain = [number]
-    while (before := originals.get(chain[-1], "")) and before not in chain:
+    """그 번호에서 원주문번호를 따라간 번호들(그 번호부터). 고리는 한 번만 돈다.
+
+    ``originals`` 의 열쇠는 견주는 꼴(``order_number_key``)이다."""
+    chain, seen = [number], {order_number_key(number), ""}
+    while (before := originals.get(order_number_key(chain[-1]), "")) and (
+        order_number_key(before) not in seen
+    ):
         chain.append(before)
+        seen.add(order_number_key(before))
     return chain
 
 

@@ -7,7 +7,7 @@ Ante 시스템의 전체 데이터베이스 스키마를 정리한 문서입니�
 > 마지막 갱신: 2026-12-29
 
 - 테이블: **27**개
-- 인덱스: **34**개
+- 인덱스: **36**개
 
 ## 목차
 
@@ -454,6 +454,8 @@ CREATE TABLE IF NOT EXISTS order_tracker (
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_order_tracker_broker
     ON order_tracker(account_id, broker_order_id, submitted_date);
+CREATE INDEX IF NOT EXISTS idx_order_tracker_number
+    ON order_tracker(account_id, LTRIM(TRIM(broker_order_id), '0'));
 CREATE INDEX IF NOT EXISTS idx_order_tracker_open
     ON order_tracker(account_id, status);
 ```
@@ -478,6 +480,8 @@ CREATE TABLE IF NOT EXISTS order_broker_numbers (
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_order_broker_numbers_number
     ON order_broker_numbers(account_id, broker_order_id, number_date);
+CREATE INDEX IF NOT EXISTS idx_order_broker_numbers_key
+    ON order_broker_numbers(account_id, LTRIM(TRIM(broker_order_id), '0'));
 ```
 
 ### positions
@@ -694,18 +698,20 @@ CREATE INDEX IF NOT EXISTS idx_treasury_reservations_account
 | 20 | `idx_reports_status` | `reports` | `status` |
 | 21 | `idx_fill_outbox_unpublished` | `fill_outbox` | `published, id` |
 | 22 | `idx_order_tracker_broker` | `order_tracker` | `account_id, broker_order_id, submitted_date` |
-| 23 | `idx_order_tracker_open` | `order_tracker` | `account_id, status` |
-| 24 | `idx_order_broker_numbers_number` | `order_broker_numbers` | `account_id, broker_order_id, number_date` |
-| 25 | `idx_position_history_bot` | `position_history` | `bot_id, timestamp` |
-| 26 | `idx_position_history_account` | `position_history` | `account_id, bot_id, timestamp` |
-| 27 | `idx_trades_account` | `trades` | `account_id, timestamp` |
-| 28 | `idx_trades_bot` | `trades` | `bot_id, timestamp` |
-| 29 | `idx_trades_strategy` | `trades` | `strategy_id, timestamp` |
-| 30 | `idx_trades_symbol` | `trades` | `symbol, timestamp` |
-| 31 | `idx_trades_status` | `trades` | `status` |
-| 32 | `idx_bot_budgets_account` | `bot_budgets` | `account_id` |
-| 33 | `idx_treasury_reservations_account` | `treasury_reservations` | `account_id` |
-| 34 | `idx_treasury_transactions_account` | `treasury_transactions` | `account_id` |
+| 23 | `idx_order_tracker_number` | `order_tracker` | `account_id, LTRIM(TRIM(broker_order_id), '0')` |
+| 24 | `idx_order_tracker_open` | `order_tracker` | `account_id, status` |
+| 25 | `idx_order_broker_numbers_number` | `order_broker_numbers` | `account_id, broker_order_id, number_date` |
+| 26 | `idx_order_broker_numbers_key` | `order_broker_numbers` | `account_id, LTRIM(TRIM(broker_order_id), '0')` |
+| 27 | `idx_position_history_bot` | `position_history` | `bot_id, timestamp` |
+| 28 | `idx_position_history_account` | `position_history` | `account_id, bot_id, timestamp` |
+| 29 | `idx_trades_account` | `trades` | `account_id, timestamp` |
+| 30 | `idx_trades_bot` | `trades` | `bot_id, timestamp` |
+| 31 | `idx_trades_strategy` | `trades` | `strategy_id, timestamp` |
+| 32 | `idx_trades_symbol` | `trades` | `symbol, timestamp` |
+| 33 | `idx_trades_status` | `trades` | `status` |
+| 34 | `idx_bot_budgets_account` | `bot_budgets` | `account_id` |
+| 35 | `idx_treasury_reservations_account` | `treasury_reservations` | `account_id` |
+| 36 | `idx_treasury_transactions_account` | `treasury_transactions` | `account_id` |
 
 ## 보존 정책
 

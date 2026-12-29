@@ -121,3 +121,9 @@ pending_migration:
   - module: ante.trade.fill_applier
     class_anchor: InsufficientHoldingsError
     reason: "internal signal, never crosses IPC/CLI (#3068); not registered by design"
+  - module: ante.core.fill_report
+    class_anchor: FillMismatchError
+    reason: "internal signal, caught by the poller (#3903); not registered by design"
+  - module: ante.core.fill_report
+    class_anchor: HeldFillError
+    reason: "internal signal, caught by Treasury (#3903); not registered by design"

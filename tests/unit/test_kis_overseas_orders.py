@@ -215,6 +215,8 @@ async def test_the_row_of_the_history() -> None:
             "status": "filled",
             "timestamp": TODAY,
             "original_order_id": "0000004000",
+            "unread": (),
+            "order_price": 101.0,
         }
     ]
 

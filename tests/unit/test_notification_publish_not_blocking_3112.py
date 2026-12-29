@@ -40,6 +40,7 @@ from ante.trade.order_tracker import OrderTracker
 from ante.trade.position import PositionHistory
 from ante.trade.recorder import TradeRecorder
 from tests.unit._async_test_utils import until
+from tests.unit._fill_reports import apply_fill
 from tests.unit._readiness_gate_helpers import ready_registry
 from tests.unit._rule_engine_helpers import StubTreasury
 
@@ -273,7 +274,8 @@ async def test_fill_redelivery_does_not_wait_for_fill_notifications(db):
             ordered_qty=10.0,
             submitted_date="20260529",
         )
-        await applier.apply_cumulative(
+        await apply_fill(
+            applier,
             account_id="acct-a",
             broker_order_id=broker_order_id,
             observed_cumulative=10.0,

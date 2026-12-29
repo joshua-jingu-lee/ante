@@ -59,7 +59,7 @@ _CHAIN = {
     "_apply_whole": ["trade/fill_applier.py:FillApplier.apply_cumulative"],
     "apply_cumulative": [
         "broker/fill_scheduler.py:FillReconcileScheduler._apply_position_fallback",
-        "broker/fill_scheduler.py:FillReconcileScheduler._poll_and_apply",
+        "broker/fill_scheduler.py:FillReconcileScheduler._take",
     ],
 }
 _RAISES = re.compile(r"SET\b[^;]*?\brecorded_filled_qty\s*=", re.I | re.S)

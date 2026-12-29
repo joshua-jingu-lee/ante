@@ -66,6 +66,7 @@ NAMED_SQL = [
     ),
     ("src/ante/audit/logger.py", "AuditLogger.count", "sql"),
     ("src/ante/audit/logger.py", "AuditLogger.query", "sql"),
+    ("src/ante/bot/desired_store.py", "DesiredStore.is_deleting", "_DELETING"),
     ("src/ante/bot/desired_store.py", "DesiredStore.load", "_LOAD"),
     (
         "src/ante/cli/commands/bot.py",
@@ -84,7 +85,7 @@ NAMED_SQL = [
     ("src/ante/eventbus/history.py", "EventHistoryStore.query", "sql"),
     ("src/ante/instrument/service.py", "InstrumentService.search", "query"),
     ("src/ante/report/store.py", "ReportStore.list_reports", "query"),
-    ("src/ante/trade/order_tracker.py", "OrderTracker._records", "sql"),
+    ("src/ante/trade/order_tracker.py", "OrderTracker._rows", "sql"),
     ("src/ante/trade/performance.py", "PerformanceTracker._get_filled_trades", "query"),
     (
         "src/ante/trade/performance.py",

@@ -60,6 +60,7 @@ from ante.trade.order_tracker import (
 )
 from ante.trade.position import PositionHistory
 from ante.trade.recorder import TradeRecorder
+from tests.unit._fill_reports import apply_fill
 
 ACCT = "acct-A"
 BOT = "bot-1"
@@ -472,7 +473,8 @@ async def test_cancel_committed_between_lookup_and_fill_keeps_cancelled(
     applier = await _applier(db, racing)
     await _open(racing, broker_order_id="0001")
     racing.cancel_next_get = True
-    delta = await applier.apply_cumulative(
+    delta = await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=cumulative,
@@ -489,14 +491,16 @@ async def test_cancel_committed_before_fill_applies_the_fill(db, tracker):
     applier = await _applier(db, tracker)
     await _open(tracker, broker_order_id="0001")
     await tracker.mark_terminal("ord-1", "cancelled")
-    first = await applier.apply_cumulative(
+    first = await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=4.0,
         avg_price=70000.0,
         submitted_date=DATE,
     )
-    second = await applier.apply_cumulative(
+    second = await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=8.0,
@@ -512,7 +516,8 @@ async def test_cancel_committed_before_fill_applies_the_fill(db, tracker):
 async def test_cancel_after_partial_fill_is_cancelled(db, tracker):
     applier = await _applier(db, tracker)
     await _open(tracker, broker_order_id="0001")
-    await applier.apply_cumulative(
+    await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=4.0,
@@ -531,7 +536,8 @@ async def test_cancel_after_partial_fill_is_cancelled(db, tracker):
 async def test_cache_mirrors_partial_and_evicts_filled(db, tracker):
     applier = await _applier(db, tracker)
     await _open(tracker, broker_order_id="0001")
-    await applier.apply_cumulative(
+    await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=4.0,
@@ -540,7 +546,8 @@ async def test_cache_mirrors_partial_and_evicts_filled(db, tracker):
     )
     (record,) = tracker.get_open_orders_for_bot_sync(ACCT, BOT)
     assert (record.status, record.recorded_filled_qty) == ("partially_filled", 4.0)
-    await applier.apply_cumulative(
+    await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=10.0,
@@ -669,7 +676,8 @@ async def test_record_fill_not_above_recorded_status_is_plain_str(db, tracker):
 async def test_mirrored_cache_status_is_plain_str(db, tracker):
     applier = await _applier(db, tracker)
     await _open(tracker, broker_order_id="0001")
-    await applier.apply_cumulative(
+    await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=4.0,

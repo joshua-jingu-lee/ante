@@ -18,6 +18,7 @@ from ante.trade.fill_applier import FillApplier
 from ante.trade.order_tracker import OrderTracker
 from ante.trade.position import PositionHistory
 from ante.trade.recorder import TradeRecorder
+from tests.unit._fill_reports import apply_fill
 
 ACCT = "acct-A"
 DATE = "20260529"
@@ -99,7 +100,8 @@ def _collect_filled(eventbus):
 async def test_unknown_order_ignored(applier, position_history, eventbus):
     """추적되지 않는 odno → 무시 (delta 0, 포지션·이벤트 없음)."""
     events = _collect_filled(eventbus)
-    delta = await applier.apply_cumulative(
+    delta = await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="UNKNOWN",
         observed_cumulative=50.0,
@@ -117,7 +119,8 @@ async def test_delta_positive_applies_once(
 ):
     events = _collect_filled(eventbus)
     await _seed(tracker)
-    delta = await applier.apply_cumulative(
+    delta = await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=40.0,
@@ -139,14 +142,16 @@ async def test_same_cumulative_is_noop(applier, tracker, position_history, event
     """같은 누적 2회 → 둘째는 no-op (포지션 1회만, 이벤트 1개)."""
     events = _collect_filled(eventbus)
     await _seed(tracker)
-    await applier.apply_cumulative(
+    await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=40.0,
         avg_price=1000.0,
         submitted_date=DATE,
     )
-    second = await applier.apply_cumulative(
+    second = await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=40.0,
@@ -162,14 +167,16 @@ async def test_same_cumulative_is_noop(applier, tracker, position_history, event
 async def test_incremental_cumulative_deltas(applier, tracker, position_history):
     """누적 증가 → 각 delta 정확, 포지션 = 최종 누적."""
     await _seed(tracker)
-    d1 = await applier.apply_cumulative(
+    d1 = await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=40.0,
         avg_price=1000.0,
         submitted_date=DATE,
     )
-    d2 = await applier.apply_cumulative(
+    d2 = await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=100.0,
@@ -186,7 +193,8 @@ async def test_poll_alone_recovers(applier, tracker, position_history, eventbus)
     """폴 단독으로 체결 복구 → OrderFilledEvent + 포지션."""
     events = _collect_filled(eventbus)
     await _seed(tracker)
-    delta = await applier.apply_cumulative(
+    delta = await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=100.0,
@@ -224,7 +232,8 @@ async def test_no_double_position_update_with_trade_recorder(
     )
     await _seed(tracker)
 
-    await applier.apply_cumulative(
+    await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=40.0,
@@ -274,7 +283,8 @@ async def test_crash_during_apply_rolls_back(
 
     monkeypatch.setattr(position_history, "on_trade", _boom)
     with pytest.raises(RuntimeError):
-        await applier.apply_cumulative(
+        await apply_fill(
+            applier,
             account_id=ACCT,
             broker_order_id="0001",
             observed_cumulative=40.0,
@@ -294,7 +304,8 @@ async def test_crash_during_apply_rolls_back(
 
     # 복구 후 재적용 → 동일 delta 가 무손실 적용.
     monkeypatch.setattr(position_history, "on_trade", orig_on_trade)
-    delta = await applier.apply_cumulative(
+    delta = await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=40.0,
@@ -339,7 +350,8 @@ async def test_rollback_does_not_advance_sync_open_cache(
 
     monkeypatch.setattr(position_history, "on_trade", _boom)
     with pytest.raises(RuntimeError):
-        await applier.apply_cumulative(
+        await apply_fill(
+            applier,
             account_id=ACCT,
             broker_order_id="0001",
             observed_cumulative=40.0,
@@ -357,7 +369,8 @@ async def test_rollback_does_not_advance_sync_open_cache(
 
     # 복구 후 정상 적용 → commit 직후 mirror 로 캐시가 advance 된다.
     monkeypatch.setattr(position_history, "on_trade", orig_on_trade)
-    delta = await applier.apply_cumulative(
+    delta = await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=40.0,
@@ -377,7 +390,8 @@ async def test_full_fill_evicts_sync_open_cache_post_commit(
     """완전 체결 commit 후 mirror 가 캐시에서 evict → sync 미노출."""
     await _seed(tracker)
     assert len(tracker.get_open_orders_for_bot_sync(ACCT, "bot-1")) == 1
-    delta = await applier.apply_cumulative(
+    delta = await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=100.0,  # ordered_qty 도달 → filled
@@ -404,7 +418,8 @@ async def _bounded(awaitable):
 
 
 async def _apply(applier, cumulative: float) -> float:
-    return await applier.apply_cumulative(
+    return await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=cumulative,
@@ -440,14 +455,14 @@ async def test_second_apply_waits_for_first_transaction_before_reading(
         await orig_on_trade(trade)
 
     lookups: list[str] = []
-    orig_lookup = tracker.lookup_order_id
+    orig_lookup = tracker.order_by_number
 
     async def _spy_lookup(*args, **kwargs):
         lookups.append(args[1])
         return await orig_lookup(*args, **kwargs)
 
     monkeypatch.setattr(position_history, "on_trade", _paused_on_trade)
-    monkeypatch.setattr(tracker, "lookup_order_id", _spy_lookup)
+    monkeypatch.setattr(tracker, "order_by_number", _spy_lookup)
 
     t1 = asyncio.create_task(_apply(applier, 40.0))
     await _bounded(entered.wait())
@@ -531,7 +546,8 @@ async def test_any_step_failure_in_fill_transaction_leaves_nothing_committed(
     monkeypatch.setattr(*target, _fail)
 
     with pytest.raises(RuntimeError, match=f"{failing_step} failed"):
-        await applier.apply_cumulative(
+        await apply_fill(
+            applier,
             account_id=ACCT,
             broker_order_id="0001",
             observed_cumulative=40.0,
@@ -555,7 +571,8 @@ async def test_fallback_publish_without_outbox_leaves_dedup_key_empty(
     """outbox 미주입 경로의 직접 발행은 fill_dedup_key를 비운다."""
     events = _collect_filled(eventbus)
     await _seed(tracker)
-    delta = await applier.apply_cumulative(
+    delta = await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=40.0,
@@ -618,7 +635,8 @@ async def test_rolled_back_fill_leaves_position_cache_unchanged(
     raised = _inject_failure(monkeypatch, position_history, outbox, failing_step)
 
     with pytest.raises(raised):
-        await applier.apply_cumulative(
+        await apply_fill(
+            applier,
             account_id=ACCT,
             broker_order_id="0001",
             observed_cumulative=40.0,
@@ -631,7 +649,8 @@ async def test_rolled_back_fill_leaves_position_cache_unchanged(
     assert position_history.get_positions_sync("bot-1", account_id=ACCT) == []
 
     monkeypatch.undo()
-    delta = await applier.apply_cumulative(
+    delta = await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=40.0,
@@ -652,7 +671,8 @@ async def test_rolled_back_sell_keeps_cached_holding(
         db, tracker, position_history, eventbus
     )
     await _seed(tracker)
-    await applier.apply_cumulative(
+    await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=100.0,
@@ -665,7 +685,8 @@ async def test_rolled_back_sell_keeps_cached_holding(
     raised = _inject_failure(monkeypatch, position_history, outbox, failing_step)
 
     with pytest.raises(raised):
-        await applier.apply_cumulative(
+        await apply_fill(
+            applier,
             account_id=ACCT,
             broker_order_id="0002",
             observed_cumulative=100.0,
@@ -709,7 +730,8 @@ async def test_late_fill_on_same_day_terminal_order_is_applied(
     await _seed(tracker, qty=10.0)
     await _terminate(tracker, status)
     before = await _tracker_row(db)
-    delta = await applier.apply_cumulative(
+    delta = await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=4.0,
@@ -741,7 +763,8 @@ async def test_late_fill_on_other_day_terminal_order_is_ignored(
     """날짜가 다른 종결 행(odno 재사용)에는 체결을 잇지 않는다."""
     await _seed(tracker, qty=10.0)
     await _terminate(tracker, status)
-    delta = await applier.apply_cumulative(
+    delta = await apply_fill(
+        applier,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=4.0,

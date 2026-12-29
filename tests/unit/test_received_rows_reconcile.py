@@ -339,7 +339,7 @@ async def test_a_poll_with_nothing_to_ask_counts_as_whole(hands: Hands) -> None:
     ready = await bench(hands)
     await ready.order("sell", "failed")
     tracker, bot = ready.desk.tracker, ready.desk.bot.bot_id
-    tracker.list_cut(ACCOUNT, False)
+    tracker.list_cut(ACCOUNT, IncompleteListError("fake", query="q", received=[]))
     assert await tracker.sell_may_fill(ACCOUNT, bot, SYMBOL)
     before = ready.exchange.queries
     await ready.poll()

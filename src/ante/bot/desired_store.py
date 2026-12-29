@@ -46,6 +46,11 @@ _LOAD = (
     "SELECT bot_id, desired, reason, ran, updated_at FROM bot_desired WHERE bot_id = ?"
 )
 
+_DELETING = (
+    "SELECT 1 AS deleting FROM bots b LEFT JOIN bot_desired d ON d.bot_id = b.bot_id"
+    " WHERE b.bot_id = ? AND (b.status = 'deleted' OR d.desired = 'delete')"
+)
+
 
 @dataclass(frozen=True, slots=True)
 class DesiredRow:
@@ -95,6 +100,10 @@ class DesiredStore:
         """그 봇의 행. 없으면 ``None`` 이다."""
         row = await self._db.fetch_one(_LOAD, (bot_id,))
         return None if row is None else _row(row)
+
+    async def is_deleting(self, bot_id: str) -> bool:
+        """지웠거나 삭제가 저장된 봇인지."""
+        return await self._db.fetch_one(_DELETING, (bot_id,)) is not None
 
 
 def _row(row: dict[str, Any]) -> DesiredRow:

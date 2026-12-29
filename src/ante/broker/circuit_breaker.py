@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
@@ -13,6 +16,17 @@ if TYPE_CHECKING:
     from ante.eventbus.bus import EventBus
 
 logger = logging.getLogger(__name__)
+_unrecorded: ContextVar[bool] = ContextVar("unrecorded_failures", default=False)
+
+
+@contextmanager
+def unrecorded(when: bool = True) -> Iterator[None]:
+    """``when`` 이면 이 안의 요청의 실패를 차단기에 적지 않는다. 보는 것은 그대로다."""
+    token = _unrecorded.set(when)
+    try:
+        yield
+    finally:
+        _unrecorded.reset(token)
 
 
 class CircuitState(StrEnum):
@@ -87,7 +101,9 @@ class CircuitBreaker:
         self._failure_count = 0
 
     def record_failure(self) -> None:
-        """실패 기록 → threshold 도달 시 OPEN."""
+        """실패 기록 → threshold 도달 시 OPEN. ``unrecorded`` 안이면 적지 않는다."""
+        if _unrecorded.get():
+            return
         self._failure_count += 1
         self._last_failure_time = clock.monotonic()
 

@@ -103,7 +103,12 @@ async def test_the_table_is_the_one_the_tracker_makes(
     await other.connect()
     try:
         await OrderTracker(other).initialize()
-        assert await _schema(db) == await _schema(other)
+        made = await _schema(other)
+        by_key = [row for row in made if row[0] == "idx_order_broker_numbers_key"]
+        assert len(by_key) == 1
+        assert await _schema(db) == [row for row in made if row not in by_key]
+        await OrderTracker(db).initialize()
+        assert await _schema(db) == made
     finally:
         await other.close()
 

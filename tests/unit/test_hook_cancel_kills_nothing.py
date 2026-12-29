@@ -718,6 +718,7 @@ LOOPS = {
         ("broker/fill_scheduler.py", "FillReconcileScheduler._tell_stop_limits"),
         "publish",
     ): "알림",
+    (("broker/unfit_fills.py", "UnfitFills.tell"), "_send"): "알림",
     (("main.py", "_init_gateway"), "publish"): "알림",
     (("main.py", "_init_treasury_sync"), "publish"): "알림",
     (("main.py", "_notify_rules_unavailable"), "publish"): "알림",
@@ -783,6 +784,7 @@ def test_one_function_judges_where_a_cancel_came_from() -> None:
         (DRAIN[0], "FillOutboxPublisher._run"): 1,
         EXIT: 1,
         ("broker/kis_overseas_listing.py", "download"): 1,
+        ("broker/fill_scheduler.py", "FillReconcileScheduler._poll_and_apply"): 1,
     }
 
 

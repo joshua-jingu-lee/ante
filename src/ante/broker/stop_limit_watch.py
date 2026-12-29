@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from enum import Enum, auto
 from typing import TYPE_CHECKING, Any
 
-from ante.broker.base import sent_quantity, sent_symbol
+from ante.core.fill_report import order_number_key, sent_quantity, sent_symbol
 from ante.eventbus.events import NotificationEvent
 
 if TYPE_CHECKING:
@@ -28,8 +28,8 @@ type _Key = tuple[str, str]
 
 
 def _key(number: str, date: str) -> _Key:
-    """앞의 0을 뗀 주문번호와 영업일."""
-    return number.strip().lstrip("0"), date
+    """견주는 꼴의 주문번호와 영업일."""
+    return order_number_key(number), date
 
 
 def _order_key(order: OrderTrackerRecord) -> _Key:

@@ -15,6 +15,7 @@ from ante.trade.order_tracker import OrderTracker
 from ante.trade.performance import PerformanceTracker
 from ante.trade.position import PositionHistory
 from ante.trade.recorder import TradeRecorder
+from tests.unit._fill_reports import apply_fill
 
 
 @pytest.fixture
@@ -249,7 +250,8 @@ class TestFillPathExchangePropagation:
         """tracker 에 seed 된 exchange 가 두 영속 테이블에 그대로 도달한다."""
         await self._seed(tracker, exchange="TEST")
 
-        delta = await applier.apply_cumulative(
+        delta = await apply_fill(
+            applier,
             account_id=self.ACCOUNT,
             broker_order_id="odno-2487",
             observed_cumulative=10.0,
@@ -273,7 +275,8 @@ class TestFillPathExchangePropagation:
         """
         await self._seed(tracker, exchange=None)
 
-        await applier.apply_cumulative(
+        await apply_fill(
+            applier,
             account_id=self.ACCOUNT,
             broker_order_id="odno-2487",
             observed_cumulative=10.0,

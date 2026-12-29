@@ -30,6 +30,7 @@ from ante.trade.position import PositionHistory
 from ante.trade.reconciler import PositionReconciler
 from ante.trade.recorder import TradeRecorder
 from ante.trade.service import TradeService
+from tests.unit._fill_reports import apply_fill
 
 ACCT = "acct-paper"
 BOT = "bot-1"
@@ -387,7 +388,8 @@ async def test_applied_cumulative_and_poll_position_applied_once(stack, eventbus
     )
 
     # 누적 50 반영.
-    await stack["applier"].apply_cumulative(
+    await apply_fill(
+        stack["applier"],
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=50.0,

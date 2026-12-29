@@ -23,7 +23,7 @@ from tests.unit import kis_order_query_matrix as matrix
 from tests.unit import kis_output_matrix as output_matrix
 from tests.unit.test_kis_order_query_table import (
     check_closed,
-    fold_expected,
+    check_fold,
     order_expected,
     pages_of,
 )
@@ -173,9 +173,8 @@ def test_well_formed_fill_rows_fold_as_before(
     else:
         pages = pages_of("history", *rows)
     run = _run("history", pages)
-    assert run.exc is None
     assert run.sends == len(pages)
-    assert repr(run.value) == repr(fold_expected(rows))
+    check_fold(run, rows)
 
 
 _DETAILS = ("pdno", "sll_buy_dvsn_cd", "ord_qty")
@@ -195,8 +194,7 @@ def test_an_unchosen_fill_row_reads_no_detail(
     smaller = {**chosen, "tot_ccld_qty": "4", **detail}
     everything = [*rows, chosen, smaller]
     run = _run("history", pages_of("history", *everything))
-    assert run.exc is None
-    assert repr(run.value) == repr(fold_expected(everything))
+    check_fold(run, everything)
 
 
 def test_generator_reaches_a_fold_of_two_rows() -> None:

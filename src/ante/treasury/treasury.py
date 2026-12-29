@@ -7,7 +7,14 @@ import json
 import logging
 import math
 import sys
-from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterator
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Collection,
+    Iterator,
+    Sequence,
+)
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -20,6 +27,7 @@ from ante.broker.models import one_row_each
 from ante.core import clock
 from ante.core.amounts import movable, slack
 from ante.core.database import DatabaseError
+from ante.core.fill_report import HeldFillError
 from ante.core.money import money, plain_money
 from ante.core.notice_interval import NoticeInterval
 from ante.core.price import SYNCED_PRICE_MISSING, SYNCED_PRICE_STALE, is_valid_price
@@ -208,7 +216,7 @@ _WholeSync = tuple[float, datetime, float, float, float, tuple[float, float] | N
 
 
 _OPEN_ORDER_STATUSES: frozenset[str] = frozenset({"open", "partially_filled"})
-_EXPIRED_ORDER_STATUS = "expired"
+_RECLAIMED_ORDER_STATUSES: frozenset[str] = frozenset({"expired", "cancelled"})
 BOT_DELETING_STATUS: Final = "deleting"
 _UNREADABLE = (DatabaseError, InvalidAccountIdError, TypeError, ValueError)
 
@@ -928,23 +936,30 @@ class Treasury:
         return freed
 
     async def _awaiting_cost(self, order_id: str) -> float:
-        """그 매수의 기록됐고 정산되지 않은 체결의 비용. 트랜잭션 안에서만 부른다."""
+        """그 매수의 정산되지 않은 체결의 비용. 보류면 남은 예약보다 작지 않다."""
         if self._order_tracker is None:
             return 0.0
+        least = 0.0
+        try:
+            awaited: Sequence[Any] = await self._order_tracker.awaiting_fills(order_id)
+        except HeldFillError as held:
+            awaited = held.fills
+            least = self._reservations.get(order_id, ("", 0.0))[1]
         fills = [
             fill
-            for fill in await self._order_tracker.awaiting_fills(order_id)
+            for fill in awaited
             if fill.side == "buy" and fill.account_id == self._account_id
         ]
         if not fills:
-            return 0.0
+            return least
         settled = await self._db.execute_fetch_all(
             "SELECT fill_dedup_key FROM treasury_fill_dedup "
             "WHERE fill_dedup_key IN (SELECT value FROM json_each(?))",
             (json.dumps([fill.fill_dedup_key for fill in fills]),),
         )
         done = {str(row["fill_dedup_key"]) for row in settled}
-        return sum(_fill_cost(f) for f in fills if f.fill_dedup_key not in done)
+        cost = sum(_fill_cost(f) for f in fills if f.fill_dedup_key not in done)
+        return max(least, cost)
 
     async def _bot_awaiting_cost(self, bot_id: str) -> float:
         """그 봇의 매수들의 기다리는 몫의 합. 트랜잭션 안에서만 부른다."""
@@ -1697,7 +1712,7 @@ class Treasury:
             return True
 
     async def _release_expired_reservations(self) -> None:
-        """이 계좌의 만료 주문 가운데 정산을 기다리지 않는 것의 예약을 회수한다."""
+        """만료되거나 취소된 이 계좌의 주문의 예약을 회수한다. 정산을 기다리면 둔다."""
         tracker = self._order_tracker
         if tracker is None:
             return
@@ -1709,7 +1724,7 @@ class Treasury:
                 record = await tracker.get(order_id)
                 if (
                     record is not None
-                    and record.status == _EXPIRED_ORDER_STATUS
+                    and record.status in _RECLAIMED_ORDER_STATUSES
                     and record.account_id == self._account_id
                 ):
                     expired.append(order_id)

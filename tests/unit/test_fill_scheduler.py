@@ -15,16 +15,17 @@ import pytest
 
 from ante.broker import fill_scheduler as fill_scheduler_module
 from ante.broker.exceptions import APIError, CircuitOpenError
+from ante.broker.fill_rows import _normalize_history_date
 from ante.broker.fill_scheduler import (
     LOOP_BACKOFF_MULTIPLIER_CAP,
     MIN_POLL_INTERVAL,
     CatchUpResult,
     FillReconcileScheduler,
-    _normalize_history_date,
     business_date_kst,
 )
 from ante.core import clock
 from ante.core.database import Database
+from ante.core.fill_report import order_number_key
 from ante.core.time import account_zone
 from ante.eventbus import EventBus
 from ante.eventbus.events import OrderFilledEvent
@@ -33,6 +34,7 @@ from ante.trade.order_tracker import OrderTracker
 from ante.trade.position import PositionHistory
 from ante.trade.recorder import TradeRecorder
 from tests.conftest import ManualClock
+from tests.unit._fill_reports import apply_fill
 
 ACCT = "acct-A"
 # 이 파일의 어떤 날짜 리터럴과도 겹치지 않는 날의 KST 정오 (#3329).
@@ -96,7 +98,9 @@ async def applier(db, tracker):
     )
 
 
-async def _seed(tracker, *, order_id="ord-1", broker_order_id="0001", qty=100.0):
+async def _seed(
+    tracker, *, order_id="ord-1", broker_order_id="0001", qty=100.0, day=DATE
+):
     await tracker.open(
         order_id=order_id,
         account_id=ACCT,
@@ -107,7 +111,7 @@ async def _seed(tracker, *, order_id="ord-1", broker_order_id="0001", qty=100.0)
         side="buy",
         order_type="market",
         ordered_qty=qty,
-        submitted_date=DATE,
+        submitted_date=day,
     )
 
 
@@ -312,6 +316,9 @@ async def test_window_takes_earliest_date_across_open_orders(tracker, applier):
         history=[
             {
                 "order_id": "0001",
+                "symbol": "005930",
+                "side": "buy",
+                "quantity": 10.0,
                 "filled_quantity": 10.0,
                 "price": 1000.0,
                 "timestamp": prior,
@@ -803,20 +810,26 @@ class _SpyApplier:
     def __init__(self) -> None:
         self.calls: list[dict] = []
 
+    async def trace(self, *_args):
+        return None, []
+
     async def apply_cumulative(self, **kwargs):
         self.calls.append(kwargs)
         # delta>0 를 흉내내 applied 카운트를 올린다.
-        return float(kwargs["observed_cumulative"])
+        return float(kwargs["report"].cumulative)
 
 
 async def test_iso_timestamp_normalized_to_business_date_for_applier(tracker):
     """(a) ISO timestamp item → submitted_date 가 KST 영업일 YYYYMMDD 로 정규화."""
     spy = _SpyApplier()
-    await _seed(tracker, broker_order_id="0001", qty=100.0)
+    await _seed(tracker, broker_order_id="0001", qty=100.0, day="20260102")
     broker = FakeBroker(
         history=[
             {
                 "order_id": "0001",
+                "symbol": "005930",
+                "side": "buy",
+                "quantity": 100.0,
                 "filled_quantity": 100.0,
                 "price": 1000.0,
                 "timestamp": "2026-01-02T09:01:00+00:00",
@@ -833,7 +846,7 @@ async def test_iso_timestamp_normalized_to_business_date_for_applier(tracker):
     assert result.succeeded is True
     assert result.applied == 1
     assert len(spy.calls) == 1
-    submitted_date = spy.calls[0]["submitted_date"]
+    submitted_date = spy.calls[0]["report"].date
     assert submitted_date == "20260102"  # KST 영업일, ISO 아님.
     assert "T" not in submitted_date
 
@@ -841,11 +854,14 @@ async def test_iso_timestamp_normalized_to_business_date_for_applier(tracker):
 async def test_yyyymmdd_timestamp_passthrough_for_applier(tracker):
     """(b) YYYYMMDD timestamp(KIS) → 그대로 submitted_date (회귀)."""
     spy = _SpyApplier()
-    await _seed(tracker, broker_order_id="0001", qty=100.0)
+    await _seed(tracker, broker_order_id="0001", qty=100.0, day="20260102")
     broker = FakeBroker(
         history=[
             {
                 "order_id": "0001",
+                "symbol": "005930",
+                "side": "buy",
+                "quantity": 100.0,
                 "filled_quantity": 100.0,
                 "price": 1000.0,
                 "timestamp": "20260102",
@@ -859,17 +875,20 @@ async def test_yyyymmdd_timestamp_passthrough_for_applier(tracker):
         account_id=ACCT,
     )
     await sched.catch_up_once()
-    assert spy.calls[0]["submitted_date"] == "20260102"
+    assert spy.calls[0]["report"].date == "20260102"
 
 
 async def test_naive_iso_timestamp_normalized_for_applier(tracker):
     """(c) naive ISO timestamp → UTC 가정 KST 영업일 YYYYMMDD."""
     spy = _SpyApplier()
-    await _seed(tracker, broker_order_id="0001", qty=100.0)
+    await _seed(tracker, broker_order_id="0001", qty=100.0, day="20260102")
     broker = FakeBroker(
         history=[
             {
                 "order_id": "0001",
+                "symbol": "005930",
+                "side": "buy",
+                "quantity": 100.0,
                 "filled_quantity": 100.0,
                 "price": 1000.0,
                 "timestamp": "2026-01-02T09:01:00",
@@ -883,23 +902,30 @@ async def test_naive_iso_timestamp_normalized_for_applier(tracker):
         account_id=ACCT,
     )
     await sched.catch_up_once()
-    assert spy.calls[0]["submitted_date"] == "20260102"
+    assert spy.calls[0]["report"].date == "20260102"
 
 
 async def test_empty_timestamp_falls_back_to_to_date_for_applier(tracker):
     """(d) 빈/파싱불가 timestamp → to_date(오늘 KST) fallback."""
     spy = _SpyApplier()
     await _seed(tracker, broker_order_id="0001", qty=100.0)
+    await _seed(tracker, order_id="ord-2", broker_order_id="0002", qty=100.0)
     broker = FakeBroker(
         history=[
             {
                 "order_id": "0001",
+                "symbol": "005930",
+                "side": "buy",
+                "quantity": 100.0,
                 "filled_quantity": 100.0,
                 "price": 1000.0,
                 "timestamp": "",
             },
             {
                 "order_id": "0002",
+                "symbol": "005930",
+                "side": "buy",
+                "quantity": 100.0,
                 "filled_quantity": 50.0,
                 "price": 1000.0,
                 "timestamp": "garbage",
@@ -914,8 +940,8 @@ async def test_empty_timestamp_falls_back_to_to_date_for_applier(tracker):
     )
     await sched.catch_up_once()
     assert len(spy.calls) == 2
-    assert spy.calls[0]["submitted_date"] == DATE  # to_date == today(KST).
-    assert spy.calls[1]["submitted_date"] == DATE
+    assert spy.calls[0]["report"].date == DATE  # to_date == today(KST).
+    assert spy.calls[1]["report"].date == DATE
 
 
 async def test_catch_up_recovers_iso_timestamp_end_to_end(tracker, applier):
@@ -1218,7 +1244,7 @@ async def test_fallback_idempotent_on_repoll(fallback_applier, tracker):
     assert first.applied == 1
     assert broker.positions_calls == 1
     # fallback 적용 → 당일 verify 등록.
-    assert "0001" in sched._fallback_verify
+    assert "1" in sched._fallback_verify
 
     second = await sched.catch_up_once()
     assert second.applied == 0  # 멱등 — 추가 반영 없음.
@@ -1227,7 +1253,7 @@ async def test_fallback_idempotent_on_repoll(fallback_applier, tracker):
     # 잔고 역도출은 미복구 후보 없어 여전히 미호출(§11.2 핵심 보호 유지).
     assert broker.positions_calls == 1
     # ccld 빈 응답이라 verify 는 아직 남음(당일, 검증 미관측).
-    assert "0001" in sched._fallback_verify
+    assert "1" in sched._fallback_verify
     pos = await ph.get_current("bot-1", "069500", account_id=ACCT)
     assert pos["quantity"] == 1.0
 
@@ -1254,7 +1280,7 @@ async def test_fallback_then_ccld_same_cumulative_noop(fallback_applier, tracker
     sched = _make_fallback_sched(broker, tracker, app, svc)
     first = await sched.catch_up_once()
     assert first.applied == 1
-    assert "0001" in sched._fallback_verify
+    assert "1" in sched._fallback_verify
 
     # 이제 ccld 가 같은 체결(절대 누적 1)을 반환. order 는 filled 지만 #2318
     # Finding ②: 당일 verify 가 폴 게이트를 열어 ccld 가 도달한다. ccld == recorded
@@ -1265,6 +1291,9 @@ async def test_fallback_then_ccld_same_cumulative_noop(fallback_applier, tracker
         [
             {
                 "order_id": "0001",
+                "symbol": "069500",
+                "side": "buy",
+                "quantity": 1.0,
                 "filled_quantity": 1.0,
                 "price": 1000.0,
                 "timestamp": DATE,  # verify submitted_date(DATE)와 같은 날짜 → 매칭.
@@ -1274,7 +1303,7 @@ async def test_fallback_then_ccld_same_cumulative_noop(fallback_applier, tracker
     second = await sched.catch_up_once()
     assert second.applied == 0
     assert broker.history_calls == 2  # verify 가 폴 게이트를 열어 ccld 도달.
-    assert "0001" not in sched._fallback_verify  # ccld 관측 → 검증 완료 제거.
+    assert "1" not in sched._fallback_verify  # ccld 관측 → 검증 완료 제거.
     pos = await ph.get_current("bot-1", "069500", account_id=ACCT)
     assert pos["quantity"] == 1.0
 
@@ -1328,7 +1357,7 @@ async def test_late_ccld_lower_cumulative_emits_reconcile_alert_via_poll(
     assert first.applied == 1
     assert (await tracker.get("ord-fb")).recorded_filled_qty == 2.0
     # verify set 에 등록되어 다음 사이클 폴 게이트를 연다.
-    assert "0001" in sched._fallback_verify
+    assert "1" in sched._fallback_verify
 
     # 2) 다음 사이클: order 가 filled 라 open 은 비었지만 verify set 이 남아
     #    ccld 를 폴한다. ccld 가 실 체결 누적 1(더 낮음)을 반환 → _poll_and_apply
@@ -1338,6 +1367,9 @@ async def test_late_ccld_lower_cumulative_emits_reconcile_alert_via_poll(
         [
             {
                 "order_id": "0001",
+                "symbol": "069500",
+                "side": "buy",
+                "quantity": 2.0,
                 "filled_quantity": 1.0,
                 "price": 1000.0,
                 "timestamp": DATE,  # verify submitted_date(DATE)와 같은 날짜 → 매칭.
@@ -1354,7 +1386,7 @@ async def test_late_ccld_lower_cumulative_emits_reconcile_alert_via_poll(
     assert len(notifs) == 1
     assert notifs[0].level == "warning"
     # 검증 완료 → verify 에서 제거(bounded).
-    assert "0001" not in sched._fallback_verify
+    assert "1" not in sched._fallback_verify
     # 포지션은 불변(비가역 no-op).
     pos = await ph.get_current("bot-1", "069500", account_id=ACCT)
     assert pos["quantity"] == 2.0
@@ -1416,6 +1448,9 @@ async def test_late_ccld_over_attribution_alert_includes_name(
         [
             {
                 "order_id": "0001",
+                "symbol": "069500",
+                "side": "buy",
+                "quantity": 2.0,
                 "filled_quantity": 1.0,
                 "price": 1000.0,
                 "timestamp": DATE,
@@ -1461,7 +1496,7 @@ async def test_late_ccld_alert_not_emitted_when_ccld_higher_or_equal_via_poll(
     broker = FallbackBroker(history=[], positions=[_pos("069500", 2.0)])
     sched = _make_fallback_sched(broker, tracker, app, svc, eventbus=eb)
     await sched.catch_up_once()  # recorded=2, verify 등록.
-    assert "0001" in sched._fallback_verify
+    assert "1" in sched._fallback_verify
 
     # ccld == recorded (멱등 정상) → alert 없음 + verify 에서 조용히 제거.
     # #2318 Codex 리뷰: timestamp=DATE 가 verify submitted_date=DATE 와 같은 날짜.
@@ -1469,6 +1504,9 @@ async def test_late_ccld_alert_not_emitted_when_ccld_higher_or_equal_via_poll(
         [
             {
                 "order_id": "0001",
+                "symbol": "069500",
+                "side": "buy",
+                "quantity": 2.0,
                 "filled_quantity": 2.0,
                 "price": 1000.0,
                 "timestamp": DATE,  # verify submitted_date(DATE)와 같은 날짜 → 매칭.
@@ -1478,7 +1516,7 @@ async def test_late_ccld_alert_not_emitted_when_ccld_higher_or_equal_via_poll(
     await sched._poll_and_apply()
     assert broker.history_calls == 2  # verify 가 폴 게이트를 열었다.
     assert mismatches == []
-    assert "0001" not in sched._fallback_verify  # 검증 완료 제거.
+    assert "1" not in sched._fallback_verify  # 검증 완료 제거.
 
 
 async def test_verify_only_poll_gate_opens_ccld_poll(fallback_applier, tracker):
@@ -1502,7 +1540,7 @@ async def test_verify_only_poll_gate_opens_ccld_poll(fallback_applier, tracker):
     sched = _make_fallback_sched(broker, tracker, app, svc, eventbus=eb)
     # fallback 적용 → filled → open 비고, 당일 verify 등록.
     await sched.catch_up_once()
-    assert "0001" in sched._fallback_verify
+    assert "1" in sched._fallback_verify
     assert await tracker.get_open_orders(ACCT) == []  # open 비었음.
     calls_after_first = broker.history_calls
 
@@ -1528,7 +1566,7 @@ async def test_verify_window_from_date_covers_verify_submitted_date(
     sched = _make_fallback_sched(broker, tracker, app, svc, eventbus=eb)
     # open 없음. verify 항목만 전일 날짜로 직접 주입(폴 시점 from_date 결정 검증).
     prior_date = "20200101"
-    sched._fallback_verify["0001"] = _FallbackVerifyEntry(
+    sched._fallback_verify["1"] = _FallbackVerifyEntry(
         recorded=1.0, submitted_date=prior_date
     )
     await sched._poll_and_apply()
@@ -1592,11 +1630,11 @@ async def test_verify_set_today_entry_retained_across_idle_cleanup(
     broker = FallbackBroker(history=[], positions=[_pos("069500", 1.0)])
     sched = _make_fallback_sched(broker, tracker, app, svc, eventbus=eb)
     await sched.catch_up_once()  # fallback 적용 → 당일 verify 등록.
-    assert "0001" in sched._fallback_verify
+    assert "1" in sched._fallback_verify
     # ccld 미관측(history 빈) 추가 사이클 — 당일 항목은 유지(EOD 경계 미도달).
     broker.set_history([])
     await sched._poll_and_apply()
-    assert "0001" in sched._fallback_verify  # 당일 → 유지.
+    assert "1" in sched._fallback_verify  # 당일 → 유지.
     assert broker.history_calls == 2  # verify 가 폴 게이트를 계속 연다.
 
 
@@ -1638,7 +1676,7 @@ async def test_late_ccld_different_date_same_odno_does_not_misfire(
     sched = _make_fallback_sched(broker, tracker, app, svc, eventbus=eb)
     # 당일(D) verify 항목 직접 주입(fallback 이 full fill 로 recorded=2 advance 했음을
     # 흉내). open 은 없다(filled terminal). 당일 → EOD 정리에 살아남는다.
-    sched._fallback_verify["0001"] = _FallbackVerifyEntry(
+    sched._fallback_verify["1"] = _FallbackVerifyEntry(
         recorded=2.0, submitted_date=DATE
     )
     # ccld 가 **전일(D-1)** 같은 odno=0001 행(다른 주문, 더 낮은 누적 1)을 반환.
@@ -1648,6 +1686,9 @@ async def test_late_ccld_different_date_same_odno_does_not_misfire(
         [
             {
                 "order_id": "0001",
+                "symbol": "005930",
+                "side": "buy",
+                "quantity": 2.0,
                 "filled_quantity": 1.0,
                 "price": 1000.0,
                 "timestamp": prior_date,
@@ -1659,8 +1700,8 @@ async def test_late_ccld_different_date_same_odno_does_not_misfire(
     # date 불일치 → 오발화 없음. verify 항목은 그대로 유지(당일 D 의 ccld 대기).
     assert mismatches == []
     assert notifs == []
-    assert "0001" in sched._fallback_verify  # pop 안 됨 — 실제 주문 검증 보존.
-    assert sched._fallback_verify["0001"].submitted_date == DATE
+    assert "1" in sched._fallback_verify  # pop 안 됨 — 실제 주문 검증 보존.
+    assert sched._fallback_verify["1"].submitted_date == DATE
 
 
 async def test_late_ccld_same_date_lower_cumulative_emits_and_pops(
@@ -1705,13 +1746,16 @@ async def test_late_ccld_same_date_lower_cumulative_emits_and_pops(
     )
     broker = FallbackBroker(history=[], positions=[])
     sched = _make_fallback_sched(broker, tracker, app, svc, eventbus=eb)
-    sched._fallback_verify["0001"] = _FallbackVerifyEntry(
+    sched._fallback_verify["1"] = _FallbackVerifyEntry(
         recorded=2.0, submitted_date=DATE
     )
     broker.set_history(
         [
             {
                 "order_id": "0001",
+                "symbol": "069500",
+                "side": "buy",
+                "quantity": 2.0,
                 "filled_quantity": 1.0,  # recorded=2 보다 낮음 → over-attribution.
                 "price": 1000.0,
                 "timestamp": DATE,  # 같은 날짜 D → 매칭.
@@ -1724,7 +1768,7 @@ async def test_late_ccld_same_date_lower_cumulative_emits_and_pops(
     assert mismatches[0].broker_qty == 1.0
     assert "late_ccld_over_attribution" in mismatches[0].reason
     assert len(notifs) == 1
-    assert "0001" not in sched._fallback_verify  # 같은 날짜 검증 완료 → pop.
+    assert "1" not in sched._fallback_verify  # 같은 날짜 검증 완료 → pop.
 
 
 async def test_late_ccld_same_date_higher_or_equal_pops_without_alert(
@@ -1748,13 +1792,16 @@ async def test_late_ccld_same_date_higher_or_equal_pops_without_alert(
     )
     broker = FallbackBroker(history=[], positions=[])
     sched = _make_fallback_sched(broker, tracker, app, svc, eventbus=eb)
-    sched._fallback_verify["0001"] = _FallbackVerifyEntry(
+    sched._fallback_verify["1"] = _FallbackVerifyEntry(
         recorded=2.0, submitted_date=DATE
     )
     broker.set_history(
         [
             {
                 "order_id": "0001",
+                "symbol": "005930",
+                "side": "buy",
+                "quantity": 2.0,
                 "filled_quantity": 2.0,  # == recorded → 정상(멱등).
                 "price": 1000.0,
                 "timestamp": DATE,  # 같은 날짜 D → 매칭.
@@ -1763,7 +1810,7 @@ async def test_late_ccld_same_date_higher_or_equal_pops_without_alert(
     )
     await sched._poll_and_apply()
     assert mismatches == []  # 동일 누적 → 오경보 없음.
-    assert "0001" not in sched._fallback_verify  # 검증 완료 → pop.
+    assert "1" not in sched._fallback_verify  # 검증 완료 → pop.
 
 
 # ── 시나리오 5: self/external 경계 (excess != ordered, 다중 open buy) ──
@@ -1910,7 +1957,7 @@ async def test_poll_window_reaches_back_to_verify_date_even_with_open_orders(
         ("0003", "20200101"),
         ("0004", "20250101"),
     ]:
-        sched._fallback_verify[odno] = _FallbackVerifyEntry(
+        sched._fallback_verify[order_number_key(odno)] = _FallbackVerifyEntry(
             recorded=1.0, submitted_date=submitted
         )
 
@@ -1941,12 +1988,15 @@ async def test_late_ccld_without_eventbus_skips_alert_but_pops_verify(
     sched = _make_fallback_sched(broker, tracker, app, svc, eventbus=None)
     first = await sched.catch_up_once()
     assert first.applied == 1
-    assert "0001" in sched._fallback_verify
+    assert "1" in sched._fallback_verify
 
     broker.set_history(
         [
             {
                 "order_id": "0001",
+                "symbol": "069500",
+                "side": "buy",
+                "quantity": 2.0,
                 "filled_quantity": 1.0,
                 "price": 1000.0,
                 "timestamp": FIXED_DAY,
@@ -2015,7 +2065,8 @@ async def test_fallback_skipped_when_partial_open_buy_coexists_with_unrecovered(
         ordered_qty=2.0,
         submitted_date=DATE,
     )
-    partial_delta = await app.apply_cumulative(
+    partial_delta = await apply_fill(
+        app,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=1.0,
@@ -2133,6 +2184,9 @@ async def test_get_positions_not_called_when_ccld_fills(fallback_applier, tracke
         history=[
             {
                 "order_id": "0001",
+                "symbol": "069500",
+                "side": "buy",
+                "quantity": 1.0,
                 "filled_quantity": 1.0,
                 "price": 1000.0,
                 "timestamp": DATE,
@@ -2168,7 +2222,8 @@ async def test_fallback_skips_lone_partially_filled_buy(fallback_applier, tracke
         ordered_qty=2.0,
         submitted_date=DATE,
     )
-    partial_delta = await app.apply_cumulative(
+    partial_delta = await apply_fill(
+        app,
         account_id=ACCT,
         broker_order_id="0001",
         observed_cumulative=1.0,
@@ -2411,6 +2466,9 @@ async def _seed_on(tracker, day, *, order_id="ord-1", broker_order_id="0001", qt
 def _late_item(day, cumulative, broker_order_id="0001"):
     return {
         "order_id": broker_order_id,
+        "symbol": "005930",
+        "side": "buy",
+        "quantity": 10.0,
         "filled_quantity": cumulative,
         "price": 10_000.0,
         "timestamp": day,
