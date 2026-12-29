@@ -105,7 +105,9 @@ def test_the_rows_are_sorted_and_held_before_any_fill_and_the_expiry() -> None:
     poll = (POLLER, "FillReconcileScheduler._poll")
     assert in_order(_sources(), poll, "_take", "expire_stale")
     asked = [node.lineno for _, node in calls(_sources(), "_ask_held_day")]
-    [expired] = [node.lineno for _, node in calls(_sources(), "expire_stale")]
+    [expired] = [
+        n.lineno for site, n in calls(_sources(), "expire_stale") if site == poll
+    ]
     assert min(asked) < expired < max(asked)
 
 
