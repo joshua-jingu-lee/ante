@@ -191,6 +191,28 @@ async def test_a_broken_event_does_not_lose_the_notice(
     assert heard.titles() == [OPEN]
 
 
+async def test_the_teller_passes_on_a_cancel_from_outside(heard: Heard) -> None:
+    """알림의 태스크를 밖에서 끊으면 삼키지 않고 끝난다. 뒤의 것을 내지 않는다."""
+    entered = asyncio.Event()
+
+    async def held(_: Any) -> None:
+        entered.set()
+        await asyncio.Event().wait()
+
+    heard.bus.subscribe(CircuitBreakerEvent, held, priority=1000)
+    seat = Seat("acct-1", heard.bus)
+    for _ in range(5):
+        with pytest.raises(APIError):
+            await seat.made.cancel_order("777")
+    await until(entered.is_set, "알림의 시작")
+    teller = seat.breaker._teller
+    assert teller is not None
+    teller.cancel()
+    await until(teller.done, "알림의 태스크의 끝", seconds=5.0)
+    assert teller.cancelled()
+    assert heard.titles() == []
+
+
 async def test_a_slow_notice_does_not_hold_a_request(heard: Heard) -> None:
     """알림이 멈춰 있어도 요청은 제 답으로 끝나고, 그 뒤의 것이 차례로 난다."""
     gate = asyncio.Event()

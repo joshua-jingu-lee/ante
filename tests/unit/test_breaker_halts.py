@@ -220,6 +220,29 @@ async def test_the_bound_is_two_rounds_and_a_silent_order_makes_them_longer(
     assert taken[0] < 2 * INTERVAL_SECONDS < taken[1]
 
 
+@pytest.mark.parametrize("how", WAYS)
+async def test_a_cancel_sent_early_may_wait_for_the_next_round(
+    tmp_path: Path, how: str
+) -> None:
+    """먼저 나간 취소가 돌아오기 전에 되풀이를 다 쓰면 다음 회차까지 기다린다.
+
+    차단기가 닫혀 있고 거부뿐이어도, 스톱지정가여도 그렇다. 전략의 것은 다시 나가지
+    않는다.
+    """
+    orders: list[Order] = [("L", REFUSED, 0), ("L", REFUSED, 0), ("S", REFUSED, 0)]
+    seen = await halted(tmp_path / "ledger.db", how, orders, back=14.0)
+    assert (seen.first[2], seen.opened) == (0.0, [])
+    done = seen.done[2]
+    if how == STRATEGY:
+        assert done is None
+        assert len(seen.told[2]) == 1
+        return
+    assert done is not None
+    rounds = sum(max(14.0, seen.ended) < at <= done for at in seen.rounds)
+    # 삭제는 정지의 뒤에 스스로 한 번 더 취소한다
+    assert (rounds == 0) if how == "delete" else (1 <= rounds <= 2)
+
+
 @pytest.mark.parametrize("breaker", [0.0, 40.0, 55.0, HALF])
 async def test_a_strategy_can_send_a_blocked_cancel_again(
     tmp_path: Path, breaker: float | str

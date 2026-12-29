@@ -191,7 +191,7 @@ self.ctx.cancel_order(order_id="ORD-001", reason="전략 조건 변경")
 
 한 스텝에서 낸 스톱지정가의 취소와 다른 유형의 취소는 나란히 나가므로 그 `on_order_update`의 차례는 정해지지 않습니다.
 
-`cancel_failed`의 `reason`이 `Circuit breaker OPEN`으로 시작하면 차단기가 열려 있어 취소가 증권사로 나가지 않은 것입니다. 시스템이 다시 내지 않으므로, 아직 취소하려면 다음 스텝에서 `cancel_order()`를 다시 부릅니다.
+`cancel_failed`의 `reason`이 `Circuit breaker OPEN`으로 시작하면 차단기가 열려 있어 취소가 증권사로 나가지 않은 것입니다. 시스템이 다시 내지 않으므로, 아직 취소하려면 다음 스텝에서 `cancel_order()`를 다시 부릅니다. `cancel_failed`를 보지 않고 새 손절 주문을 내면 옛 주문과 함께 살거나, 옛 주문이 수량을 묶어 새 주문이 수량 부족으로 거부될 수 있습니다.
 
 > **주문 정정(`modify_order`)은 v1=가격 정정만 지원합니다(price-only, #2391).** `self.ctx.modify_order(order_id, price=신규가격, reason=...)`로 **미체결(`open`) 지정가 주문의 가격을 정정**할 수 있습니다(매수는 신규가 ≤ 원주문가, 매도는 가격 정정). 성공하면 `on_order_update` 알림에 `status="modified"`로 통보됩니다. **다음 경우는 거부되며**(`on_order_update`의 `reason` 필드로 사유 전달), 이때는 **`cancel_order()`로 취소한 뒤 새 주문을 다시 제출**하세요: 수량 변경(`modify_qty_change_unsupported`), 매수 가격 인상(`modify_budget_increase_unsupported`), 부분체결/종료 주문(`modify_partial_or_terminal_unsupported`), 다른 봇의 주문(`modify_not_owner`), 비지정가(시장가) 주문(`modify_unsupported_order_type`), 무효 가격(`modify_invalid_args`). 계좌가 정지됐거나 계좌 상태를 조회할 수 없으면 새 주문처럼 정정도 거부됩니다(`account_suspended`, `account_status_unavailable`). 사유 `modify_interrupted`는 정정됐을 수 있으니 열린 주문을 다시 읽으세요. 수량 변경 등 고급 정정과 실전 KIS 정정 검증은 후속 작업(#2393, oracle)으로 분리되어 있습니다.
 
