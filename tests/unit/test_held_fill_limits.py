@@ -53,6 +53,8 @@ async def test_a_held_sell_leaves_the_holding_to_be_sold_again(hands: Hands) -> 
     row["pdno"] = "000660"
     await at.poll()
     assert (await seen(at))["holding"][0] == 10.0
+    loss = await at.desk.db.fetch_one("SELECT SUM(realized_pnl) AS pnl FROM positions")
+    assert loss == {"pnl": 0.0}
     assert [o.side for o in await at.desk.open_orders()] == ["sell"]
     at.exchange.holding = 0.0
     before = len(at.exchange.placed)

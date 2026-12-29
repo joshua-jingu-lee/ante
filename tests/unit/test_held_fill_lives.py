@@ -396,8 +396,10 @@ async def test_the_parse_error_is_not_told_when_nothing_is_asked(hands: Hands) -
 async def test_the_stop_of_the_poller_does_not_wait_for_a_notice(hands: Hands) -> None:
     """폴의 도중에 멈추면 알릴 것이 있어도 알림의 발행을 기다리지 않는다."""
     at, _ = await _unread(hands)
-    await at.poll()
     poller = at.desk.poller
+    poller._unfit._send = AsyncMock(side_effect=RuntimeError("발행 실패"))
+    await at.poll()
+    await at.poll()
     sent = AsyncMock()
     poller._unfit._send = sent
     inside, gate = asyncio.Event(), asyncio.Event()
@@ -466,3 +468,11 @@ async def test_a_held_row_that_fails_to_be_read_makes_nothing(hands: Hands) -> N
     assert await polled(at) == "RuntimeError"
     assert reasons(at) == ["체결 수량을 모른다"]
     at.desk.broker.get_order_history = real
+
+
+async def test_a_row_that_disappears_frees_nothing(hands: Hands) -> None:
+    """체결을 본 적이 없는 보류도 행이 사라진 것으로는 풀리지 않는다."""
+    at, row = await _unread(hands)
+    del at.exchange.orders[row["odno"]]
+    await at.poll()
+    assert reasons(at) == ["체결 수량을 모른다"]
