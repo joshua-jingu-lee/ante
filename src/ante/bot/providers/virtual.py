@@ -280,7 +280,7 @@ class VirtualExecutor:
         rates = commission_rates(fetched)
         if rates is None:
             logger.warning(
-                "Virtual 수수료율이 유한한 0 이상의 수가 아님 — 주문 실패 종결 "
+                "Virtual 수수료율이 0 이상 1 미만의 수가 아님 — 주문 실패 종결 "
                 "(account=%s, order_id=%s, buy=%r, sell=%r)",
                 account_id,
                 order_id,

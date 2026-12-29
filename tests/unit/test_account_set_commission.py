@@ -855,7 +855,7 @@ def test_the_told_steps_release_the_money_of_a_restored_bot(
         assert env.row(DESK)[BUY] == 0.0004
 
 
-@pytest.mark.parametrize("stored", [-0.1, float("inf")])
+@pytest.mark.parametrize("stored", [-0.1, 1.5, float("inf")])
 def test_an_unusable_buy_rate_can_be_fixed(env: Env, stored: float) -> None:
     env.sql(f"UPDATE accounts SET {BUY} = ? WHERE account_id = ?", stored, ACC)
     _reserve(env)

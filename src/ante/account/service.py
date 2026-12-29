@@ -38,7 +38,6 @@ from ante.account.models import (
     TradingMode,
     commission_rates,
     is_storable_rate,
-    is_usable_rate,
     missing_required_credentials,
 )
 from ante.account.presets import (
@@ -718,7 +717,7 @@ class AccountService:
     async def _reject_open_reservations(self, account: Account, rate: Any) -> None:
         """예약이 남은 매수가 있는 계좌의 쓸 수 있는 매수 요율을 바꾸지 않는다."""
         stored = account.buy_commission_rate
-        if not is_usable_rate(stored) or float(stored) == float(rate):
+        if not is_storable_rate(stored) or float(stored) == float(rate):
             return
         try:
             rows = await self._db.execute_fetch_all(

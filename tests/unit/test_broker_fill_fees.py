@@ -10,6 +10,8 @@ import json
 import logging
 from collections.abc import AsyncIterator, Callable
 from copy import deepcopy
+from dataclasses import replace
+from decimal import Decimal
 from fractions import Fraction
 from itertools import product
 from pathlib import Path
@@ -18,6 +20,8 @@ from typing import Any
 import pytest
 
 from ante.account.models import TradingMode
+from ante.account.service import _RATES as RATE_FIELDS
+from ante.account.service import _reject_invalid_rates
 from ante.core import clock
 from ante.core.amounts import slack
 from ante.core.database import Database
@@ -495,6 +499,86 @@ async def test_an_unusable_rate_books_zero_and_says_so_once_a_fill(
     assert command in record.getMessage()
 
 
+STORED: dict[str, Any] = {
+    "0": Decimal("0"),
+    "정상": Decimal("0.00195"),
+    "1의 바로 아래": 0.999999,
+    "음수": Decimal("-0.1"),
+    "1": Decimal("1"),
+    "1 이상": 1.5,
+    "아주 큰 값": 1e300,
+    "넘치는 값": 1e308,
+    "NaN": Decimal("NaN"),
+    "무한대": Decimal("Infinity"),
+    "글": "0.00195",
+    "NULL": None,
+}
+"읽힌 계좌의 한 율. 다른 방향의 율은 정상이다."
+
+
+def _storable(value: Any) -> bool:
+    """저장의 검사가 그 값을 받는가."""
+    try:
+        _reject_invalid_rates({"sell_commission_rate": value})
+    except ValueError:
+        return False
+    return True
+
+
+async def _settled(shop: Shop) -> tuple[float, float]:
+    """동기화한 뒤의 미할당과 그날의 행의 총 자산."""
+    await shop.sync()
+    today = clock.now(shop.zone).date().isoformat()
+    await shop.treasury.save_daily_snapshot(today)
+    row = await shop.treasury.get_daily_snapshot(today)
+    assert row is not None
+    return shop.treasury.unallocated, row["total_asset"]
+
+
+async def test_the_fill_accepts_the_rates_the_store_accepts(
+    db: Database, caplog: pytest.LogCaptureFixture
+) -> None:
+    """율의 꼴 열둘, 율의 방향, 체결의 방향, 실전과 가상의 96칸.
+
+    받지 않는 율이면 실전은 0으로 적고 오류를 남기며, 미할당과 총 자산이 율이 0인 계좌와
+    같다. 가상은 주문의 실패로 끝난다.
+    """
+    zero = {}
+    for side in (BUY, SELL):
+        shop = await Shop(db, HOME, f"zero-{side}", FREE).open()
+        await shop.place(side)
+        await shop.fill(10.0, 70_000.0)
+        zero[side] = await _settled(shop)
+    wrong = []
+    cells = product(STORED.items(), RATE_FIELDS, (BUY, SELL))
+    for at, ((name, value), field, side) in enumerate(cells):
+        shop = await Shop(db, HOME, f"live-{at}", HOME.rates).open()
+        await shop.place(side)
+        setattr(shop.accounts.get_sync(shop.account_id), field, value)
+        caplog.clear()
+        await shop.fill(10.0, 70_000.0)
+        told = len(errors(caplog, APPLIER))
+        [fee] = await shop.commissions()
+        used = value if field == RATE_FIELDS[side == SELL] else HOME.rates[side == SELL]
+        good = _storable(value)
+        due = 700_000.0 * float(used) if good else 0.0
+        if fee != pytest.approx(due) or told != (not good):
+            wrong.append(("실전", name, field, side, fee, told))
+        if not good and await _settled(shop) != zero[side]:
+            wrong.append(("분모", name, field, side))
+
+        acct = account(f"virtual-{at}", "kis-domestic", *HOME.rates)
+        book = await Book(db, acct).open(1_000_000.0)
+        await book.send(BUY, 2.0, 1_000.0)
+        book.seen.clear()
+        book.store(replace(acct, **{field: value}))
+        await book.send(side, 1.0, 1_000.0)
+        ends = len(book.of(OrderFilledEvent)), len(book.of(OrderFailedEvent))
+        if ends != ((1, 0) if good else (0, 1)):
+            wrong.append(("가상", name, field, side))
+    assert wrong == []
+
+
 @pytest.mark.parametrize("side", [BUY, SELL])
 @pytest.mark.parametrize("rebooted", [False, True])
 async def test_a_deleted_account_books_zero_with_a_warning_once_a_fill(
@@ -544,17 +628,17 @@ async def _refuse(**_: Any) -> None:
     raise OSError("가짜")
 
 
-async def test_a_rate_of_one_or_more_is_booked_as_stored(
+async def test_a_stored_rate_of_one_or_more_is_unusable(
     db: Database, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """저장의 검사가 없던 행. 매도의 회수가 음수다(더 막는 쪽)."""
+    """저장의 검사가 없던 행이나 손으로 고친 행. 저장의 검사와 같은 범위다."""
     shop = await Shop(db, HOME, "over", HOME.rates).open()
     await shop.store_rates(0.00015, 1.5)
     await shop.place(SELL, quantity=1.0, price=100.0)
     await shop.fill(1.0, 100.0)
-    assert await shop.commissions() == [150.0]
-    assert shop.five()["returned"] == -50.0
-    assert errors(caplog) == []
+    assert await shop.commissions() == [0.0]
+    assert shop.five()["returned"] == 100.0
+    assert len(errors(caplog, APPLIER)) == 1
 
 
 async def test_the_command_brings_the_fees_back(
@@ -609,7 +693,8 @@ PAST: dict[str, tuple[tuple[str, float, float], ...]] = {
 }
 "앞의 날의 체결: 방향, 수량, 가격."
 KEPT, LEFT, LEFT_UNSYNCED, NO_ROW = "남음", "지우고 동기화", "지움", "행이 없음"
-ENDINGS = (KEPT, LEFT, LEFT_UNSYNCED, NO_ROW)
+LEFT_LATER = "행을 적은 뒤에 지움"
+ENDINGS = (KEPT, LEFT, LEFT_UNSYNCED, NO_ROW, LEFT_LATER)
 "앞의 날에 거래한 봇과 그날의 행."
 TODAY = {"이익": 71_000.0, "손실": 69_000.0, "큰 손실": 1_000.0}
 "평단이 70,000원인 보유 둘을 파는 가격."
@@ -630,7 +715,7 @@ async def _trade(shop: Shop, side: str, quantity: float, price: float) -> None:
 async def _loss_inputs(
     db: Database, name: str, wired: bool, past: str, ending: str, price: float
 ) -> tuple[float, float, float]:
-    """다음 날의 (분자, 분모, 앞의 날에 남은 봇에 적힌 수수료의 누적)."""
+    """다음 날의 (분자, 분모, 그 행을 적을 때 남아 있던 봇에 적힌 수수료의 누적)."""
     clock.current_clock().advance(DAY)  # type: ignore[attr-defined]
     shop = await Shop(db, HOME, name, HOME.rates, wired=wired).open()
     await shop.sync()
@@ -643,7 +728,9 @@ async def _loss_inputs(
     if ending != NO_ROW:
         today = clock.now(shop.zone).date().isoformat()
         await shop.treasury.save_daily_snapshot(today)
-    booked = sum(await shop.commissions()) if ending in (KEPT, NO_ROW) else 0.0
+    booked = (
+        sum(await shop.commissions()) if ending not in (LEFT, LEFT_UNSYNCED) else 0.0
+    )
 
     clock.current_clock().advance(DAY)  # type: ignore[attr-defined]
     await shop.positions.force_update(
@@ -654,6 +741,9 @@ async def _loss_inputs(
         await _reopened(shop)
     await _trade(shop, SELL, 1.0, price)
     today = clock.now(shop.zone).date().isoformat()
+    if ending == LEFT_LATER:
+        await shop.treasury.release_budget(shop.bot)
+        await shop.sync()
     row = await shop.treasury.get_prev_day_snapshot(today)
     return await shop.realized(), row["total_asset"] if row else 0.0, booked
 
@@ -677,7 +767,7 @@ def _refuses(numerator: float, denominator: float, limit: float) -> bool:
 async def test_the_daily_loss_only_opens_by_the_fees_in_the_asset(
     db: Database,
 ) -> None:
-    """앞의 날의 체결, 봇과 행의 끝, 오늘의 가격의 48칸을 한도 일곱으로 견준다."""
+    """앞의 날의 체결, 봇과 행의 끝, 오늘의 가격의 60칸을 한도 일곱으로 견준다."""
     turned: dict[str, set[tuple[str, str]]] = {"통과로": set(), "거부로": set()}
     for at, (past, ending, today) in enumerate(product(PAST, ENDINGS, TODAY)):
         given = (past, ending, TODAY[today])
@@ -691,6 +781,9 @@ async def test_the_daily_loss_only_opens_by_the_fees_in_the_asset(
         # 동기화하기 전에 지운 봇의 수수료만큼은 분모가 작다(더 막는 쪽)
         low = 0.0 if ending != LEFT_UNSYNCED else _past_fees(past)
         assert -low - width <= new[1] - old[1] <= new[2] + width, cell
+        if ending == LEFT_LATER:
+            # 지운 봇의 수수료도 그 행이 쓰이는 동안 분모에 든다
+            assert new[1] - old[1] == close(new[2]), cell
         assert mixed[1] == old[1], cell
         assert (ending == NO_ROW) is (old[1] == 0.0) is (new[1] == 0.0), cell
         if ending == NO_ROW:
@@ -706,11 +799,12 @@ async def test_the_daily_loss_only_opens_by_the_fees_in_the_asset(
                 turned["통과로" if was else "거부로"].add((ending, today))
     assert turned["거부로"] == {
         (ending, today)
-        for ending in (KEPT, LEFT, LEFT_UNSYNCED)
+        for ending in ENDINGS
+        if ending != NO_ROW
         for today in ("손실", "큰 손실")
     }
     # 앞의 날의 수수료가 분모를 키운 몫이 오늘의 수수료가 손실을 키운 몫보다 큰 날
-    assert turned["통과로"] == {(KEPT, "큰 손실")}
+    assert turned["통과로"] == {(KEPT, "큰 손실"), (LEFT_LATER, "큰 손실")}
 
 
 LIMITS: dict[str, Callable[[float], Any]] = {

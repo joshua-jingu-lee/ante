@@ -187,6 +187,7 @@ async def test_the_fee_is_of_the_slipped_price(side: str, slipped: float) -> Non
 
 UNUSABLE: dict[str, Any] = {
     "below-zero": Decimal("-0.001"),
+    "one": 1,
     "infinite": Decimal("Infinity"),
     "minus-infinite": float("-inf"),
     "nan": Decimal("NaN"),
@@ -253,7 +254,7 @@ async def test_an_account_without_the_rates_fails_the_order(db: Database) -> Non
     assert book.funds["available"] == 1_000_000.0
 
 
-@pytest.mark.parametrize("value", [0, 0.0, -0.0, Decimal("0"), 0.5, 1])
+@pytest.mark.parametrize("value", [0, 0.0, -0.0, Decimal("0"), 0.5, 0.999])
 async def test_a_usable_rate_fills(value: Any) -> None:
     acct = replace(ACCOUNTS["test"][0], sell_commission_rate=value)
 
