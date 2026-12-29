@@ -425,23 +425,27 @@ async def test_a_stop_whose_save_failed_is_not_carried_over_a_restart(
     await _left_alone(await relisted(hands), hands, old)
 
 
+@pytest.mark.parametrize(
+    ("side", "place"), [("buy", "reserve"), ("buy", "prepare"), ("sell", "prepare")]
+)
 async def test_an_order_not_yet_on_its_way_at_the_stop_is_left(
-    desk: Desk, hands: Hands
+    desk: Desk, hands: Hands, side: str, place: str
 ) -> None:
-    """증권사로 보내기 시작하지 않은 주문이 정지 뒤에 나가면 다시 취소하지 않는다."""
-    prepare, waiting, go = (
-        desk.gateway._prepare_submit,
-        asyncio.Event(),
-        asyncio.Event(),
-    )
+    """증권사로 보내기 시작하지 않은 주문이 정지 뒤에 나가면 다시 취소하지 않는다.
+
+    게이트웨이가 받은 뒤 기다리던 매수는 나가지 않는다(#2998).
+    """
+    owner: Any = desk.gateway if place == "prepare" else desk.treasury
+    name = "_prepare_submit" if place == "prepare" else "reserve_for_order"
+    prepare, waiting, go = getattr(owner, name), asyncio.Event(), asyncio.Event()
 
     async def held(*args: Any, **options: Any) -> Any:
         waiting.set()
         await go.wait()
         return await prepare(*args, **options)
 
-    desk.gateway._prepare_submit = held  # type: ignore[method-assign]
-    late = asyncio.ensure_future(desk.enter("fill", stop_limit()))
+    setattr(owner, name, held)
+    late = asyncio.ensure_future(desk.enter("fill", stop_limit(side)))
     try:
         await within(waiting.wait())
         await desk.stop()
@@ -449,6 +453,9 @@ async def test_an_order_not_yet_on_its_way_at_the_stop_is_left(
     finally:
         go.set()
     await within(late)
+    if (side, place) == ("buy", "prepare"):
+        assert (await desk.open_orders(), desk.exchange.placed) == ([], [])
+        return
     [order] = await desk.open_orders()
     await _left_alone(desk, hands, order.order_id)
 

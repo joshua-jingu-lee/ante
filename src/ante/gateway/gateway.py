@@ -17,6 +17,7 @@ from ante.account.gate import (
 from ante.broker.exceptions import (
     ORDER_OUTCOME_UNKNOWN,
     APIError,
+    BrokerError,
     ModifyNotAppliedError,
     ModifyOrgnoUnavailableError,
 )
@@ -52,6 +53,9 @@ logger = logging.getLogger(__name__)
 
 _NOTIFY_REASON_MAX = 200
 _BOT_DELETED_REASON = "bot_deleted"
+_BOT_STOPPED_REASON = "bot_stopped"
+_NOT_RECORDED = "submission_not_recorded"
+_NOT_RECORDED_REASON = "보내기 전에 제출을 적지 못해 매수를 내지 않았습니다"
 _TOLD_REASONS = frozenset(
     {
         ACCOUNT_NOT_READY_REASON,
@@ -59,6 +63,7 @@ _TOLD_REASONS = frozenset(
         ACCOUNT_SUSPENDED_REASON,
         ORDER_OUTCOME_UNKNOWN,
         _BOT_DELETED_REASON,
+        _NOT_RECORDED,
     }
 )
 "제 알림이 따로 있는 주문 실패의 오류 코드."
@@ -81,8 +86,14 @@ _VIRTUAL_NOT_HANDLED_REASON = "virtual_order_not_handled"
 class BotGate(Protocol):
     """봇의 것이 증권사로 나가기 직전에 묻는 관문."""
 
-    def refuses(self, bot_id: str, departure: Literal["submit", "modify"]) -> bool:
-        """그 봇의 것을 내지 않아야 하면 참."""
+    def refuses(
+        self, bot_id: str, departure: Literal["submit", "modify"], run: object = None
+    ) -> bool:
+        """그 봇의 것을 내지 않아야 하면 참. ``run`` 을 주면 그 뒤에 멈췄는지도 본다."""
+        ...
+
+    def running(self, bot_id: str) -> object:
+        """그 봇의 멈추지 않은 실행."""
         ...
 
 
@@ -91,7 +102,9 @@ class _Submit:
     """제출의 호출 하나.
 
     ``told`` 는 그 호출이 끝을 알리려고 낸 이벤트다. ``handed`` 는 증권사에 넘겼고
-    ``answered`` 는 증권사가 답했다는 표지다. 넘긴 주문은 살아 있을 수 있다.
+    ``answered`` 는 증권사가 답했다는 표지다. ``refused`` 는 증권사의 분명한 거부이고
+    ``number`` 는 받은 주문번호, ``recorded`` 는 보내기 전에 적었다는 표지, ``closing``
+    은 제출의 기록을 끝내는 태스크, ``run`` 은 매수가 기다리기 앞에 돌던 실행이다.
     """
 
     bot_id: str
@@ -99,6 +112,16 @@ class _Submit:
     told: object = None
     handed: bool = False
     answered: bool = False
+    refused: bool = False
+    number: str | None = None
+    recorded: bool = False
+    closing: asyncio.Task[None] | None = None
+    run: object = None
+
+    @property
+    def alive(self) -> bool:
+        """증권사에 있을 수 있는가. 넘긴 뒤에는 분명한 거부만 아니다."""
+        return self.handed and not self.refused
 
 
 @dataclass(slots=True)
@@ -143,9 +166,17 @@ def _order_number(answer: object) -> str:
     return answer
 
 
+def _clearly_refused(error: Exception) -> bool:
+    """증권사를 부른 뒤의 예외가 분명한 거부인가. 모르는 예외는 거부가 아니다."""
+    return isinstance(error, BrokerError) and (
+        _error_code(error) != ORDER_OUTCOME_UNKNOWN
+    )
+
+
 def _refused(error: Exception) -> bool:
     """봇의 관문의 거부이면 참이다."""
-    return getattr(error, "error_code", "") == _BOT_DELETED_REASON
+    code = getattr(error, "error_code", "")
+    return code in (_BOT_DELETED_REASON, _BOT_STOPPED_REASON)
 
 
 def _drop_refused(ledger: ExitStack[bool | None], error: Exception) -> None:
@@ -215,7 +246,7 @@ def _outcome_unknown_message(event: OrderApprovedEvent, reason: str) -> str:
 
 
 def _untracked_message(submitted: OrderSubmittedEvent) -> str:
-    """추적 기록을 확인하지 못한 스톱지정가의 알림의 본문."""
+    """추적 기록을 확인하지 못한 주문의 알림의 본문."""
     side = "매수" if submitted.side == "buy" else "매도"
     return "\n".join(
         [
@@ -228,6 +259,24 @@ def _untracked_message(submitted: OrderSubmittedEvent) -> str:
             "취소되지 않을 수 있습니다 — 증권사에서 직접 확인하세요.",
         ]
     )
+
+
+def _unrecorded_message(event: OrderApprovedEvent) -> str:
+    """보내기 전에 적지 못한 주문의 알림의 본문 — 매수는 내지 않았고 매도는 냈다."""
+    lines = [
+        f"계좌 {_code_span(event.account_id)} · 봇 {_code_span(event.bot_id)} · "
+        f"주문 {_code_span(event.order_id)}",
+        f"{'매수' if event.side == 'buy' else '매도'} {_code_span(event.symbol)} "
+        f"{event.quantity:g}주",
+    ]
+    if event.side == "buy":
+        lines.append("제출을 저장하지 못해 매수를 내지 않았습니다.")
+    else:
+        lines.append(
+            "제출을 저장하지 못한 채 매도를 증권사로 보냈습니다. 증권사의 주문 "
+            "내역에서 확인하세요."
+        )
+    return "\n".join(lines)
 
 
 def _log_submitted(
@@ -298,11 +347,14 @@ class APIGateway:
             return None, True
 
     def _ask_bot_gate(
-        self, bot_id: str, departure: Literal["submit", "modify"]
+        self, bot_id: str, departure: Literal["submit", "modify"], run: object = None
     ) -> None:
         """그 봇의 것을 내지 않아야 하면 예외를 올린다 — 뒤에 기다림 없이 바로 낸다."""
-        if self._bot_gate is not None and self._bot_gate.refuses(bot_id, departure):
-            raise _api_error(_BOT_DELETED_REASON, _BOT_DELETED_REASON)
+        gate = self._bot_gate
+        if gate is not None and gate.refuses(bot_id, departure, run):
+            stopped = run is not None and not gate.refuses(bot_id, departure)
+            reason = _BOT_STOPPED_REASON if stopped else _BOT_DELETED_REASON
+            raise _api_error(reason, reason)
 
     @contextmanager
     def _submitting(self, submit: _Submit) -> Iterator[None]:
@@ -321,8 +373,7 @@ class APIGateway:
     def pending_submits(self, bot_id: str) -> list[str]:
         """제출을 시작해 추적 기록이나 실패의 처리가 끝나지 않은 그 봇의 주문 ID.
 
-        호출마다 하나이고, 주문 ID가 없는 직접 제출은 빈 글이다. 그 처리가 끝나 전략에
-        알리는 동안은 들지 않는다.
+        호출마다 하나이다. 그 처리가 끝나 전략에 알리는 동안은 들지 않는다.
         """
         return [s.order_id for s in self._submits if s.bot_id == bot_id]
 
@@ -540,39 +591,6 @@ class APIGateway:
         self._cache.set(cache_key, balance, ttl=30)
         return balance
 
-    async def submit_order(
-        self,
-        bot_id: str,
-        symbol: str,
-        side: str,
-        quantity: float,
-        order_type: str = "market",
-        price: float | None = None,
-        *,
-        account_id: str,
-        stop_price: float | None = None,
-    ) -> str:
-        """주문 제출. 캐시 없이 rate limit만 적용. account_id로 브로커 라우팅.
-
-        ``account_id`` required (``require_account_id``). ``stop_price`` 는
-        ``stop_limit`` 일 때만 증권사에 넘긴다.
-        """
-        broker = await self._prepare_submit(side, account_id=account_id)
-        submit = _Submit(bot_id)
-        with self._submitting(submit):
-            broker_order_id = await self._place(
-                broker,
-                submit,
-                symbol=symbol,
-                side=side,
-                quantity=quantity,
-                order_type=order_type,
-                price=price,
-                stop_price=stop_price,
-            )
-        _log_submitted(bot_id, side, symbol, quantity, broker_order_id, account_id)
-        return broker_order_id
-
     async def _place(
         self,
         broker: BrokerAdapter,
@@ -587,7 +605,7 @@ class APIGateway:
     ) -> str:
         """봇의 관문에 묻고 곧바로 증권사에 넘기는 하나뿐인 자리."""
         stop = {"stop_price": stop_price} if order_type == "stop_limit" else {}
-        self._ask_bot_gate(submit.bot_id, "submit")
+        self._ask_bot_gate(submit.bot_id, "submit", submit.run)
         submit.handed = True
         return await broker.place_order(
             symbol=symbol,
@@ -598,17 +616,60 @@ class APIGateway:
             **stop,
         )
 
-    async def _prepare_submit(self, side: str, *, account_id: str) -> BrokerAdapter:
-        """계좌 ID 검사·한도 대기·브로커 획득·준비 관문을 차례로 거친 브로커를 준다."""
+    async def _prepare_submit(
+        self, event: OrderApprovedEvent, submit: _Submit
+    ) -> BrokerAdapter:
+        """한도 대기·브로커 획득·적기·준비 관문을 차례로 거친 브로커를 준다."""
         from ante.account.scoping import require_account_id
 
+        account_id = event.account_id
         require_account_id(account_id, context="gateway.submit_order")
 
         rate_limiter = self._get_rate_limiter(account_id)
         await rate_limiter.acquire()
         broker = await self._get_broker(account_id)
-        await self._readiness_gate(account_id, side=side)
+        submit.recorded = await self._record_submission(event)
+        if not submit.recorded and event.side == "buy":
+            raise _api_error(_NOT_RECORDED_REASON, _NOT_RECORDED)
+        await self._readiness_gate(account_id, side=event.side)
         return broker
+
+    async def _record_submission(self, event: OrderApprovedEvent) -> bool:
+        """보내기 전에 제출을 적는다. 추적기가 없거나 적지 못하면 거짓이다."""
+        with _logging_failure("제출을 적지 못함", event.order_id):
+            if self._order_tracker is not None:
+                return await self._order_tracker.record_submission(event) is True
+        return False
+
+    def _start_closing(self, event: OrderApprovedEvent, submit: _Submit) -> None:
+        """제출의 기록의 지움이나 남김을 한 번 띄운다. 주문의 끝이 기다리지 않는다."""
+        if submit.closing is None and self._order_tracker is not None:
+            submit.closing = asyncio.create_task(
+                self._order_tracker.submissions.close(
+                    event.order_id, alive=submit.alive, number=submit.number
+                )
+            )
+
+    async def _finish_closing(self, event: OrderApprovedEvent, submit: _Submit) -> None:
+        """띄운 것을 끝까지 기다리고, 적지 못한 채 보낸 주문을 알린다."""
+        try:
+            if submit.closing is not None:
+                await run_to_end(asyncio.wait({submit.closing}))
+        finally:
+            if submit.handed and not submit.recorded:
+                await self._tell_unrecorded(event)
+
+    async def _tell_unrecorded(self, event: OrderApprovedEvent) -> None:
+        """보내기 전에 적지 못한 주문을 알린다. 예외는 로그만."""
+        with _logging_failure("적지 못한 제출의 알림 발행 실패", event.order_id):
+            await self._eventbus.publish(
+                NotificationEvent(
+                    level="warning" if event.side == "buy" else "error",
+                    title="보내기 전에 주문을 적지 못함 — 직접 확인 필요",
+                    message=_unrecorded_message(event),
+                    category="trade",
+                )
+            )
 
     async def cancel_order(
         self, order_id: str, *, account_id: str, retry: bool = False
@@ -722,21 +783,19 @@ class APIGateway:
         )
 
     async def _check_tracked(self, submitted: OrderSubmittedEvent) -> None:
-        """접수된 스톱지정가의 추적 기록을 한 번 읽고 없으면 알린다. 예외는 로그만."""
-        if submitted.order_type != "stop_limit":
-            return
+        """접수된 주문의 추적 기록을 한 번 읽고 없으면 알린다. 예외는 로그만."""
         record = None
-        with _logging_failure("스톱지정가의 추적 기록 읽기 실패", submitted.order_id):
+        with _logging_failure("주문의 추적 기록 읽기 실패", submitted.order_id):
             if self._order_tracker is not None:
                 record = await self._order_tracker.get(submitted.order_id)
         if record is not None:
             return
-        logger.error("스톱지정가의 추적 기록이 없음: %s", submitted.order_id)
+        logger.error("주문의 추적 기록이 없음: %s", submitted.order_id)
         with _logging_failure("추적 기록의 알림 발행 실패", submitted.order_id):
             await self._eventbus.publish(
                 NotificationEvent(
                     level="error",
-                    title="스톱지정가의 추적 기록이 없음 — 직접 확인 필요",
+                    title="주문의 추적 기록이 없음 — 직접 확인 필요",
                     message=_untracked_message(submitted),
                     category="trade",
                 )
@@ -815,19 +874,25 @@ class APIGateway:
                     category="trade",
                 )
             )
+        if error_code == _NOT_RECORDED:
+            await self._tell_unrecorded(event)
         await self._tell_stop_limit_failed(event, error_code, reason, lane=lane)
 
     async def _refuse_order(
         self, event: OrderApprovedEvent, ending: Ending, error: BaseException
     ) -> None:
         """끝 없이 나온 새 주문을 끝낸다 — 증권사에 넘겼으면 접수 여부 미상이다."""
-        handed = ending.work is not None and ending.work.handed
+        submit = ending.work or _Submit(event.bot_id, event.order_id)
+        handed = submit.handed
         reason, lane = str(error), "unforeseen"
         if isinstance(error, asyncio.CancelledError):
             lane = "cut"
             reason = _SUBMIT_CANCELLED_REASON if handed else _UNSENT_CANCELLED_REASON
         code = ORDER_OUTCOME_UNKNOWN if handed else _error_code(error)
-        await self._fail_order(event, ending, code, reason, lane=lane)
+        try:
+            await self._fail_order(event, ending, code, reason, lane=lane)
+        finally:
+            await self._finish_closing(event, submit)
 
     @always_ends(OrderApprovedEvent, _refuse_order)
     async def _on_order_approved(
@@ -838,6 +903,8 @@ class APIGateway:
         if getattr(event, "_virtual_handled", False):
             ending.leave()
             return
+        if event.side == "buy" and self._bot_gate is not None:
+            submit.run = self._bot_gate.running(event.bot_id)
         if await self._skips_broker_submit(event):
             logger.warning(
                 "가상 실행기가 받지 않은 가상 계좌의 주문을 내지 않음: %s "
@@ -851,9 +918,7 @@ class APIGateway:
 
         with ExitStack() as ledger:
             try:
-                broker = await self._prepare_submit(
-                    event.side, account_id=event.account_id
-                )
+                broker = await self._prepare_submit(event, submit)
                 ledger.enter_context(self._submitting(submit))
                 try:
                     broker_order_id = await self._place(
@@ -880,7 +945,7 @@ class APIGateway:
                     finally:
                         raise cancelled
                 submit.answered = True
-                broker_order_id = _order_number(broker_order_id)
+                submit.number = broker_order_id = _order_number(broker_order_id)
                 _log_submitted(
                     event.bot_id,
                     event.side,
@@ -909,10 +974,16 @@ class APIGateway:
                 await self._publish_submitted(submitted, ending)
                 await self._check_tracked(submitted)
             except Exception as e:
+                submit.refused = not submit.answered and _clearly_refused(e)
+                self._start_closing(event, submit)
                 _drop_refused(ledger, e)
                 _log_failure("주문 제출 실패", event.order_id, e)
                 code = ORDER_OUTCOME_UNKNOWN if submit.answered else _error_code(e)
                 await self._fail_order(event, ending, code, str(e))
+            finally:
+                self._start_closing(event, submit)
+                if ending.over:
+                    await self._finish_closing(event, submit)
 
     async def _publish_submitted(
         self, submitted: OrderSubmittedEvent, ending: Ending

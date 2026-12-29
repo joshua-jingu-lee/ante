@@ -558,6 +558,8 @@ class BotEffects:
         """저장할 글. 취소할 주문은 봇이 다시 돈 뒤의 첫 정지에서만 새로 적는다."""
         if state.desired is Desired.RUN:
             return stamp(at)
+        if self._run is not None:
+            self._run.stopped = True
         if state.run == self._marked_run:
             self._mark = replace(self._mark, at=stamp(at, self._mark.last))
             return self._mark.at

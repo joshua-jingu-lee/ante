@@ -15,6 +15,7 @@ from ante.eventbus.events import OrderCancelledEvent, OrderRejectedEvent
 from ante.trade.models import TradeStatus
 from tests.unit._async_test_utils import until
 from tests.unit._stop_limit_rig import (
+    ACCOUNT,
     BOT,
     COST,
     LIMIT,
@@ -90,10 +91,12 @@ async def test_a_sell_reserves_nothing(desk: Desk) -> None:
 
 @pytest.mark.parametrize("answer", [NO, TimeoutError], ids=["refused", "unknown"])
 async def test_a_failed_submit_releases_it(desk: Desk, answer: Any) -> None:
+    """미상이면 예약은 풀리되 끝을 모르는 제출의 행이 남는다(#2998)."""
     desk.exchange.refusals = [answer]
-    await desk.give(stop_limit())
+    [order_id] = await desk.give(stop_limit())
     assert (desk.reserved(), desk.available()) == ({}, ALLOCATED)
-    assert desk.problems() == []
+    left = [f"R10 {ACCOUNT}/{BOT}/{order_id}: 모름 != 끝남"]
+    assert desk.problems() == (left if answer is TimeoutError else [])
 
 
 async def test_an_unknown_submit_the_broker_took_fills_without_a_reservation(

@@ -86,11 +86,11 @@ EXPECTED_STATUS_UPDATES = [
     (_TRACKER, "OrderTracker.record_fill"),
 ]
 
-EXPECTED_INSERTS = [(_TRACKER, "OrderTracker.open")]
+EXPECTED_INSERTS = [(_TRACKER, "OrderTracker.open.write")]
 
 EXPECTED_RECORD_STATUS_KEYWORDS = [
     (_TRACKER, "from_row", "row['status']"),
-    (_TRACKER, "open", "OrderStatus.OPEN.value"),
+    (_TRACKER, "mirror", "OrderStatus.OPEN.value"),
 ]
 
 EXPECTED_OUTER_LITERALS = {
@@ -439,7 +439,7 @@ def test_control_extra_insert_is_caught():
     )
     assert tracker_inserts(sources) == [
         (_APPLIER, "<module>"),
-        (_TRACKER, "OrderTracker.open"),
+        (_TRACKER, "OrderTracker.open.write"),
     ]
 
 

@@ -1,7 +1,7 @@
 """스톱지정가가 증권사로만 나감을 잠근다 (#3867).
 
-- **제출**: 어댑터에 내는 도우미 ``_place`` 를 부르는 자리는 둘이고, 그 하나인
-  ``submit_order`` 를 꺼내는 자리는 없다. 승인 이벤트는 자금만 만든다.
+- **제출**: 어댑터에 내는 도우미 ``_place`` 를 부르는 자리는 하나이고, 직접 제출은
+  없다. 승인 이벤트는 자금만 만든다.
 - **조립**: 실제 조립에서 스톱지정가의 승인은 증권사에 한 번 나가고, 주문 요청을 새로
   만들지 않는다.
 
@@ -49,10 +49,7 @@ def place_sites(sources: _Sources) -> list[_Site]:
 
 def test_the_submits_and_the_approvals_stay_where_they_are() -> None:
     sources = _sources()
-    assert place_sites(sources) == [
-        (GATEWAY, "APIGateway._on_order_approved"),
-        (GATEWAY, "APIGateway.submit_order"),
-    ]
+    assert place_sites(sources) == [(GATEWAY, "APIGateway._on_order_approved")]
     assert direct_submits(sources) == set()
     assert {site for site in builders(sources, "OrderApprovedEvent")} == {
         ("treasury/treasury.py", "Treasury._approve")
@@ -102,6 +99,6 @@ def _with(body: str) -> dict[str, str]:
     }
 
 
-def test_control_a_third_submit_is_found() -> None:
+def test_control_a_second_submit_is_found() -> None:
     changed = _with("    await x._place(1)\n")
     assert (_LIVE, "_sneak") in place_sites(changed)

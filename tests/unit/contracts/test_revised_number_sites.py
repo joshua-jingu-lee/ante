@@ -70,13 +70,14 @@ LUMPS: dict[str, str] = {
     "finish_modify": "채우기",
     "drop_modify": "지우기",
     "_settle_by": "물음의 답으로 채우기와 옛 번호의 답의 기억",
+    "open": "추적 기록의 저장과 제출 기록의 지움(#2998)",
 }
-"번호의 행을 적고 메모리에 옮기는 추적기의 길. 모두 ``_saved`` 를 지난다."
+"행을 적고 메모리에 옮기는 추적기의 길. 모두 ``_saved`` 를 지난다."
 
 HELD: dict[str, str] = {
     "__init__": "처음",
     "_warm_open_cache": "기동: 읽은 뒤 기다림 없이 옮긴다",
-    "open": "앞부터 있던 길: 제출의 기록. 정정의 번호가 아니다",
+    "open": "덩어리의 옮기기",
     "_evict_open_cache": "끝난 주문을 뺀다. 기다림이 없다",
     "mirror_fill_to_cache": "``_apply_whole`` 안에서 부른다",
     "hold_fill": "메모리만 바꾼다: 보류를 건다(#3903)",

@@ -13,7 +13,8 @@ class BotRun:
     """봇의 한 번의 실행.
 
     같음은 정체성이다(``__eq__`` 를 두지 않는다). 주문의 관문은 닫히기만 한다.
-    ``end`` 는 실행이 실패로 스스로 끝낸 종류다. 적히면 주문이 닫힌다.
+    ``end`` 는 실행이 실패로 스스로 끝낸 종류다. 적히면 주문이 닫힌다. ``stopped`` 는
+    정지나 삭제가 취소할 주문을 정한 뒤라는 표지다(재시작 대기는 아니다).
     """
 
     def __init__(self, number: int) -> None:
@@ -21,6 +22,7 @@ class BotRun:
         self.task: asyncio.Task[None] | None = None
         self.consecutive_failures = 0
         self.end: RunEnd | None = None
+        self.stopped = False
         self._orders_closed = False
 
     @property

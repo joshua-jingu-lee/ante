@@ -13,6 +13,7 @@ from ante.trade.models import (
     TradeType,
     WeeklySummary,
 )
+from ante.trade.order_submissions import OrderSubmissions, Submission
 from ante.trade.order_tracker import (
     OrderTracker,
     OrderTrackerRecord,
@@ -32,6 +33,7 @@ __all__ = [
     "FillOutboxPublisher",
     "MonthlySummary",
     "WeeklySummary",
+    "OrderSubmissions",
     "OrderTracker",
     "OrderTrackerRecord",
     "PerformanceMetrics",
@@ -40,6 +42,7 @@ __all__ = [
     "PositionReconciler",
     "PositionSnapshot",
     "RecordFillResult",
+    "Submission",
     "TradeRecord",
     "TradeRecorder",
     "TradeService",

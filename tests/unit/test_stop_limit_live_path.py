@@ -207,8 +207,11 @@ async def _not_ready(desk: Desk) -> None:
 
 async def _deleting(desk: Desk) -> None:
     class Gate:
-        def refuses(self, bot_id: str, departure: str) -> bool:
+        def refuses(self, bot_id: str, departure: str, run: object = None) -> bool:
             return True
+
+        def running(self, bot_id: str) -> object:
+            return None
 
     desk.gateway._bot_gate = Gate()
 
@@ -402,10 +405,6 @@ async def _read_fails(desk: Desk) -> None:
     desk.gateway._order_tracker = _Reads(desk.tracker, fail)
 
 
-async def _no_tracker(desk: Desk) -> None:
-    desk.gateway._order_tracker = None
-
-
 class _Reads:
     """읽기만 갈아 끼운 추적기."""
 
@@ -416,7 +415,7 @@ class _Reads:
         return getattr(self._tracker, name)
 
 
-@pytest.mark.parametrize("cause", [_save_fails, _read_fails, _no_tracker])
+@pytest.mark.parametrize("cause", [_save_fails, _read_fails])
 @pytest.mark.parametrize("side", SIDES)
 async def test_a_hanging_order_without_a_record_is_told_and_not_failed(
     desk: Desk, side: str, cause: Any
@@ -441,7 +440,7 @@ async def test_a_hanging_order_without_a_record_is_told_and_not_failed(
 
 
 @pytest.mark.parametrize("kind", ["market", "limit"])
-async def test_the_record_of_the_other_types_is_not_checked(
+async def test_the_record_of_the_other_types_is_checked_too(
     desk: Desk, kind: str
 ) -> None:
     await _save_fails(desk)
@@ -451,8 +450,8 @@ async def test_the_record_of_the_other_types_is_not_checked(
         reads.append(order_id)
 
     desk.gateway._order_tracker = _Reads(desk.tracker, get)
-    await desk.give(signal(kind))
-    assert (desk.titles(), reads) == ([], [])
+    asked = await desk.give(signal(kind))
+    assert (desk.titles(), reads) == ([UNTRACKED], asked)
 
 
 async def test_a_recorded_order_is_read_once_and_not_told(desk: Desk) -> None:

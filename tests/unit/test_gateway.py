@@ -35,6 +35,9 @@ from ante.gateway import (
     ResponseCache,
 )
 from tests.unit._readiness_gate_helpers import make_account, ready_registry
+from tests.unit._submission_rig import tracked_gateway, tracker
+
+__all__ = ["tracker"]
 
 # ── RateLimiter ────────────────────────────────────
 
@@ -422,18 +425,6 @@ class TestAPIGateway:
         await gateway.get_account_balance(account_id="acc-002")
         assert broker.get_account_balance.call_count == 2
 
-    async def test_submit_order(self, gateway, broker):
-        """주문 제출 — account_id로 라우팅."""
-        order_id = await gateway.submit_order(
-            bot_id="bot1",
-            symbol="005930",
-            side="buy",
-            quantity=10,
-            account_id="acc-001",
-        )
-        assert order_id == "BROKER_ORD_001"
-        broker.place_order.assert_called_once()
-
     async def test_cancel_order(self, gateway, broker):
         """주문 취소 — account_id 라우팅 + OrderTracker broker_order_id 변환 (#2134)."""
         result = await gateway.cancel_order("ORD001", account_id="acc-001")
@@ -479,16 +470,12 @@ class TestAPIGateway:
         with pytest.raises(InvalidAccountIdError):
             await gateway.get_account_balance(account_id="")
 
-    async def test_submit_order_rejects_empty_account_id(self, gateway):
+    def test_an_approval_rejects_empty_account_id(self):
         from ante.account.errors import InvalidAccountIdError
 
         with pytest.raises(InvalidAccountIdError):
-            await gateway.submit_order(
-                bot_id="bot1",
-                symbol="005930",
-                side="buy",
-                quantity=10,
-                account_id="",
+            OrderApprovedEvent(
+                bot_id="bot1", symbol="005930", side="buy", quantity=10, account_id=""
             )
 
     async def test_cancel_order_rejects_empty_account_id(self, gateway):
@@ -568,26 +555,12 @@ class TestAPIGatewayEvents:
         return EventBus()
 
     @pytest.fixture
-    def order_tracker(self):
-        """OrderTracker mock — order_id="ord1" → broker_order_id="BRK-ord1" (#2134)."""
-        tracker = AsyncMock()
-        tracker.is_past_day = MagicMock(return_value=False)
-        tracker.current = lambda given: given
-        record = MagicMock()
-        record.number_unknown = False
-        record.order_id = "ord1"
-        record.broker_order_id = "BRK-ord1"
-        record.account_id = "acc-001"
-        tracker.get = AsyncMock(return_value=record)
-        return tracker
-
-    @pytest.fixture
-    async def gateway(self, account_service, eventbus, order_tracker):
-        gw = APIGateway(
+    async def gateway(self, account_service, eventbus, tracker):
+        gw = tracked_gateway(
+            tracker,
+            eventbus,
             account_service=account_service,
-            eventbus=eventbus,
             rate_config=RateLimitConfig(max_requests=100, window_seconds=60),
-            order_tracker=order_tracker,
             # #2398: 계층3 gate — ready registry 로 기존 통과 동작 보존.
             runtime_readiness=ready_registry("acc-001"),
         )
@@ -766,13 +739,21 @@ class TestAPIGatewayEvents:
         assert len(reason_line) < 230
 
     async def test_order_cancel_event_with_account_id(
-        self, gateway, eventbus, broker, account_service
+        self, gateway, eventbus, broker, account_service, tracker
     ):
         """OrderCancelEvent → account_id로 브로커 선택 → OrderCancelledEvent.
 
         #2134: 이벤트 경로도 cancel_order 를 통해 OrderTracker broker_order_id
         변환을 거친다 (내부 order_id "ord1" → broker_order_id "BRK-ord1").
         """
+        await tracker.open_submitted(
+            OrderSubmittedEvent(
+                account_id="acc-001",
+                order_id="ord1",
+                bot_id="bot1",
+                broker_order_id="BRK-ord1",
+            )
+        )
         received = []
         eventbus.subscribe(OrderCancelledEvent, lambda e: received.append(e))
 

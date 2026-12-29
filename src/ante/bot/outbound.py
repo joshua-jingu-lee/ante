@@ -79,21 +79,26 @@ class Departure(Enum):
 
 
 class Standing(Enum):
-    """관리자의 목록에서 본 봇의 처지. 삭제가 멈춘 봇도 삭제로 간다."""
+    """관리자의 목록에서 본 봇의 처지. 삭제가 멈춘 봇도 삭제로 간다.
+    ``STOPPED`` 는 물은 이가 준 실행이 그 뒤에 멈춘 것이다."""
 
     LISTED = "listed"
+    STOPPED = "stopped"
     DELETING = "deleting"
     ABSENT = "absent"
 
 
 DEPARTURES: dict[tuple[Departure, Standing], Answer] = {
     (Departure.SUBMIT, Standing.LISTED): Answer.SEND,
+    (Departure.SUBMIT, Standing.STOPPED): Answer.DROP,
     (Departure.SUBMIT, Standing.DELETING): Answer.DROP,
     (Departure.SUBMIT, Standing.ABSENT): Answer.DROP,
     (Departure.MODIFY, Standing.LISTED): Answer.SEND,
+    (Departure.MODIFY, Standing.STOPPED): Answer.SEND,
     (Departure.MODIFY, Standing.DELETING): Answer.DROP,
     (Departure.MODIFY, Standing.ABSENT): Answer.DROP,
     (Departure.CANCEL, Standing.LISTED): Answer.SEND,
+    (Departure.CANCEL, Standing.STOPPED): Answer.SEND,
     (Departure.CANCEL, Standing.DELETING): Answer.SEND,
     (Departure.CANCEL, Standing.ABSENT): Answer.SEND,
 }

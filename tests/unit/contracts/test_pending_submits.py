@@ -9,7 +9,7 @@
 않는다(기본값 0). 버스가 높은 것부터 부르는 것은 조립된 버스에서 동작으로 본다
 (``test_main_wiring.py``).
 
-**덮는 범위**: 제출의 도우미 ``_place`` 는 두 자리 모두 장부에 적은 뒤의 첫 기다림이다.
+**덮는 범위**: 제출의 도우미 ``_place`` 는 장부에 적은 뒤의 첫 기다림이다.
 승인된 주문의 추적 기록(``_publish_submitted``)과 실패의 처리도 장부를 지우기 앞이다.
 
 **환수**: ``release_budget`` 을 부르는 자리는 ``BotEffects._refund`` 뿐이고, 그 첫
@@ -71,7 +71,6 @@ EXPECTED_TOLD = [
 ]
 EXPECTED_COVER = {
     "APIGateway._on_order_approved": ("_place", True),
-    "APIGateway.submit_order": ("_place", False),
 }
 
 
@@ -308,17 +307,12 @@ def test_control_a_clear_outside_finally_is_caught() -> None:
     ("place", "bare", "slow"),
     [
         (
-            "        with self._submitting(submit):\n",
-            "        if True:\n",
-            "            await asyncio.sleep(0)\n",
-        ),
-        (
             "                ledger.enter_context(self._submitting(submit))\n",
             "",
             "                await asyncio.sleep(0)\n",
         ),
     ],
-    ids=["direct", "approved"],
+    ids=["approved"],
 )
 def test_control_an_uncovered_or_late_submit_is_caught(
     place: str, bare: str, slow: str

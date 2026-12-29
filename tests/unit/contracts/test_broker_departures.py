@@ -6,7 +6,7 @@
 **물음**: 게이트웨이가 봇의 관문에 묻는 자리는 ``EXPECTED_ASKS`` 와 같고, 물은 문장의
 바로 다음 문장이 그 일의 호출이며 그 사이와 호출의 인자에 기다림이 없다. 제출은 그
 사이에 「증권사에 넘겼다」의 표지를 세우는 문장(``HANDED``) 하나만 둔다(#3905). 묻는
-도우미와 관리자의 답은 코루틴이 아니고, 제출의 도우미는 부르는 두 자리에서 곧바로
+도우미와 관리자의 답은 코루틴이 아니고, 제출의 도우미는 부르는 한 자리에서 곧바로
 기다린다.
 
 **배선**: ``APIGateway`` 를 만드는 자리는 ``_init_gateway`` 하나이고 ``bot_gate`` 에 봇
@@ -264,8 +264,8 @@ def test_every_site_asks_and_acts_at_once() -> None:
 
 
 def test_the_submit_helper_is_awaited_where_it_is_called() -> None:
-    callers = ["APIGateway._on_order_approved", "APIGateway.submit_order"]
-    assert place_calls(_sources()[_GATEWAY]) == (2, callers)
+    callers = ["APIGateway._on_order_approved"]
+    assert place_calls(_sources()[_GATEWAY]) == (1, callers)
 
 
 def test_the_question_and_the_answer_do_not_wait() -> None:
@@ -330,7 +330,7 @@ def test_control_a_new_registration_is_caught() -> None:
 def test_control_a_wait_after_the_question_is_caught(kind: str) -> None:
     source = _sources()[_GATEWAY]
     (line,) = (
-        x for x in source.splitlines() if "_ask_bot_gate(" in x and f'"{kind}")' in x
+        x for x in source.splitlines() if "_ask_bot_gate(" in x and f'"{kind}"' in x
     )
     indent = line[: len(line) - len(line.lstrip())]
     slow = _changed(_GATEWAY, line, f"{line}\n{indent}await asyncio.sleep(0)")
