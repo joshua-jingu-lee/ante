@@ -139,6 +139,7 @@ canonical DB 상태를 남긴 뒤 서버 재시작 시 반영된다.
 2. **동기 순차 실행 (fire-and-forget 아닌)**
    - 주문 흐름에서 순서 보장이 중요 (Request → Validated → Approved → Filled)
    - 핸들러가 await되므로 backpressure 유지
+   - 봇의 처리기는 남이 낸 체결과 주문 갱신을 봇의 줄에 넣고 돌아온다([bot/03](../bot/03-design-decisions.md) 「예외 격리」)
    - 단일 이벤트 루프에서 동작하므로 동시성 이슈 없음
 
 3. **우선순위 지원**
