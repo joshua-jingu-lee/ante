@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from ante.broker.base import ORDER_SIDES
 from ante.broker.models import traced_numbers
+from ante.core.amounts import slack
 from ante.core.fill_report import (
     FillReport,
     PriceBasis,
@@ -111,12 +112,21 @@ def read_rows(
     ]
 
 
+def _unpaid(filled: float, price: float, owner: NumberedOrder) -> bool:
+    """누적 수량은 앞에 적은 것보다 늘었는데 누적 금액은 늘지 않았는지."""
+    amount = filled * price
+    grown = filled > owner.counted > 0
+    return grown and amount - owner.amount <= slack(amount, owner.amount)
+
+
 def read_fill(row: SeenRow, owner: NumberedOrder) -> FillReport | UnfitFill:
     """번호와 날짜가 그 주문의 것인 행에서 반영할 통보나 보류할 까닭을 정한다."""
     order = owner.record
     if row.filled is None:
         return UnfitFill(row.number, row.date, "체결 수량을 모른다", filled=False)
     price, basis = row.amount("price"), PriceBasis.FILLED
+    if price is not None and _unpaid(row.filled, price, owner):
+        price = None
     if price is None and order.order_type in _LIMITED:
         price, basis = row.amount("order_price"), PriceBasis.ORDERED
     if price is None:

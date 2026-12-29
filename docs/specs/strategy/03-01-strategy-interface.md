@@ -75,7 +75,7 @@
    - 빈 리스트 반환 = 아무 행동 안 함 (명시적)
 
 3. **`on_fill()`, `on_order_update()`, `on_position_corrected()`, `on_data()` 선택적 이벤트 핸들러**
-   - `on_fill()`: 체결 통보로 포지션 추적 + **후속 주문 발행** (매수 체결 → 손절/익절 즉시 등록)
+   - `on_fill()`: 체결 통보로 포지션 추적 + **후속 주문 발행** (매수 체결 → 손절/익절 즉시 등록). `quantity`와 `price`는 그 체결분의 수량과 단가다(#3989)
    - `on_order_update()`: 주문 접수 시 order_id 획득, 거부/취소 시 대응
    - `on_position_corrected()`: 대사(Reconciliation)에 의한 포지션 보정 통보 — 전략 내부 상태 갱신
    - `on_data()`: 외부 시그널 채널을 통해 수신된 데이터/주문 지시로 **즉시 주문 발행**. 아웃소싱 전략의 핵심 진입점

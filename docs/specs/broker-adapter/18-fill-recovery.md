@@ -82,7 +82,7 @@ FillApplier (단일 인스턴스 · asyncio.Lock):
     (b) delta<=0 이면 no-op
     (c) delta>0 이면 TradeRecord insert + PositionHistory.on_trade(=positions)
     → commit
-  commit 이후: OrderFilledEvent(quantity=delta, price=avg_price, order_id/bot_id/
+  commit 이후: OrderFilledEvent(quantity=delta, price=그 체결분의 단가, order_id/bot_id/
                strategy_id/account_id 는 tracker 에서 복원) 1회 발행
   → TradeRecorder(알림) · Treasury(정산) · Bot.on_fill(전략) 수신
 ```
@@ -137,13 +137,13 @@ paper·live 간 / 영업일 재사용으로 충돌할 수 있다. 따라서:
 ### 4.2 컬럼
 
 테이블 정의: [`order_tracker`](../../architecture/generated/db-schema.md#order_tracker) (코드의 DDL에서 생성된다).
-`recorded_filled_qty`는 줄지 않는다(CAS의 `recorded_filled_qty < ?` — `OrderTracker.record_fill`). `avg_fill_price`는 마지막으로 반영한 관측의 평균 체결가다. `status`는 `OrderStatus`의 값이다. `bot_id`·`strategy_id`는 체결 이벤트를 복원하는 라우팅 정체성이다. `stop_price`는 스톱지정가의 조건 가격이고, 다른 유형과 이 칸이 생기기 전의 행은 빈 값이다(#3856). 정정한 주문의 번호의 테이블은 [`order_broker_numbers`](../../architecture/generated/db-schema.md#order_broker_numbers)다(#3946).
+`recorded_filled_qty`는 줄지 않는다(CAS의 `recorded_filled_qty < ?` — `OrderTracker.record_fill`). `avg_fill_price`는 마지막으로 반영한 관측의 평균 체결가(번호가 여럿이면 접은 평균)이고, 그 관측이 §5.5의 B나 D면 앞의 누적 금액에 그 체결분의 금액을 이어 적은 평균이다. `status`는 `OrderStatus`의 값이다. `bot_id`·`strategy_id`는 체결 이벤트를 복원하는 라우팅 정체성이다. `stop_price`는 스톱지정가의 조건 가격이고, 다른 유형과 이 칸이 생기기 전의 행은 빈 값이다(#3856). 정정한 주문의 번호의 테이블은 [`order_broker_numbers`](../../architecture/generated/db-schema.md#order_broker_numbers)다(#3946).
 
 ### 4.3 메서드
 
 - `open(order_id, account_id, bot_id, strategy_id, broker_order_id, symbol, side, order_type, ordered_qty, submitted_date)`:
   `OrderSubmittedEvent`로 추적 주문 seed.
-- `record_fill(order_id, new_cumulative, avg_price) → RecordFillResult(delta, confirmed_cumulative)`:
+- `record_fill(order_id, new_cumulative, avg_price, ...) → RecordFillResult(delta, confirmed_cumulative, price)`:
   원자 CAS advance. `delta = new_cumulative - 이전 recorded`. `delta<=0`이면
   `delta=0` no-op(`confirmed_cumulative`=직전 recorded), `delta>0`이면
   `recorded=new_cumulative`로 갱신하고, 트랜잭션 안에서 읽은 상태가 열린 상태면
@@ -154,6 +154,7 @@ paper·live 간 / 영업일 재사용으로 충돌할 수 있다. 따라서:
   반환한다. **FillApplier의 트랜잭션 안에서만 호출**. `confirmed_cumulative`는
   체결 이벤트 outbox의 결정적 `fill_dedup_key` 산출 기준이다(§10, #1949) —
   입력 `observed_cumulative`가 아니라 DB가 RETURNING으로 확정한 값을 쓴다.
+  `price`는 그 체결분의 단가다. 새 누적 금액에서 앞에 적은 금액을 뺀 값을 `delta`로 나눈다(§5.5의 B와 D는 거기 적은 값이다).
 - `begin_modify(order_id)`: 정정을 보내기 전에 처음의 번호의 행과 번호가 빈 행을 적고 보낼 번호를
   준다. 주문이 `open`이 아니거나 이미 번호를 모르면 적지 않는다.
 - `finish_modify(order_id, number)`: 번호를 채우고 살아 있는 번호로 삼는다. 채운 행은 표의 맨 뒤로 간다. 앞과 같은 번호면 빈 행만
@@ -176,6 +177,8 @@ paper·live 간 / 영업일 재사용으로 충돌할 수 있다. 따라서:
 - `recorded_filled_qty`는 order별 **단조 비감소**.
 - 각 증가(delta>0)는 **정확히 1개 `OrderFilledEvent(delta)`** 와 1쌍.
 - 포지션 = Σdelta = 최종 누적 체결량.
+- 한 주문의 적힌 체결의 금액(수량과 단가의 곱)의 합은 추적이 마지막으로 반영한 증권사의 누적 체결 금액과
+  같다(#3989). 허용 오차는 체결분마다 `src/ante/core/amounts.py`의 `slack` 하나이고, 예외는 §5.5다.
 - 종결된 행은 체결을 반영해도 종결 상태와 `terminal_at`을 유지한다(첫 종결이
   이긴다). 체결 반영은 종결된 행을 열린 상태로 되돌리지 않는다.
 - `terminal_at`·`last_polled_at`은 `ante.core.clock`의 UTC 시각을
@@ -198,7 +201,7 @@ publish 전체**를 감싼다.
    - (c) `applied_delta > 0`이면 `TradeRecord` insert + `PositionHistory.on_trade`
      적용.
    - → commit.
-3. **commit 이후** `OrderFilledEvent`(quantity=delta, price=avg_price,
+3. **commit 이후** `OrderFilledEvent`(quantity=delta, price=그 체결분의 단가,
    order_id/bot_id/strategy_id/account_id는 tracker에서 복원) 1회 발행.
 
 ### 5.1 crash 원자성 (positions exactly-once)
@@ -260,8 +263,9 @@ commit 성공 = 이벤트 영속 보장이므로, commit-후-crash에서도 재�
 | 앞까지 센 누적과 그 행의 주문 수량의 합이 원래의 수량 안이고, 그 행의 체결이 제 주문 수량 안이다 | 더한다 |
 | 합이 넘는다. 주문 수량이 0이거나 비었다. 체결이 주문 수량보다 크다 | 겹친 것인지 모른다. 앞까지 센 누적과 그 행의 체결 가운데 큰 쪽이다 |
 
-- 주문의 누적은 줄지 않는다. 늘어난 만큼을 그 관측의 체결가로 반영하고, 체결 이벤트의
-  `broker_order_id`는 그 체결이 온 번호다. `avg_fill_price`는 센 번호들의 금액의 합을 수량으로 나눈 값이다.
+- 주문의 누적은 줄지 않는다. 늘어난 만큼의 금액은 §5.5의 B와 D가 아니면 접은 금액에서 앞에 적은 금액을 뺀 값이고, 체결 이벤트의
+  `broker_order_id`는 그 체결이 온 번호다. `avg_fill_price`는 §5.5의 B와 D가 아니면 센 번호들의 금액의
+  합을 수량으로 나눈 값이다.
 - 겹친 것인지 모르면 주문마다 한 번 알린다([알림](17-notification-events.md)).
 
 알려진 한계:
@@ -283,6 +287,9 @@ commit 성공 = 이벤트 영속 보장이므로, commit-후-crash에서도 재�
 모르면 모른다고 싣는다. 「모른다」는 없음, null, 빈 글, 0 이하, 유한하지 않음이다. 반영의 입구는 추적 기록과 다시
 견주고, 다르면 `FillMismatchError`다.
 
+체결가는 금액과 평균가를 모두 모르거나, 앞에 적은 체결이 있고 누적 수량은 늘었는데 누적 금액이 앞에 적은
+것보다 늘지 않았으면 모른다. 번호가 여럿이면 그 번호의 것과 견준다(#3989).
+
 체결 수량이 읽히고 0이면 체결이 없다는 온전한 답이고 다른 칸은 보지 않는다. 그 밖의 행은 번호(이력에만 있는
 번호면 §6.5의 원주문번호)와 날짜로 주인을 찾고, 답은 넷 가운데 하나다. 추적이 모르는 번호와, 전량 체결된 주문의
 온전하지 않은 행은 무시한다. 한 행에 보류와 드러낼 것이 함께 있으면 보류다.
@@ -302,8 +309,8 @@ commit 성공 = 이벤트 영속 보장이므로, commit-후-crash에서도 재�
 | 날짜 | 읽지 못함, 조회의 기간이 여러 날 | 그 번호의 열린 주문과 늦은 체결의 감시 대상을 보류 |
 | 체결 수량 | 모른다(0은 온전한 답이다) | 보류 |
 | 체결 수량 | 추적의 수량보다 크다. 정정하지 않은 주문이면 행의 주문 수량보다 큰 것도 | 보류 |
-| 체결가 | 금액과 평균가를 모두 모르고, 지정가나 스톱지정가이며 행의 주문가가 있다 | 주문가로 드러내며 반영 |
-| 체결가 | 금액과 평균가를 모두 모르고, 시장가이거나 주문가도 없다 | 보류 |
+| 체결가 | 모르고, 지정가나 스톱지정가이며 행의 주문가가 있다 | 주문가로 드러내며 반영 |
+| 체결가 | 모르고, 시장가이거나 주문가도 없다 | 보류 |
 | 종목, 방향 | 모른다. 모르는 방향의 코드 | 드러내며 반영 |
 | 종목, 방향 | 추적과 다르다 | 보류 |
 | 주문 수량 | 모르거나 추적보다 작다 | 드러내며 반영 |
@@ -348,6 +355,21 @@ commit 성공 = 이벤트 영속 보장이므로, commit-후-crash에서도 재�
   예약이 풀려 그 돈이 가용에 남는다. 규칙의 판정에서도 보류된 체결처럼 빠진다. 대사가 드러낸다.
 - 지운 봇의 실제 보유는, 그 종목을 가진 다른 봇이 있으면 대사가 그 봇의 외부 매수로 적는다. 다른 봇이
   있으나 그 종목을 갖지 않았으면 알리기만 하고, 계좌에 다른 봇이 없으면 대사가 돌지 않아 알리지도 않는다.
+
+### 5.5 체결분의 단가의 한계 (#3989)
+
+한 관측에 든 여러 체결은 그 묶음의 평균 단가 하나로 적는다. 그 밖에 §4.4의 금액의 불변식이 서지 않거나 단가가
+실제의 체결가와 다를 수 있는 것은 아래뿐이다.
+
+| 이름 | 동작 |
+|---|---|
+| A. 잔고의 평단으로 메운 체결 | 주문의 체결 금액을 모르고 보유의 평단을 쓴다(§11.4). 전량을 한 번에 메우므로 뒤의 체결분은 없다 |
+| B. 주문가로 메운 관측 | 체결가를 모르면 주문가로 적는다(§5.4). 뒤의 관측의 누적 금액이 적은 금액보다 크면 그 체결분이 차이를 메워, 그 단가는 실제의 체결가에서 멀어질 수 있다. 크기는 앞의 수량에 비례해 위의 끝이 없고, 0 이하는 없다. 크지 않으면 온전한 관측이어도 체결가를 모르는 것으로 읽어 다시 주문가로 적는다. 마지막 관측이거나, 정정한 뒤 옛 번호의 누적이 더 늘지 않으면 차이가 남는다. 금액만 모르고 평균가(해외는 체결 단가)를 알면 그 값을 누적 평균으로 읽는다 |
+| C. 누적 금액이 늘지 않은 관측 | 지정가와 스톱지정가는 B다. 시장가는 보류하고, 누적 금액이 적은 금액보다 커진 행이 오면 누적의 차이로 한꺼번에 반영한다. 적은 금액이 증권사의 누적 금액을 이미 넘었으면 온전한 행도 보류하고, 전량 체결이면 스스로 풀리지 않는다. 앞에 온전하지 않은 자료(반올림된 평균가만 온 큰 수량, 낮춰 고친 금액)가 있었을 때만 생긴다. 보류와 예약이 남고 보류의 알림이 드러내며, 봇을 지워 끝낸다. 그때까지 그 체결분의 보유와 `on_fill`이 늦고, 규칙의 판정은 §5.4의 한계와 같다 |
+| D. 겹친 것인지 모르는 정정(§5.3) | 합은 추적이 센 누적의 금액과 같다. 접은 금액이 앞에 적은 것보다 늘지 않았으면 보류하지 않고 그 번호의 평균으로 적는다. 접은 금액이 적은 금액보다 커진 체결분이 차이를 메우고, 마지막이면 남는다 |
+| E. 수량이 같은 채 바뀐 금액 | 그 번호의 다음 체결분에 든다. 정정으로 번호가 여럿이어도 다른 번호의 체결분에는 들지 않는다. 그 번호의 누적이 더 늘지 않으면 전량 체결된 뒤에도 반영되지 않는다 |
+| F. #3989의 앞에 적힌 체결 | 그때의 누적 평균으로 적힌 단가를 고치지 않는다. 올릴 때 일부 체결된 채 열려 있던 주문의 마지막 관측이 온전했으면 뒤의 체결분부터 맞다. 그 관측이 주문가로 적혔거나 금액이 덜 온 것이었으면 뒤의 체결분이 B와 G처럼 그 차이를 떠안아 단가가 실제와 다르고, 합도 그만큼 어긋난 채 남는다. 차이를 메운 체결분의 다음부터는 맞다 |
+| G. 금액이 일부만 온 관측 | 합은 증권사가 준 금액과 같다. 실제와의 차이는 아직 오지 않은 누적 금액까지다. 그 번호의 다음 체결분이 메우고, 그 단가는 B처럼 실제의 체결가에서 멀어질 수 있다. 그 번호의 누적이 더 늘지 않으면 남는다 |
 
 ## 6. FillReconcileScheduler — 백스톱 폴러
 
@@ -913,7 +935,7 @@ D+1 ccld 백스톱으로 반영되며, fallback이 외부분을 흡수하지 않
 - **보류 (#3903)**: 보류된 매수(§5.4)는 fallback이 메우지 않는다. 잔고 평단이 0이거나 유한하지 않으면 반영하지 않고
   그 주문을 보류한다.
 - **avg_price 근거**: fallback의 평균 체결가는 **잔고 평단(`get_positions`)**을
-  근거로 쓴다(잔고가 제공하는 유일한 가격 정보). 주문가가 아니다.
+  근거로 쓴다(잔고가 제공하는 유일한 가격 정보). 주문가가 아니다(§5.5의 A).
 - **known-limitation(정정 없음)**: fallback이 먼저 쓴 `avg_fill_price`는 나중에
   ccld가 실체결가를 반환해도 **정정되지 않는다**. late-ccld가 같은 누적량을
   주면 §11.4 멱등으로 no-op이라 가격 update 경로를 타지 않기 때문이다(잔고 평단

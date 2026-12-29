@@ -1,7 +1,8 @@
 """정정과 체결과 폴과 재기동의 무작위 차례에서 체결이 빠지거나 겹치지 않는다 (#3946).
 
 차례는 씨앗으로 정해진다. ``ANTE_REVISED_CELLS`` 로 칸의 수를, ``ANTE_REVISED_SEED`` 로
-첫 씨앗을 바꾼다. 칸마다 체결가가 달라 평균 체결가도 견준다.
+첫 씨앗을 바꾼다. 칸마다 체결가가 달라 평균 체결가와, 적힌 금액의 합과 봇의 예산도
+증권사의 금액과 견준다(#3989).
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from pathlib import Path
 
 from ante.broker.exceptions import CircuitOpenError
 from ante.core import clock
+from ante.eventbus.events import OrderFilledEvent
 from tests.unit._revised_rig import PRICE, Applied, Revised, lost, revised
 from tests.unit._stop_limit_rig import NO, SYMBOL, Hands, within
 from tests.unit.test_kis_order_outcome_unknown import _status
@@ -104,6 +106,22 @@ class _Cell:
         await self.settle(app=app)
         return self.wrong
 
+    async def booked(self) -> dict[str, float]:
+        """거래와 이벤트와 예산에 적힌 그 주문의 금액."""
+        row = await self.at.desk.db.fetch_one(
+            "SELECT COALESCE(SUM(quantity * price), 0) AS amount FROM trades"
+            " WHERE order_id = ? AND status = 'filled'",
+            (self.at.order_id,),
+        )
+        budget = self.at.desk.treasury.get_budget("bot-a")
+        assert row is not None and budget is not None
+        events = self.at.of(OrderFilledEvent)
+        return {
+            "거래의 금액": float(row["amount"]),
+            "이벤트의 금액": sum(e.quantity * e.price for e in events),
+            "예산": budget.spent if self.side == "buy" else budget.returned,
+        }
+
     async def settle(self, *, app: bool) -> None:
         """폴이 다 따라잡은 뒤의 누적과 평균과, 정지 뒤의 남은 주문."""
         at = self.at
@@ -119,6 +137,9 @@ class _Cell:
             self.wrong.append(f"끝의 누적 {counts}, 증권사 {quantity}")
         if quantity and abs(record.avg_fill_price - amount / quantity) > 1e-6:
             self.wrong.append(f"평균 {record.avg_fill_price}, {amount / quantity}")
+        for name, booked in (await self.booked()).items():
+            if abs(booked - amount) > 1e-6:
+                self.wrong.append(f"{name} {booked}, 증권사 {amount}")
         held = await at.desk.positions.get_current("bot-a", SYMBOL, account_id="acc")
         start = 0.0 if self.side == "buy" else 10.0
         if abs(held["quantity"] - start) != quantity:

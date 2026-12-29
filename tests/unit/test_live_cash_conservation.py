@@ -171,10 +171,10 @@ CELLS = (
 
 
 def fills_of(cell: Cell, order: str) -> list[Fill]:
-    """그 칸의 체결. 나눈 체결의 뒤의 적힌 가격은 누적 평균이다."""
+    """그 칸의 체결. 나눈 체결의 뒤의 적힌 가격도 그 체결분의 단가다."""
     first, second = cell.market.prices
     if cell.form == SPLIT:
-        parts = [(1, first, first), (2, second, (first + 2 * second) / 3)]
+        parts = [(1, first, first), (2, second, second)]
     else:
         parts = [(3 if cell.form == ONCE else 1, first, first)]
     made = []
@@ -404,25 +404,16 @@ async def test_a_cost_booked_as_zero_piles_up_and_leaves_the_bot_too_much(
             assert near(rig.treasury.unallocated + rig.held, rig.bank.cash)
 
 
-@pytest.mark.parametrize(
-    ("side", "prices", "off"),
-    [
-        (BUY, (900.0, 1_000.0), -50.0),
-        (BUY, (1_000.0, 900.0), 50.0),
-        (SOLD, (900.0, 1_000.0), 50.0),
-        (SOLD, (1_000.0, 900.0), -50.0),
-        (BUY, (900.0, 900.0), 0.0),
-        (SOLD, (900.0, 900.0), 0.0),
-    ],
-)
+@pytest.mark.parametrize("side", [BUY, SOLD])
+@pytest.mark.parametrize("prices", [(900.0, 1_000.0), (1_000.0, 900.0), (900.0, 900.0)])
 @pytest.mark.parametrize("currency", CURRENCIES)
-async def test_an_order_filled_at_two_prices_stays_off_by_the_booked_amount(
-    db: Database, currency: str, side: str, prices: tuple[float, float], off: float
+async def test_an_order_filled_at_two_prices_leaves_nothing_off(
+    db: Database, currency: str, side: str, prices: tuple[float, float]
 ) -> None:
-    """한계 3. 1주씩 두 번 체결되고 비용은 양쪽 다 0이다. 뒤의 체결분은 평균으로 적힌다.
+    """한계 3. 1주씩 두 번 체결되고 비용은 양쪽 다 0이다. 이 까닭으로는 쌓이지 않는다.
 
-    실제 ``FillApplier`` 가 적은 체결을 자금이 정산한다. 두 쪽이 모두 반영한 뒤에도
-    남고, 재시작과 수동 잔고 설정에서도 남으며, 그 봇을 지우면 끝난다.
+    실제 ``FillApplier`` 가 적은 체결을 자금이 정산한다. 재시작과 수동 잔고 설정과 그
+    봇의 삭제에서도 같다.
     """
     rig = await funded(db, currency)
     start, own = rig.treasury.unallocated, rig.available
@@ -437,15 +428,12 @@ async def test_an_order_filled_at_two_prices_stays_off_by_the_booked_amount(
         rig.bank.open.clear()
         await rig.polled("o", total, paid / total)
         await rig.sync()
-        assert near(rig.treasury.unallocated, start + (off if total == 2 else 0.0))
-    for _ in range(3):
-        await rig.sync()
-        assert near(rig.treasury.unallocated, start + off)
+        assert near(rig.treasury.unallocated, start)
     assert rig.reserved == 0
-    assert near(rig.available, own + signed * paid - off)
+    assert near(rig.available, own + signed * paid)
     await rig.restart()
     await rig.treasury.set_account_balance(float(rig.bank.cash))
-    assert near(rig.treasury.unallocated, start + off)
+    assert near(rig.treasury.unallocated, start)
     await rig.treasury.release_budget(BOT)
     assert near(rig.treasury.unallocated, rig.bank.cash - rig.held)
 
