@@ -244,7 +244,10 @@ def test_the_exposure_is_never_below_the_count_of_the_last_sync(
     quantity: float,
     cut: bool,
 ) -> None:
-    """동기화 때의 장부가 ``known`` 이고 지금은 ``now`` 다. ``cut`` 이면 끊긴 보유다."""
+    """동기화 때의 장부가 ``known`` 이고 지금은 ``now`` 다. ``cut`` 이면 끊긴 보유다.
+
+    수량과 평단이 같은 행이 되풀이되면 뒤의 것 하나로 센다(#3958).
+    """
     ledger = _ledger(known, quantity)
     treasury = asyncio.run(
         _synced(ledger, _Broker(rows, eval_amount, total, cut=cut), later)
@@ -256,7 +259,9 @@ def test_the_exposure_is_never_below_the_count_of_the_last_sync(
 
     mine = {symbol for account, _, symbol in known if account == ACCOUNT}
     held = {symbol for account, _, symbol in now if account == ACCOUNT}
-    outside = [(symbol, value) for symbol, value in rows if symbol not in mine]
+    outside = [
+        (symbol, value) for symbol, value in dict(rows).items() if symbol not in mine
+    ]
     if not all(math.isfinite(value) for _, value in outside):
         assert found.unavailable == "balance amounts are not finite"
         return
