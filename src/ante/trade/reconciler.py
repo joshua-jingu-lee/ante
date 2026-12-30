@@ -321,6 +321,12 @@ class PositionReconciler:
             if received_only:
                 seen = {sent_symbol(symbol) for symbol in compared}
                 stay |= {sent_symbol(mark.symbol) for mark in began} - seen
+            for mark in began:
+                same = internal_map.get(mark.symbol, {}).get("quantity") == (
+                    broker_map.get(mark.symbol, {}).get("quantity")
+                )
+                if same and await tracker.fill_doubt(account_id, mark.symbol):
+                    stay.add(sent_symbol(mark.symbol))
             tracker.rejudged(account_id, began, stay)
         if corrections:
             logger.info(

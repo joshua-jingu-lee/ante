@@ -81,7 +81,7 @@ class Model:
         looks = kind == LOOK or bots == STOPPED
         gap = actual - self.book
         if gap == 0:
-            self.mark = cleared
+            self.mark = self.mark if self.doubts else cleared
         elif 0 < gap <= self.buys * SIZE:
             return
         elif self.book == 0 and not self.buys:
@@ -101,6 +101,7 @@ STEPS: st.SearchStrategy[Step] = st.one_of(
     st.tuples(st.just("doubt"), st.sampled_from((NAMELESS, KEPT, LOST, SENDING))),
     st.tuples(st.just("end")),
     st.tuples(st.just("outside"), st.sampled_from((-20.0, -3.0, 3.0, 7.0))),
+    st.tuples(st.just("even")),
     st.tuples(st.just("buy")),
     st.tuples(st.just("close")),
     st.tuples(st.just("sold out")),
@@ -211,6 +212,8 @@ class Run:
                 await self.end()
             case ("outside", gap):
                 model.actual = max(0.0, model.actual + gap)
+            case ("even",):
+                model.actual = model.book
             case ("buy",):
                 self.open.append(await self.ready.order("buy"))
                 model.buys += 1

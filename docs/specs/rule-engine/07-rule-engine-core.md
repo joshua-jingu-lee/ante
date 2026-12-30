@@ -206,7 +206,7 @@ OrderRequestEvent preflight 도메인 검증(`side`/`order_type`/`symbol`/`price
 | `unowned_fill` | 마지막으로 받은 이력에 번호 없는 체결이 있다(끊긴 목록의 받은 행도 본다) | 그런 행이 없는 온전한 폴, 그 날을 더 묻지 않는 폴 |
 | `unanswered_order` | 접수 여부를 모르는 주문이 있다([broker-adapter/18](../broker-adapter/18-fill-recovery.md) §4.8). 보내는 중인 주문은 들지 않는다 | 그 주문이 끝나는 폴(같은 문서 §4.7) |
 | `history_overdue` | 읽은 폴이 있었고, 마지막 읽은 폴의 시작에서 기한이 지났다 | 다음 읽은 폴의 끝 |
-| `reconcile_pending` | 대사가 체결을 다 반영했다고 말할 수 없어 미룬 종목이 있다([trade/03-07](../trade/03-07-position-reconciler.md#대사가-미룬-종목의-표지-4000)). 주인은 그 대사가 맞추던 봇이다 | 대사가 그 종목을 견줘 같거나, 고치거나, 고치지 않기로 정한 회의 끝 |
+| `reconcile_pending` | 대사가 체결을 다 반영했다고 말할 수 없어 미룬 종목이 있다([trade/03-07](../trade/03-07-position-reconciler.md#대사가-미룬-종목의-표지-4000)). 주인은 그 대사가 맞추던 봇이다 | 까닭이 끝난 뒤 대사가 그 종목을 견줘 같거나, 고치거나, 고치지 않기로 정한 회의 끝 |
 
 - **읽은 폴**: 이력이 끝까지 오고 반영과 모의투자의 메우기와 만료까지 끝난 폴이다. 물을 주문이 없는 폴도 든다.
 - **기한**: 동기화 주기(`treasury.sync_interval_seconds`)와 폴 주기 가운데 큰 쪽의 두 배이고 단조 시계로 잰다. 폴러가 없는 계좌와 가상 계좌에는 `history_overdue`가 서지 않는다.

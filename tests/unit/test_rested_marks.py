@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -41,7 +41,8 @@ __all__ = ["hands"]
 
 PENDING = "fills_unsettled: reconcile_pending"
 DAY_ = "20261229"
-LOST = "모르는 주문"
+LOST, HELD_FILL = "모르는 주문", "보류"
+UNSEEN, UNREAD = "기동 뒤 못 읽음", "마지막 이력"
 
 
 @pytest.fixture
@@ -221,6 +222,7 @@ async def test_a_round_that_only_looks_neither_sets_nor_clears(
         doubt(ready)
     await look()
     assert ready.desk.tracker.rests(ACCOUNT) == [mark]
+    clear(ready)
     ready.exchange.positions = {SYMBOL: HELD}
     await look()
     assert marks(ready) == []
@@ -256,13 +258,23 @@ async def test_a_judged_symbol_loses_its_mark(
     assert await judged(ready.desk, SAME) == (PENDING if kept else "")
     if bots == "two":
         assert (await ready.book())[0] == HELD
+        ready.bots = "running"
+        await ready.reconcile()
+        assert (await ready.book())[0] == actual
 
 
-async def test_a_holding_left_to_nobody_loses_its_mark(ready: Bench) -> None:
-    """받아들이는 대가: 쉬는 사이에 장부가 0이 되면 미귀속 보유로 정하고, 표지는
-    내려가고 장부는 다른 채다."""
+@pytest.mark.parametrize("bots", ["running", "stopped"])
+@pytest.mark.parametrize("why", [False, True])
+async def test_a_holding_left_to_nobody_loses_its_mark(
+    ready: Bench, bots: str, why: bool
+) -> None:
+    """받아들이는 대가: 쉬는 사이에 장부가 0이 되면 까닭이 서 있어도(``why``) 미귀속
+    보유로 정하고, 표지는 내려가고 장부는 다른 채다."""
     await rested(ready)
     await ready.put(0.0)
+    ready.bots = bots
+    if why:
+        doubt(ready)
     events = await ready.reconcile()
     assert REASON_UNATTRIBUTED_HOLDING in str(events)
     assert "critical" in [getattr(e, "level", "") for e in events]
@@ -286,6 +298,87 @@ async def test_a_round_of_an_account_with_no_bot_changes_nothing(ready: Bench) -
     await ready.reconcile()
     assert marks(ready) == [MARK]
     ready._listed = listed  # type: ignore[method-assign]
+    await ready.reconcile()
+    assert marks(ready) == []
+
+
+async def _stands(ready: Bench, why: str) -> Callable[[], Awaitable[None]]:
+    """그 까닭을 세우고, 끝내는 함수를 준다."""
+    tracker = ready.desk.tracker
+    at: Any = SimpleNamespace(desk=ready.desk, order_id="")
+    if why == NAMELESS:
+        doubt(ready)
+    elif why in (SENDING, LOST):
+        await _written(at, BOT, sent=why == LOST)
+    else:
+        odno = await ready.order("sell", "failed")
+        record = await tracker.get(odno)
+        assert record is not None
+        if why == HELD_FILL:
+            unfit = UnfitFill("1", record.submitted_date, "까닭", False)
+            tracker.hold_fill(record, unfit)
+        else:
+            tracker.asking_history(ACCOUNT, record.submitted_date)
+        if why == UNSEEN:
+            tracker._history_seen.clear()
+
+    async def end() -> None:
+        clear(ready)
+        if why == SENDING:
+            await tracker.submissions.close(at.order_id, alive=False, number=None)
+        elif why == LOST:
+            await tracker.submissions.end([at.order_id], "2026-12-29T01:00:00")
+        elif why == HELD_FILL:
+            tracker.release_fill(odno, "1")
+        elif why != NAMELESS:
+            tracker.history_applied(ACCOUNT)
+
+    return end
+
+
+@pytest.mark.parametrize("path", ["주기", "받은 행", "수동"])
+@pytest.mark.parametrize("filled", [False, True])
+@pytest.mark.parametrize("why", [NAMELESS, HELD_FILL, UNSEEN, UNREAD, LOST, SENDING])
+async def test_an_equal_quantity_does_not_clear_while_the_reason_stands(
+    ready: Bench, why: str, filled: bool, path: str
+) -> None:
+    """까닭이 선 채 외부의 매매나 까닭의 주문의 체결(``filled``)로 수량이 우연히 같아진
+    회는 표지를 내리지 않는다. 까닭이 끝난 뒤의 같음이나 고침이 내린다."""
+    end = await _stands(ready, why)
+    ready.exchange.positions = {SYMBOL: HELD - 3}
+    await _round(ready, path)
+    before = ready.desk.tracker.rests(ACCOUNT)
+    assert [m.symbol for m in before] == [SYMBOL]
+    ready.exchange.positions = {SYMBOL: HELD}
+    for _ in range(2):
+        await _round(ready, path)
+        assert ready.desk.tracker.rests(ACCOUNT) == before
+    await end()
+    assert await judged(ready.desk, SAME) == PENDING
+    if filled:
+        odno = await ready.order("sell")
+        ready.exchange.fill(3.0, odno=odno)
+        ready.exchange.cut = {}
+        await ready.poll()
+        assert (await ready.book())[0] == HELD - 3
+        await ready.desk.tracker.mark_terminal(odno, "cancelled")
+        assert await judged(ready.desk, SAME) == PENDING
+    await _round(ready, path)
+    assert (marks(ready), (await ready.book())[0]) == ([], HELD)
+    assert await judged(ready.desk, SAME) == ""
+
+
+async def test_an_empty_symbol_keeps_its_mark_while_the_reason_stands(
+    ready: Bench,
+) -> None:
+    """장부와 증권사가 모두 0인 것도 같음이다. 까닭이 끝난 뒤의 온전한 대사가 내린다."""
+    await rested(ready)
+    doubt(ready)
+    await ready.put(0.0)
+    ready.exchange.positions = {NEW: 0.0}
+    await ready.reconcile()
+    assert marks(ready) == [MARK]
+    clear(ready)
     await ready.reconcile()
     assert marks(ready) == []
 
@@ -530,7 +623,7 @@ async def test_the_notice_of_an_order_is_unchanged(ready: Bench) -> None:
 
 async def test_a_mark_does_not_survive_a_restart(ready: Bench, hands: Hands) -> None:
     """받아들이는 대가: 표지는 메모리에 있다. 다시 띄우면 까닭이 남은 종목은 봇이
-    실행된 뒤의 첫 대사가 다시 세우고, 그 앞은 판정대로다."""
+    실행된 뒤의 첫 대사가 다시 세우고, 끝난 종목은 고친다. 그 앞은 판정대로다."""
     await rested(ready)
     await ready.desk.shut()
     again = Bench(await hands.boot(start=False), ready.exchange)
@@ -547,3 +640,6 @@ async def test_a_mark_does_not_survive_a_restart(ready: Bench, hands: Hands) -> 
     again.bots = "running"
     await again.reconcile()
     assert marks(again) == [MARK]
+    clear(again)
+    await again.reconcile()
+    assert (marks(again), (await again.book())[0]) == ([], HELD + 3)

@@ -410,6 +410,7 @@ RECONCILED = {
     (TRACKER, f"{TRACKED}.rejudged"): ["sent_symbol(mark.symbol)"],
     ("trade/reconciler.py", "PositionReconciler.reconcile"): [
         "sent_symbol(mark.symbol)",
+        "sent_symbol(mark.symbol)",
         "sent_symbol(symbol)",
         "sent_symbol(symbol)",
         "sent_symbol(symbol)",
