@@ -12,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
 
@@ -20,7 +21,10 @@ from ante.core import clock
 from ante.ipc.registry import _handle_broker_reconcile
 from ante.ipc.requests import BrokerReconcileRequest
 from ante.main import Services
+from ante.trade.models import TradeRecord, TradeStatus
+from ante.trade.order_tracker import Provisional, Rested
 from ante.trade.reconciler import PositionReconciler
+from tests.unit._fill_verdicts import NONE, SAME, SIZE, judged, use
 from tests.unit._provisional_table import (
     AFTER,
     BEFORE,
@@ -461,6 +465,172 @@ async def test_only_the_difference_from_the_book_explained_reads_the_book(
     await reconcile(walk.at)
     assert walk.at.desk.tracker.rests(ACCOUNT) == [mark]
     assert (mark.held, view(walk.at)["quantity"]) == (None, 30.0)
+
+
+async def test_a_bot_with_no_limit_may_buy_again_what_it_sees_as_gone(
+    walk: Walk,
+) -> None:
+    """받아들이는 대가: 대사의 뒤에 되사진 종목을 전략은 없다고 본다. 그 보유를 읽는
+    한도를 켠 봇의 매수는 막히고, 켜지 않은 봇의 매수의 답은 잠정 보유와 상관없다."""
+    mark = await rest(walk, -30.0)
+    walk.truth.trade(30.0, FIRST)
+    assert (view(walk.at), walk.truth.quantity) == ({}, 30.0)
+    desk = walk.at.desk
+    await desk.tracker.submissions.end([walk.ids["그"]], "2026-12-29T01:00:00")
+    use(desk, SIZE, 1e9)
+    assert await judged(desk, SAME) == "fills_unsettled: reconcile_pending"
+    use(desk, NONE, 0.0)
+    assert await judged(desk, SAME) == ""
+    mark.held = None
+    assert view(walk.at)["quantity"] == 30.0
+    assert await judged(desk, SAME) == ""
+
+
+async def test_a_split_after_the_round_leaves_some(walk: Walk) -> None:
+    """받아들이는 대가: 대사의 뒤의 분할도 는 것이다. 모두 팔아도 남는다."""
+    await rest(walk, -3.0)
+    walk.truth.quantity, walk.truth.cost = 54.0, FIRST / 2
+    seen = view(walk.at)["quantity"]
+    assert seen == 27.0
+    assert await walk.sell(seen)
+    assert walk.truth.quantity == 27.0
+
+
+async def test_a_merger_after_the_sell_writes_more_loss(walk: Walk) -> None:
+    """받아들이는 대가: 판 뒤에 병합이 끼면 병합된 평단으로 많이 적는다."""
+    await walk.order("그", "sell", 10.0, True)
+    walk.fill("그", 10.0)
+    walk.truth.quantity, walk.truth.cost = 10.0, FIRST * 2
+    await reconcile(walk.at)
+    await walk.report("그")
+    written, actual = await walk.lost()
+    assert written == 10.0 * (SOLD - FIRST * 2) < actual
+
+
+async def test_a_held_sell_is_seen_as_unsold_only_until_a_round(walk: Walk) -> None:
+    """보류된 매도의 몫은 대사가 견주기 앞까지만 그대로 보인다(18의 5.4절)."""
+    await walk.order("그", "sell", 10.0, False)
+    walk.fill("그", 10.0)
+    walk.truth.trade(-1.0, SOLD)
+    await walk.doubt("HELD", "그")
+    assert view(walk.at)["quantity"] == 30.0
+    await reconcile(walk.at)
+    assert view(walk.at)["quantity"] == walk.truth.quantity == 19.0
+
+
+async def test_a_round_that_ends_last_leaves_what_it_saw_first(walk: Walk) -> None:
+    """받아들이는 대가: 체결 없이 외부의 매수만 낀 겹친 대사에서는 늦게 끝난 회의 옛
+    보유가 남는다. 매도는 받아지고 그 사이에 산 것이 남는다. 다음 대사가 맞춘다."""
+    await rest(walk, -8.0)
+    broker: Any = walk.at.desk.broker
+    real = broker.get_account_positions
+
+    async def late() -> Any:
+        answer = await real()
+        broker.get_account_positions = real
+        walk.truth.trade(3.0, FIRST)
+        await reconcile(walk.at)
+        assert view(walk.at)["quantity"] == 25.0
+        return answer
+
+    broker.get_account_positions = late
+    await reconcile(walk.at)
+    assert (view(walk.at)["quantity"], walk.truth.quantity) == (22.0, 25.0)
+    await reconcile(walk.at)
+    assert view(walk.at)["quantity"] == walk.truth.quantity == 25.0
+
+
+# ── 변형이 살아남던 자리 ──
+
+
+async def test_a_missing_cost_falls_back_to_the_book(walk: Walk) -> None:
+    """증권사에 행이 없으면 평단은 그때의 장부의 것이다. 장부가 0이 된 뒤에 반영된
+    매도의 손실이 이익으로 적히지 않는다."""
+    await walk.order("그", "sell", 10.0, True)
+    walk.fill("그", 10.0)
+    walk.truth.trade(-20.0, SOLD)
+    await reconcile(walk.at)
+    [mark] = walk.at.desk.tracker.rests(ACCOUNT)
+    assert (mark.held.quantity, mark.held.avg_price) == (0.0, FIRST)
+    walk.truth.trade(30.0, FIRST)
+    assert await walk.sell(30.0)
+    assert (await walk.look())[4] == 0.0
+    await walk.report("그")
+    written, actual = await walk.lost()
+    assert written == actual == 40.0 * (SOLD - FIRST)
+
+
+async def test_a_buy_booked_while_the_first_round_asks_is_not_judged(
+    walk: Walk,
+) -> None:
+    """표지가 아직 없던 회에서도, 묻는 사이에 든 체결이 있으면 새로 적지 않는다."""
+    broker: Any = walk.at.desk.broker
+    real = broker.get_account_positions
+
+    async def late() -> Any:
+        answer = await real()
+        broker.get_account_positions = real
+        walk.at.repeat()
+        await walk.at.desk.give(signal("market", "buy", 5.0))
+        walk.at.exchange.fill(5.0, FIRST)
+        walk.truth.trade(5.0, FIRST)
+        await walk.at.poll()
+        return answer
+
+    broker.get_account_positions = late
+    mark = await rest(walk, -3.0)
+    assert mark.held is None
+    assert view(walk.at)["quantity"] == 35.0
+
+
+async def test_a_fill_in_another_spelling_is_the_same_symbol(walk: Walk) -> None:
+    """물은 뒤의 체결은 증권사로 보내는 꼴로 견준다."""
+    tracker = walk.at.desk.tracker
+    began = tracker.asks(ACCOUNT)
+    tracker.mirror_rested(
+        TradeRecord(
+            trade_id=uuid4(),
+            bot_id=BOT,
+            strategy_id="s1",
+            symbol="5930",
+            side="buy",
+            quantity=1.0,
+            price=FIRST,
+            status=TradeStatus.FILLED,
+            account_id=ACCOUNT,
+        )
+    )
+    for symbol, fresh in (("5930", False), ("005930", False), (OTHER, True)):
+        mark = Rested(BOT, symbol, "까닭", frozenset())
+        held = Provisional(1.0, FIRST, 1.0)
+        assert tracker.renew(ACCOUNT, mark, held, began.nth) is fresh
+
+
+async def test_a_kept_value_keeps_its_orders(walk: Walk) -> None:
+    """앞의 값을 두면, 그 표지의 뒤에 낸 주문은 다시 쉰 뒤에도 새것이다."""
+    await walk.order("그", "sell", 10.0, False)
+    walk.truth.trade(-13.0, SOLD)
+    await walk.doubt("NAMELESS")
+    await reconcile(walk.at)
+    await walk.order("다른", "sell", 4.0, False)
+    await reconcile(walk.at)
+    walk.fill("다른", 4.0)
+    await walk.report("다른")
+    assert view(walk.at)["quantity"] == walk.truth.quantity == 13.0
+
+
+async def test_the_quantity_stops_at_nothing(walk: Walk) -> None:
+    """보이는 것보다 많이 판 뒤에 산 것의 평단은 그 매수의 값이다."""
+    mark = await rest(walk, -3.0)
+    walk.truth.trade(20.0, FIRST)
+    assert await walk.sell(40.0)
+    assert mark.held.quantity == 0.0
+    walk.at.repeat()
+    await walk.at.desk.give(signal("limit", "buy", 10.0))
+    walk.at.exchange.fill(10.0, 900.0)
+    await walk.at.poll()
+    seen = view(walk.at)
+    assert (seen["quantity"], seen["avg_entry_price"]) == (10.0, 900.0)
 
 
 async def test_another_bot_or_symbol_reads_its_own_book(walk: Walk) -> None:
