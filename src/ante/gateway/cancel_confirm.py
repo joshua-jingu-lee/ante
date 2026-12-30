@@ -26,7 +26,12 @@ CALM_SECONDS, AGAIN_SECONDS = 1.0, 2.0
 ANSWER_SECONDS, PATIENCE_SECONDS = 5.0, 60.0
 UNCONFIRMED = "취소를 보냈으나 확인하지 못함"
 NEEDED = frozenset(
-    {HistoryProof.LOCAL_DATE, HistoryProof.NUMBER_ONCE, HistoryProof.CANCEL_DONE}
+    {
+        HistoryProof.LOCAL_DATE,
+        HistoryProof.NUMBER_ONCE,
+        HistoryProof.CANCEL_DONE,
+        HistoryProof.FILLS_FINAL,
+    }
 )
 "확인을 여는 조건. 모두 선 어댑터에만 묻는다."
 

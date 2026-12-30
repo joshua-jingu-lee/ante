@@ -28,7 +28,8 @@ SENT, OTHERS, PART = "0000000002", "0000000008", "0000000004"
 DONE, WAITING, REFUSED = "완료", "전송", "거부"
 KEPT = "모두 섬"
 DATE, NUMBER, ALIVE, OLD = "날짜", "번호", "취소의 완료", "옛 번호의 취소"
-"여는 조건 셋. 셋째는 글이 둘이라 나누어 어긴다."
+LATE = "체결의 마지막 값"
+"여는 조건 넷. 셋째는 글이 둘이라 나누어 어긴다."
 
 
 def _at(day: int, hour: int, minute: int = 0) -> datetime:
@@ -71,6 +72,8 @@ class Truth:
     app_cancel: bool = False
     early: bool = False
     "증권사가 산 수량이 있는 채로 우리 취소를 완료로 적었다."
+    late: int | None = None
+    "끝난 우리 행의 체결의 칸만 아직 이 값이다."
 
     @property
     def total(self) -> int:
@@ -82,7 +85,12 @@ class Truth:
 
 
 def truths() -> list[Truth]:
-    found = [Truth(0, SIZE, REFUSED, 0)]
+    found = [Truth(0, SIZE, c, 0) for c in (REFUSED, DONE)]
+    found += [
+        Truth(0, filled, c, 0, late=late)
+        for filled, late in ((3, 0), (SIZE, 0), (SIZE, 3), (SIZE, 8))
+        for c in (REFUSED, DONE)
+    ]
     for filled in (0, 3):
         rest = SIZE - filled
         found += [Truth(rest, filled, c, rest) for c in (WAITING, REFUSED)]
@@ -146,6 +154,8 @@ def broken(basis: str, ours: datetime, other: Other | None, truth: Truth) -> set
         found.add(OLD)
     elif truth.early:
         found.add(ALIVE)
+    if truth.late is not None:
+        found.add(LATE)
     return found
 
 
@@ -169,7 +179,8 @@ def book(
     day = business_date(ours, zone)
     sent = business_date(ours + timedelta(minutes=30), zone)
     before = _row(OURS, 0, SIZE, ord_dt=day, prcs_stat_name=WAITING)
-    now = _row(OURS, truth.filled, truth.shown_left, ord_dt=day)
+    filled = truth.filled if truth.late is None else truth.late
+    now = _row(OURS, filled, truth.shown_left, ord_dt=day)
     mine = _cancel(SENT, truth.cancel, sent)
     rows: list[list[dict[str, Any] | None]] = [
         [None, before, now],
@@ -199,7 +210,7 @@ ANSWERED = {"있음": SENT, "없음": "", "원주문과 같음": OURS}
 
 async def walk() -> dict[str, Counter[str]]:
     """세계마다(모두 섬, 하나만 어김) 판정을 센다. 둘을 함께 어긴 칸은 보지 않는다."""
-    tally = {name: Counter[str]() for name in (KEPT, DATE, NUMBER, ALIVE, OLD)}
+    tally = {name: Counter[str]() for name in (KEPT, DATE, NUMBER, ALIVE, OLD, LATE)}
     read: dict[tuple[int, ...], dict[int, list[str]]] = {}
     stories = truths()
     for basis, renewed, name in itertools.product(BASES, RENEWALS, OUR_TIMES):
@@ -214,7 +225,7 @@ async def walk() -> dict[str, Counter[str]]:
                 key = tuple(map(id, rows))
                 if key not in read:
                     read[key] = _verdicts(await answer(rows))
-                for tracked in {0, 3, truth.total}:
+                for tracked in {0, 3, truth.late or 0, truth.total}:
                     if tracked <= truth.total:
                         _judge(count, truth, tracked, read[key][tracked])
     return tally

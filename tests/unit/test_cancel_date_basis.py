@@ -1,13 +1,15 @@
 """여는 조건이 서지 않으면 취소를 확인하지 않는다 (#3965, 스펙 broker-adapter/09).
 
-조건은 셋이다: 날짜의 기준이 현지다, 같은 현지 날짜에 번호가 다시 쓰이지 않는다, 완료된
-취소의 번호에는 산 수량이 없고 앱에서 정정한 옛 번호에 보낸 취소는 완료로 적히지 않는다.
-모두 선 세계와 하나만 어긴 세계의 전수를 나란히 세어 저마다 지키는 것을 보인다. 세계는
-``_cancel_worlds`` 가 만들고 답은 실제 해외 어댑터의 물음이 만든다.
+조건은 넷이다: 날짜의 기준이 현지다, 같은 현지 날짜에 번호가 다시 쓰이지 않는다, 완료된
+취소의 번호에는 산 수량이 없고 앱에서 정정한 옛 번호에 보낸 취소는 완료로 적히지 않는다,
+완료된 취소가 보일 때 원주문의 행의 체결은 마지막 값이다. 모두 선 세계와 하나만 어긴
+세계의 전수를 나란히 세어 저마다 지키는 것을 보인다. 세계는 ``_cancel_worlds`` 가 만들고
+답은 실제 해외 어댑터의 물음이 만든다.
 """
 
 from __future__ import annotations
 
+import itertools
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -18,12 +20,14 @@ from typing import Any
 import pytest
 
 from ante.broker.base import HistoryProof
+from ante.broker.fill_scheduler import FillReconcileScheduler
 from ante.core import clock
 from ante.gateway.cancel_confirm import doubt
 from tests.conftest import ManualClock
 from tests.unit import _cancel_worlds as worlds
 from tests.unit import test_kis_overseas_end as ends
-from tests.unit._confirm_rig import UNSURE, Confirms, confirms, rows
+from tests.unit._budget_overlap_rig import ACCOUNT, BOT
+from tests.unit._confirm_rig import LOT, UNSURE, Confirms, confirms, rows
 from tests.unit.test_cancel_doubt import ORDER, answer
 
 WRONG = ("산 주문", "전량 체결", "체결을 모름", "번호 없이 적힘")
@@ -33,6 +37,7 @@ PROTECTED = {
     worlds.NUMBER: {"산 주문", "전량 체결", "체결을 모름"},
     worlds.ALIVE: {"산 주문"},
     worlds.OLD: {"산 주문", "체결을 모름"},
+    worlds.LATE: {"전량 체결", "체결을 모름"},
 }
 """세계마다 취소로 잘못 적히는 것. 모두 선 세계에는 없고, 받은 번호가 없으면 어디에도
 없다."""
@@ -50,11 +55,12 @@ async def test_each_condition_keeps_what_the_opened_world_never_does() -> None:
     """모두 선 세계의 틀린 칸은 0이다. 하나만 어긴 세계마다 틀린 칸이 있다."""
     tally = await worlds.walk()
     assert {name: count["칸"] for name, count in tally.items()} == {
-        worlds.KEPT: 1_893_780,
-        worlds.DATE: 1_893_780,
-        worlds.NUMBER: 468_936,
+        worlds.KEPT: 1_927_800,
+        worlds.DATE: 1_927_800,
+        worlds.NUMBER: 477_360,
         worlds.ALIVE: 34_020,
         worlds.OLD: 1_088_640,
+        worlds.LATE: 272_160,
     }
     assert tally[worlds.KEPT]["취소로 적힘"] == 840
     seen = {name: {w for w in WRONG if count[w]} for name, count in tally.items()}
@@ -143,10 +149,22 @@ async def test_an_adapter_without_proofs_still_follows_an_order_that_ended(
     assert unknown.ended() == {(order_id, "cancelled"): 1}
 
 
-THREE = frozenset(
-    {HistoryProof.LOCAL_DATE, HistoryProof.NUMBER_ONCE, HistoryProof.CANCEL_DONE}
+FOUR = frozenset(
+    {
+        HistoryProof.LOCAL_DATE,
+        HistoryProof.NUMBER_ONCE,
+        HistoryProof.CANCEL_DONE,
+        HistoryProof.FILLS_FINAL,
+    }
 )
-SUBSETS: list[Any] = [None, frozenset(), *(THREE - {one} for one in THREE), THREE]
+SUBSETS: list[Any] = [
+    None,
+    *(
+        frozenset(some)
+        for size in range(len(FOUR) + 1)
+        for some in itertools.combinations(FOUR, size)
+    ),
+]
 
 
 @pytest.mark.parametrize("paper", [False, True], ids=["live", "paper"])
@@ -162,7 +180,59 @@ async def test_only_a_live_adapter_with_every_proof_is_asked(
         unknown.street.answers = [rows(number)]
         await unknown.cancel(order_id)
         await unknown.settle()
-        whole = proofs == THREE and not paper
+        whole = proofs == FOUR and not paper
         assert len(unknown.street.asked) == whole, proofs
         kind = "cancelled" if whole else "failed"
         assert unknown.ended()[(order_id, kind)] == 1
+
+
+LATE_FILLS = {"일부": (0.0, 4.0), "전량": (8.0, LOT)}
+"끝낼 때 보인 체결과 뒤에 보인 마지막 값."
+
+
+@pytest.mark.parametrize("name", LATE_FILLS)
+@pytest.mark.parametrize("proved", [False, True], ids=["closed", "opened"])
+async def test_a_fill_seen_after_the_cancel_is_still_recorded(
+    unknown: Confirms, name: str, proved: bool
+) -> None:
+    """끝난 행의 체결의 칸만 늦다. 근거가 없으면 취소로 끝내지 않는다.
+
+    근거가 섰다고 하고 열면 취소로 끝나고 예약이 풀린다. 뒤의 폴이 체결을 반영해
+    자금과 포지션은 맞지만 주문의 상태는 취소로 남는다. 그래서 여는 조건이다.
+    """
+    shown, final = LATE_FILLS[name]
+    desk, street = unknown, unknown.street
+    street.history_proofs = FOUR if proved else FOUR - {HistoryProof.FILLS_FINAL}
+    order_id, number = await desk.open()
+    if shown:
+        await desk.stack.fill(number, shown, 100.0)
+        await desk.stack.publisher.catch_up_once()
+    before = desk.reserved(order_id)
+    street.answers = [rows(number, filled_quantity=shown)] * 2
+    await desk.cancel(order_id)
+    await desk.settle()
+    ended = await desk.status(order_id)
+    assert (ended == "cancelled") is proved
+    assert desk.reserved(order_id) == (0.0 if proved else before)
+
+    async def history(**_: Any) -> list[dict[str, Any]]:
+        [row] = rows(number, filled_quantity=final)(street) or []
+        cells = {"price": 100.0, "status": "filled", "exchange": "KRX"}
+        return [{**row, **cells}]
+
+    street.get_order_history = history
+    poller = FillReconcileScheduler(
+        broker=street,
+        order_tracker=desk.tracker,
+        fill_applier=desk.stack.applier,
+        account_id=ACCOUNT,
+    )
+    await poller.catch_up_once()
+    await desk.stack.publisher.catch_up_once()
+    record = await desk.tracker.get(order_id)
+    assert record is not None and record.recorded_filled_qty == final
+    open_ended = "filled" if final == LOT else "partially_filled"
+    assert record.status == ("cancelled" if proved else open_ended)
+    [held] = await desk.stack.positions.get_positions(BOT)
+    assert held.quantity == final
+    assert desk.stack.problems() == []

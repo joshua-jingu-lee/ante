@@ -252,6 +252,7 @@ def test_every_registered_type_answers_as_written(paper: bool) -> None:
         HistoryProof.LOCAL_DATE,
         HistoryProof.NUMBER_ONCE,
         HistoryProof.CANCEL_DONE,
+        HistoryProof.FILLS_FINAL,
     }
     assert BROKER_REGISTRY["kis-overseas"].history_proofs == frozenset()
     for needed in (NEEDED, *(frozenset({one}) for one in HistoryProof)):

@@ -40,6 +40,7 @@ class HistoryProof(Enum):
         "완료된 취소의 번호에는 산 수량이 없고, 앱에서 정정한 옛 번호에 보낸 취소는 "
         "완료로 적히지 않는다"
     )
+    FILLS_FINAL = "완료된 취소가 보일 때 원주문의 행의 체결은 마지막 값이다"
 
 
 def history_proved(
