@@ -287,10 +287,12 @@ def budgets(ctx: click.Context, account_id: str | None) -> CommandResult:
                     data = asdict(budget)
                     if hasattr(budget.last_updated, "isoformat"):
                         data["last_updated"] = budget.last_updated.isoformat()
-                    if lines := held.get(budget.bot_id):
-                        mine = treasury_obj.get_reservations(budget.bot_id)
-                        lines = [line for line in lines if line["order_id"] in mine]
-                    if lines:
+                    if lines := [
+                        line
+                        for line in held.get(budget.bot_id, [])
+                        if line["order_id"]
+                        in treasury_obj.get_reservations(budget.bot_id)
+                    ]:
                         data["untracked_reservations"] = lines
                     items.append(data)
             return {"budgets": items}
