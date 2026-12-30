@@ -327,6 +327,7 @@ class FillDoubt(StrEnum):
     HELD = "체결의 통보가 보류돼 보정하지 않음"
     NAMELESS = "주문번호 없는 체결이 있어 보정하지 않음"
     UNSEEN = "기동 뒤 체결 내역을 다 읽지 못해 보정하지 않음"
+    UNREAD = "체결 내역을 기한 안에 다 읽지 못함"
 
 
 class Doubt(NamedTuple):
@@ -375,6 +376,7 @@ class OrderTracker:
         self._history_since: dict[str, str] = {}
         self._history_whole: set[str] = set()
         self._history_seen: set[str] = set()
+        self._read_until: dict[str, float] = {}
         self._nameless: dict[str, dict[str, frozenset[str]]] = {}
         self._list_cut: set[str] = set()
         self._held: dict[str, dict[str, HeldFill]] = {}
@@ -1219,9 +1221,10 @@ class OrderTracker:
         """따로 물은 그 날의 온전한 이력을 반영했다."""
         self._nameless.get(account_id, {}).pop(day, None)
 
-    def expiry_done(self, account_id: str) -> None:
-        """만료까지 마친 폴. 끊긴 목록의 기억을 지운다."""
+    def expiry_done(self, account_id: str, until: float) -> None:
+        """만료까지 마친 읽은 폴. ``until`` 까지 유효하다(``clock.monotonic``)."""
         self._list_cut.discard(account_id)
+        self._read_until[account_id] = until
 
     async def sell_may_fill(self, account_id: str, bot_id: str, symbol: str) -> bool:
         """그 봇의 그 종목에 더 체결될 수 있는 매도가 있는지. 온전한 이력 뒤면 없다."""
@@ -1261,16 +1264,19 @@ class OrderTracker:
     def doubts(self, account_id: str) -> list[Doubt]:
         """그 계좌에 지금 있는 까닭 모두. 메모리만 읽어 기다림이 없다.
 
-        ``UNSEEN`` 은 끝난 주문이면 묻기 전부터 서고, 온전히 읽기 전이면 주문을 가리지
-        않는다(어느 주문에 체결이 더 올지는 DB만 안다).
+        ``UNSEEN`` 은 끝난 주문이면 묻기 전부터 서고, 읽은 폴의 앞이면 주문을 가리지
+        않는다(어느 주문에 체결이 더 올지는 DB만 안다). ``UNREAD`` 는 그 기한의 뒤다.
         """
         held = [(h.record, h.unfit) for h in self.held_fills(account_id)]
         found = [Doubt(FillDoubt.HELD, r, unfit, (r.symbol,)) for r, unfit in held]
         found += [Doubt(FillDoubt.UNSEEN, r) for r in self.unlooked(account_id)]
         if named := frozenset().union(*self._nameless.get(account_id, {}).values()):
             found.append(Doubt(FillDoubt.NAMELESS, symbols=named))
-        if account_id in self._history_since.keys() - self._history_seen:
+        until = self._read_until.get(account_id)
+        if until is None and account_id in self._history_since:
             found.append(Doubt(FillDoubt.UNSEEN))
+        if until is not None and clock.monotonic() > until:
+            found.append(Doubt(FillDoubt.UNREAD))
         return found
 
     async def orders_by_number(
