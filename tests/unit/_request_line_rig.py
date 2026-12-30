@@ -27,15 +27,20 @@ from ante.rule.strategy_rules import PositionSizeRule
 from tests.conftest import ManualClock
 from tests.unit import _cancel_times
 from tests.unit._halt_lanes import HALTS, OK, Order, _Cell, _Slow
-from tests.unit._stop_limit_rig import LIMIT, NO, TEN, Hands, signal, within
+from tests.unit._stop_limit_rig import LIMIT, NO, SYMBOL, TEN, Hands, signal, within
+from tests.unit.kis_overseas_replies import holding_row
+from tests.unit.kis_overseas_wallet import Wallet
 from tests.unit.test_kis_order_outcome_unknown import _Resp
 
-NONE, POLL, DAY, BALANCE, PRICE, PAGES, MIXED, CROWD = (
-    *("none", "poll", "day", "balance", "price", "pages", "mixed", "crowd"),
+NONE, POLL, DAY, BALANCE, PRICE, PAGES, MIXED, CROWD, READY = (
+    *("none", "poll", "day", "balance", "price", "pages", "mixed", "crowd", "ready"),
 )
-"조회의 종류. ``crowd`` 는 섞인 조회에 다른 봇의 새 주문이 끊이지 않는 창이다."
+"""조회의 종류. ``crowd`` 는 섞인 조회에 다른 봇의 새 주문이 끊이지 않는 창이다.
+``ready`` 는 거기서 그 주문이 매도이고, 모든 매도가 해외의 매도처럼 보유를 묻고 나간다.
+해외 어댑터는 주문을 아직 받지 않아, 실제의 준비만 국내 어댑터의 줄에 함께 세운다."""
+CROWDS = (CROWD, READY)
 READS = (POLL, DAY, BALANCE, PRICE, PAGES)
-LOADS = (NONE, *READS, MIXED, CROWD)
+LOADS = (NONE, *READS, MIXED, *CROWDS)
 LIMITS = (1, 3, 100)
 "어댑터의 창의 한도. 모의와 실전과, 게이트웨이의 한도만 남는 넓은 창이다."
 MANY = {POLL: 1, DAY: 4, BALANCE: 4, PRICE: 8, PAGES: 2}
@@ -77,6 +82,18 @@ class Times:
     "정지가 거둔 주문마다 증권사가 취소를 받은 때."
     passed: list[int] = field(default_factory=list)
     "게이트웨이의 줄과 어댑터의 줄에서 주문 하나의 앞에 끼어든 조회의 최대."
+
+
+def waiting(sleeps: _cancel_times.Sleeps) -> Any:
+    """기한만 있는 기다림을 가상의 시계로 세는 ``asyncio.wait``."""
+
+    async def wait(waited: Any, *, timeout: float | None = None, **given: Any) -> Any:
+        if timeout is None:
+            return await _cancel_times._WAIT(waited, **given)
+        assert not given
+        return await sleeps.wait(waited, timeout=timeout)
+
+    return wait
 
 
 def resolver(desk: Any) -> Callable[[str], Awaitable[float]]:
@@ -132,13 +149,15 @@ class LineCell(_Cell):
         self.lines = Line(), Line()
         self.placed: list[tuple[float, str]] = []
         self.crowd: Any = None
+        self.abroad: Any = None
+        self.prepared = 0
 
     def now(self) -> float:
         return round(clock.monotonic() - self.began, 2)
 
     async def ready(self, limit: int) -> None:
         await self.arrange(None, 0.0)
-        if self.load == CROWD:
+        if self.load in CROWDS:
             self.crowd = self.bots.pop()
             self.seen.done[-1] = 0.0
         desk = self.desk
@@ -147,10 +166,34 @@ class LineCell(_Cell):
         broker._rate_limit_wait = self.lines[1].watched(broker._rate_limit_wait)
         limiter = gateway._get_rate_limiter(desk.account.account_id)
         limiter.acquire = self.lines[0].watched(limiter.acquire)  # type: ignore[method-assign]
+        if self.load == READY:
+            broker.prepare_order = self._abroad(broker)
         price = resolver(desk)
         desk.engine.set_market_price_resolver(price)
         desk.treasury._order_reserve_price_resolver = price
         desk.gateway._cache.set = lambda *_, **__: None  # type: ignore[method-assign]
+
+    def _abroad(self, broker: Any) -> Any:
+        """그 줄에 서는 해외의 준비. 목록에 없는 종목이라 매도가 보유를 묻는다."""
+        held = [holding_row(s, ovrs_excg_cd="NASD") for s in (SYMBOL, "000660")]
+        wallet = Wallet(held, listed=False)
+        abroad: Any = wallet.adapter
+        self.abroad = abroad
+        abroad._rate_limit_wait = broker._rate_limit_wait
+        real = abroad._send_http
+
+        async def slow(*args: Any) -> Any:
+            await self.sleeps.sleep(ANSWER)
+            self.prepared += 1
+            return await real(*args)
+
+        abroad._send_http = slow
+
+        async def prepare(symbol: str, side: str) -> bool:
+            # 매수의 거래소는 목록이 안다고 본다
+            return side == "sell" and await abroad.prepare_order(symbol, side)
+
+        return prepare
 
     def _watch(self) -> None:
         super()._watch()
@@ -197,8 +240,9 @@ class LineCell(_Cell):
             await self._read(kind, number)
 
     async def _buyer(self) -> None:
-        """멈추지 않는 다른 봇이 지정가의 매수를 하나씩 끊이지 않고 낸다."""
-        bot, buying = self.crowd, signal("limit", quantity=CROWD_LOT)
+        """멈추지 않는 다른 봇이 지정가의 주문을 하나씩 끊이지 않고 낸다."""
+        side = "sell" if self.load == READY else "buy"
+        bot, buying = self.crowd, signal("limit", side, quantity=CROWD_LOT)
         buying = replace(buying, symbol="000660")
         while True:
             await bot._publish_signals([buying], run=bot._run)
@@ -206,10 +250,10 @@ class LineCell(_Cell):
 
     def loads(self) -> list[asyncio.Task[None]]:
         kinds = [self.load] if self.load in READS else []
-        if self.load in (MIXED, CROWD):
+        if self.load in (MIXED, *CROWDS):
             kinds = list(READS)
         works = [self._reader(kind) for kind in kinds for _ in range(MANY[kind])]
-        if self.load == CROWD:
+        if self.load in CROWDS:
             works += [self._buyer() for _ in range(2)]
         return [asyncio.ensure_future(work) for work in works]
 
@@ -230,22 +274,19 @@ class LineCell(_Cell):
             for task in [*loads, *([doing] if doing else [])]:
                 task.cancel()
             ends = await asyncio.gather(*loads, return_exceptions=True)
+            if self.abroad is not None and self.abroad._asking is not None:
+                # 제품은 도는 조회를 끊지 않는다
+                self.abroad._asking[1].cancel()
+                await asyncio.gather(self.abroad._asking[1], return_exceptions=True)
+        if self.load == READY:
+            assert self.prepared
         broken = [end for end in ends if not isinstance(end, asyncio.CancelledError)]
         assert broken == []
-
-    async def _wait(
-        self, waited: Any, *, timeout: float | None = None, **given: Any
-    ) -> Any:
-        """기한만 있는 기다림은 가상의 시계로 센다."""
-        if timeout is None:
-            return await _cancel_times._WAIT(waited, **given)
-        assert not given
-        return await self.sleeps.wait(waited, timeout=timeout)
 
     async def drive(self, act: Callable[[], Awaitable[Any]]) -> None:
         kept = [owner._sleep for owner in self.timed]
         real, asyncio.sleep = asyncio.sleep, self.sleeps.sleep  # type: ignore[assignment]
-        asyncio.wait = self._wait  # type: ignore[assignment]
+        asyncio.wait = waiting(self.sleeps)  # type: ignore[assignment]
         for owner in self.timed:
             owner._sleep = self.sleeps.sleep
         try:
@@ -284,7 +325,7 @@ async def halted(path: Path, how: str, shape: str, load: str, limit: int) -> Tim
     with clock.use_clock(manual):
         desk = await hands.boot()
         try:
-            if load == CROWD:
+            if load in CROWDS:
                 orders.append(("L", OK, 1 + max(bot for *_, bot in orders)))
             cell = LineCell(desk, manual, how, orders, load)
             await cell.ready(limit)
@@ -321,7 +362,7 @@ async def stepped(path: Path, first: str, load: str, limit: int) -> Step:
         desk = await hands.boot()
         try:
             await desk.hold()
-            many = 2 if load == CROWD else 1
+            many = 2 if load in CROWDS else 1
             orders: list[Order] = [("L", OK, bot) for bot in range(many)]
             cell = LineCell(desk, manual, "strategy", orders, load)
             await cell.ready(limit)

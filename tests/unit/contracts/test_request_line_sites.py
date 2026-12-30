@@ -18,6 +18,7 @@ from tests.unit.contracts.test_order_type_definitions import (
 )
 
 GATEWAY, KIS, MAIN = "gateway/gateway.py", "broker/kis.py", "main.py"
+OVERSEAS = "broker/kis_overseas.py"
 LIMITER = "gateway/rate_limiter.py"
 ACQUIRE = "await rate_limiter.acquire()"
 MARKED = {
@@ -37,11 +38,16 @@ MARKED = {
         "return cast('float', await gateway.get_current_price("
         "symbol, account_id=account_id))",
     ),
+    (OVERSEAS, "KISOverseasAdapter._read_held"): (
+        "order_place()",
+        "found = await self._balance(code, cb_exempt_timeout=True)",
+    ),
 }
 """표지를 세우는 자리와 그 안에서 하는 일 전부. 안에서 뜬 태스크에 표지가 번지므로 몸도
-잠근다. 앞의 넷은 새 주문과 취소와 정정이고, 뒤의 둘이 주문이 답을
+잠근다. 앞의 넷은 새 주문과 취소와 정정이고, 뒤의 셋이 주문이 답을
 기다리는 조회다. 이 밖의 요청은 조회의 자리에 선다."""
 ASKED = {
+    "APIGateway._prepare_submit": ["prepare_order"],
     "APIGateway._place": ["place_order"],
     "APIGateway.cancel_order": ["cancel_order"],
     "APIGateway._ask_number": ["ask_living_orders"],
@@ -55,8 +61,9 @@ ASKED = {
 ORDERS = {
     *("VTTC0012U", "TTTC0012U", "VTTC0011U", "TTTC0011U"),
     *("VTTC0013U", "TTTC0013U"),
+    *("VTTT1002U", "TTTT1002U", "VTTT1001U", "TTTT1006U"),
 }
-"국내의 새 주문과 취소와 정정의 거래 코드."
+"국내의 새 주문과 취소와 정정, 해외의 새 주문의 거래 코드."
 
 
 def _calls(sources: _Sources, name: str) -> dict[_Site, list[str]]:
@@ -113,6 +120,20 @@ def test_only_the_listed_requests_stand_in_the_place_of_an_order() -> None:
 def test_the_gateway_asks_the_broker_only_what_is_listed() -> None:
     """주문의 길이 새 메서드를 기다리면 그 조회의 자리를 정하기 전에는 붉다."""
     assert asked(_sources()) == ASKED
+
+
+def test_only_a_sell_asks_for_the_holdings_it_waits_for() -> None:
+    """나눠 쓰는 조회의 표지는 먼저 물은 쪽과 상관없다: 묻는 쪽이 모두 매도다."""
+    sources = _sources()
+    asking = (OVERSEAS, "KISOverseasAdapter._find_place")
+    assert _calls(sources, "_ask_held") == {asking: ["self._ask_held()"] * 2}
+    text = sources[OVERSEAS]
+    assert "self._ask_held() if side == 'sell' else ([], None)" in ast.unparse(
+        ast.parse(text)
+    )
+    assert set(_calls(sources, "_read_held")) == {
+        (OVERSEAS, "KISOverseasAdapter._ask_held")
+    }
 
 
 def test_the_broker_orders_are_exactly_the_marked_codes() -> None:

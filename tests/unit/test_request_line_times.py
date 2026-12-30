@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from ante.broker.exceptions import BrokerError
 from ante.broker.kis import KISDomesticAdapter
 from ante.core import clock
 from ante.core.request_line import RequestLine, order_place
@@ -20,7 +21,7 @@ from tests.unit._cancel_times import Sleeps
 from tests.unit._halt_lanes import HALTS
 from tests.unit._kis_wire import adapter
 from tests.unit._request_line_rig import (
-    CROWD,
+    CROWDS,
     LAST_PAGE,
     MIXED,
     STEPS,
@@ -28,8 +29,11 @@ from tests.unit._request_line_rig import (
     halts,
     measure,
     steps,
+    waiting,
 )
 from tests.unit._stop_limit_rig import TEN
+from tests.unit.kis_overseas_replies import holding_row
+from tests.unit.kis_overseas_wallet import Wallet
 
 BEFORE: dict[str, Any] = json.loads(
     (Path(__file__).parents[1] / "fixtures" / "request_line_before.json").read_text(
@@ -40,7 +44,7 @@ EPSILON = 0.02
 "때는 소수 둘째 자리로 적는다."
 TIMED_OUT = "market_buy_quote_unavailable: timeout"
 WAITED = {
-    f"{first}/{load}/1" for first in ("market", "ruled") for load in (MIXED, CROWD)
+    f"{first}/{load}/1" for first in ("market", "ruled") for load in (MIXED, *CROWDS)
 }
 """고치기 전에는 시세를 기다리다 기한을 넘겨 매수가 거부되던 칸 전부. 지금은 시세가 기한
 안에 오고, 규칙의 판정을 그대로 거친다."""
@@ -73,7 +77,7 @@ def test_the_table_before_shows_the_waiting() -> None:
     red = {name for name, cell in BEFORE.items() if max(cell["passed"]) > 1}
     for how in HALTS:
         ours = {name.split("/")[2] for name in red if name.startswith(f"{how}/")}
-        assert ours == {"day", "balance", "price", "pages", MIXED, CROWD}
+        assert ours == {"day", "balance", "price", "pages", MIXED, *CROWDS}
     assert {name for name in BEFORE if name.startswith(STEPS) and name in red}
 
 
@@ -175,6 +179,52 @@ async def test_the_numbers_an_order_waits_for_go_before_the_waiting_reads(
         *["inquire-balance"] * 3,
         "inquire-price",
     ]
+
+
+async def test_the_holdings_a_sell_waits_for_go_before_the_waiting_reads(
+    sleeps: Sleeps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """해외의 매도의 준비가 묻는 보유는 먼저 줄에 선 시세들의 앞에 나간다.
+
+    도는 물음에 합류한 매도가 그 뒤에 새로 묻는 것도 그렇다. 매수는 묻지 않는다.
+    """
+    monkeypatch.setattr(asyncio, "wait", waiting(sleeps))
+    wallet = Wallet([holding_row("NEW", ovrs_excg_cd="NASD")], listed=False)
+    made: Any = wallet.adapter
+    made._rate_limit_wait = type(made)._rate_limit_wait.__get__(made)
+    made._rate_limit_per_window = 1
+    wallet.pages = lambda *_: ({"output1": []}, "D")
+    ends: list[tuple[str, Any]] = []
+    real = made._send_http
+
+    async def slow(*given: Any) -> Any:
+        found = await real(*given)
+        await sleeps.sleep(0.5)
+        return found
+
+    async def preparing(at: float, side: str) -> None:
+        await sleeps.sleep(at)
+        try:
+            ends.append((side, await made.prepare_order("NEW", side)))
+        except BrokerError:
+            ends.append((side, None))
+
+    async def bought() -> None:
+        # 첫 물음이 지나친 뒤에 생긴 보유
+        await sleeps.sleep(1.4)
+        wallet.pages = None
+
+    made._send_http = slow
+    await sleeps.drive(
+        *[made._balance("READ") for _ in range(5)],
+        preparing(0.25, "buy"),
+        preparing(0.25, "sell"),
+        preparing(1.25, "sell"),
+        bought(),
+    )
+    asked = [given["OVRS_EXCG_CD"] for _, given in wallet.asked]
+    assert asked == ["READ", "NASD", "NASD", *["READ"] * 4]
+    assert ends == [("buy", None), ("sell", None), ("sell", True)]
 
 
 async def test_a_long_list_stays_whole_while_orders_come_between_its_pages(
