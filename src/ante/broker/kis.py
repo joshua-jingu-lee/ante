@@ -879,16 +879,6 @@ class KISBaseAdapter(BrokerAdapter):
             self._circuit_breaker.check()
         return False
 
-    @contextmanager
-    def _before_sending(self, passed: bool) -> Iterator[None]:
-        """열린 차단기를 지나간 요청의 보내기 전의 실패를 주문의 길의 실패로 적는다."""
-        try:
-            yield
-        except Exception:
-            if passed:
-                self._circuit_breaker.record_order_failure()
-            raise
-
     async def _request_with_cont(
         self,
         method: str,
@@ -904,22 +894,23 @@ class KISBaseAdapter(BrokerAdapter):
         """API 요청 공통 래퍼. ``past_breaker``면 차단기를 보지도 실패를 적지도 않음."""
         call = stop_limit or _StopLimitCall()
         passed = self._check_breaker(call)
-        with self._before_sending(passed):
-            await self._ensure_authenticated()
+        first = call.retries_used
 
         max_retries = self._get_max_retries(url, tr_id)
         timeout = self._timeout_order if tr_id in _ORDER_TR_IDS else self._timeout_query
         last_error: Exception | None = None
 
-        for attempt in range(call.retries_used, max_retries + 1):
+        for attempt in range(first, max_retries + 1):
             call.retries_used = attempt
-            with self._before_sending(passed):
-                await self._rate_limit_wait()
-            headers = self._get_headers(tr_id)
-            if cont_header:
-                headers["tr_cont"] = cont_header
+            sending = False
             try:
-                call.in_doubt = True
+                if attempt == first:
+                    await self._ensure_authenticated()
+                await self._rate_limit_wait()
+                headers = self._get_headers(tr_id)
+                if cont_header:
+                    headers["tr_cont"] = cont_header
+                sending = call.in_doubt = True
                 result = await self._send_http(
                     method, url, headers, params, json_data, timeout
                 )
@@ -929,6 +920,10 @@ class KISBaseAdapter(BrokerAdapter):
                     self._circuit_breaker.forget_order_failure()
                 return result
             except Exception as e:
+                if not sending:
+                    if passed:
+                        self._circuit_breaker.record_order_failure()
+                    raise
                 doubtful = _order_outcome_unknown(e, tr_id)
                 call.in_doubt = doubtful or not isinstance(e, APIError)
                 if passed and call.in_doubt:
@@ -942,16 +937,16 @@ class KISBaseAdapter(BrokerAdapter):
                 if not again and not unknown:
                     raise
                 last_error = KISErrorClassifier.to_api_error(e, timeout)
-                if (
+                counted = (
                     record_failure
                     and not call.past_breaker
                     and (unknown or not getattr(e, _ANSWERED_ATTR, False))
                     and not (cb_exempt_timeout and isinstance(e, TimeoutError))
-                ):
-                    if not passed:
-                        self._circuit_breaker.record_failure()
-                    if tr_id in _ORDER_TR_IDS:
-                        self._circuit_breaker.record_order_failure()
+                )
+                if counted and not passed:
+                    self._circuit_breaker.record_failure()
+                if counted and tr_id in _ORDER_TR_IDS:
+                    self._circuit_breaker.record_order_failure()
                 if unknown:
                     cause = str(last_error) or type(e).__name__
                     raise APIError(

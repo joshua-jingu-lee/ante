@@ -27,6 +27,13 @@ def refused(code: Any, status: int = 200, rt_cd: Any = "1") -> Outcome:
     )
 
 
+def trip(breaker: Any) -> None:
+    """주문의 길의 실패로 차단기를 연다. 그 때를 적지 않던 소스에서도 돈다."""
+    while breaker._state != "open":
+        breaker.record_failure()
+    getattr(breaker, "record_order_failure", lambda: None)()
+
+
 class Wire:
     """전송마다 본문을 적고 각본의 다음 답을 준다. 마지막 답은 되풀이한다."""
 

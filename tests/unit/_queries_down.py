@@ -50,7 +50,7 @@ BUYS = (0.0, 10.0, 59.0, 61.0, 70.0)
 async def touched(
     folder: Path, cell: str, later: Callable[[Revised], Any] | None = None
 ) -> dict[str, Any]:
-    """손이 증권사에 닿은 수와, 매수마다 증권사에 닿았는지와, 그 뒤의 차단기."""
+    """손과 매수가 증권사에 닿았는지와, 증권사의 장부(종목, 방향, 열렸는지)와 차단기."""
     act, answer = cell.split(" / ")
     hands = Hands(folder / f"{CELLS.index(cell)}.db")
     with clock.use_clock(hands.clock):
@@ -73,8 +73,13 @@ async def touched(
             if later is not None:
                 await later(at)
             breaker = desk.broker.circuit_breaker
+            book = [
+                [o.row["pdno"], o.row["sll_buy_dvsn_cd"], o.open]
+                for o in exchange.orders.values()
+            ]
             return {
                 "reached": reached,
+                "book": book,
                 "bought": bought,
                 "breaker": [str(breaker._state), breaker.failure_count],
             }

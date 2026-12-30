@@ -23,6 +23,7 @@ from ante.broker.exceptions import ORDER_OUTCOME_UNKNOWN, APIError, BrokerError
 from ante.broker.kis import _reset_token_cache
 from ante.broker.kis_response import KISOverseasPlace
 from ante.core import clock
+from tests.conftest import ManualClock
 from tests.unit._breaker_matrix import AnyWire
 from tests.unit._kis_wire import ACCEPTED as NUMBERED
 from tests.unit.kis_overseas_adapter_kit import (
@@ -370,9 +371,56 @@ async def test_a_failure_before_sending_is_a_refusal() -> None:
         for _ in range(5):
             made.circuit_breaker.record_failure()
         with pytest.raises(BrokerError) as opened:
-            await made.place_order("AAPL", "sell", 1, "limit", 1.5)
+            await made.place_order("AAPL", "buy", 1, "limit", 1.5)
         assert getattr(opened.value, "error_code", "") != ORDER_OUTCOME_UNKNOWN
         assert wire.sent == []
+
+
+@pytest.mark.parametrize("is_paper", [False, True], ids=["live", "paper"])
+async def test_a_failing_preparation_keeps_no_sell_in(
+    is_paper: bool, manual_clock: ManualClock
+) -> None:
+    """준비의 보유의 조회만 실패해 열린 차단기는 매수를 막고 매도를 지나가게 한다.
+
+    지나간 매도가 답을 받지 못하거나 매수가 방금 실패했으면 회복의 시간까지 매도도
+    막는다.
+    """
+    host = PAPER if is_paper else LIVE
+    for lost in ("", "sell", "buy"):
+        made, wire = _desk(is_paper=is_paper)
+        breaker = made.circuit_breaker
+        for side in SIDES:
+            await made.prepare_order("AAPL", side)
+        if lost == "buy":
+            wire.replies[f"{host}{ORDER_PATH}"] = Reply(error=TimeoutError())
+            assert await _order_end(made, wire, "buy") == (1, True)
+            wire.replies[f"{host}{ORDER_PATH}"] = Reply.of(SENT)
+        held = wire.replies[f"{host}{BALANCE_PATH}"]
+        wire.replies[f"{host}{BALANCE_PATH}"] = Reply(status=500)
+        while breaker._state != "open":
+            with pytest.raises(BrokerError, match="찾지 못했습니다"):
+                await made.prepare_order("NOSUCH", "sell")
+        wire.replies[f"{host}{BALANCE_PATH}"] = held
+        assert await _order_end(made, wire, "buy") == (0, True), lost
+        if lost == "sell":
+            wire.replies[f"{host}{ORDER_PATH}"] = Reply(error=TimeoutError())
+            assert await _order_end(made, wire, "sell") == (1, True)
+            wire.replies[f"{host}{ORDER_PATH}"] = Reply.of(SENT)
+        kept = lost != ""
+        assert await _order_end(made, wire, "sell") == (int(not kept), kept), lost
+        assert breaker._state == "open"
+        manual_clock.advance(60.0)
+        assert await _order_end(made, wire, "sell") == (1, False), lost
+
+
+async def _order_end(made: Any, wire: Any, side: str) -> tuple[int, bool]:
+    """그 주문이 나간 수와 실패했는지."""
+    before = len(_orders(wire))
+    try:
+        await made.place_order("AAPL", side, 1, "limit", 1.5)
+    except BrokerError:
+        return len(_orders(wire)) - before, True
+    return len(_orders(wire)) - before, False
 
 
 async def test_an_unforeseen_error_after_sending_is_not_a_refusal() -> None:

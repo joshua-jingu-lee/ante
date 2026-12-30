@@ -39,6 +39,7 @@ from ante.eventbus.events import (
 )
 from tests.conftest import ManualClock
 from tests.unit._async_test_utils import hooks_done
+from tests.unit._kis_wire import trip
 from tests.unit._readiness_gate_helpers import not_ready_registry
 from tests.unit._rule_verdict_rig import (
     STRATEGY,
@@ -419,9 +420,7 @@ async def _deleted(made: Ends) -> None:
 
 
 async def _tripped(made: Ends) -> None:
-    breaker = made.desk.broker.circuit_breaker
-    while breaker._state is not CircuitState.OPEN:
-        breaker.record_failure()
+    trip(made.desk.broker.circuit_breaker)
 
 
 async def _missing(made: Ends) -> None:

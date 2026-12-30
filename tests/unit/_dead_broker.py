@@ -19,6 +19,7 @@ from pathlib import Path
 from tests.unit._halt_lanes import (
     CLOSED,
     CUT,
+    HALF,
     LOST,
     OK,
     REFUSED,
@@ -35,6 +36,8 @@ ORDERS: dict[str, list[Order]] = {
     "두 봇, 성공": [("L", OK, 0)] * 3 + [("L", OK, 1)] * 3,
     "섞임, 성공": [("S", OK, 0), ("L", OK, 0)] * 3,
     "하나 거부": [("L", REFUSED, 0), ("L", OK, 0)],
+    "여섯 거부": [("L", REFUSED, 0)] * 6,
+    "다섯, 답 없음": [("L", SILENT, 0)] * 5,
     "서른, 답 없음": [("L", SILENT, 0)] * 30,
     "서른, 세지 않는 끊김": [("L", LOST, 0)] * 30,
     "다섯, 끊김": [("L", CUT, 0)] * 5,
@@ -44,16 +47,44 @@ ORDERS: dict[str, list[Order]] = {
 }
 ALIVE = tuple(name for name in ORDERS if name.endswith("성공"))
 STATES = (0.0, 40.0, CLOSED)
-CELLS = [
-    f"{how} | {breaker} | {orders}"
-    for how, breaker, orders in product(WAYS, STATES, ORDERS)
-]
+WAIT = 10.0
+"답 없는 요청 하나의 기다림."
+AGES = (0.0, 20.0, 31.0, 35.0, 38.0, 42.0, 45.0, 48.0, 49.5, 52.0, 55.0, 58.0, 59.5)
+"정지할 때의 차단기의 나이. 회복이 정지의 도중에 오는 때를 촘촘히 본다."
+STUCK = (
+    "하나 거부",
+    "여섯 거부",
+    "다섯, 답 없음",
+    "서른, 답 없음",
+    "서른, 세지 않는 끊김",
+    "두 봇, 답 없음",
+    "섞임, 답 없음",
+)
+SHIFTED = sorted({age + late for age in AGES for late in (0.0, WAIT)})
+"고치기 전에는 저마다의 나이와, 요청 하나의 기다림만큼 늦게 시작한 나이를 잰다."
+
+
+def named(how: str, breaker: float | None, orders: str) -> str:
+    return f"{how} | {'닫힘' if breaker is None else f'{breaker:g}'} | {orders}"
+
+
+CELLS = list(
+    dict.fromkeys(
+        named(*cell)
+        for cell in (
+            *product(WAYS, STATES, ORDERS),
+            *product(WAYS, SHIFTED, STUCK),
+        )
+    )
+)
 
 
 async def measured(folder: Path, cell: str) -> Seen:
     how, breaker, orders = cell.split(" | ")
     path = folder / f"{CELLS.index(cell)}.db"
-    state = None if breaker == "None" else float(breaker)
+    state: float | str | None = CLOSED
+    if breaker != "닫힘":
+        state = HALF if float(breaker) >= 60.0 else float(breaker)
     try:
         return await halted(path, how, ORDERS[orders], breaker=state)
     finally:
@@ -66,7 +97,7 @@ async def _write(target: Path) -> None:
     with tempfile.TemporaryDirectory() as made:
         for cell in CELLS:
             seen = await measured(Path(made), cell)
-            row = [seen.ended, len(seen.sent), seen.first, seen.done]
+            row = [seen.ended, len(seen.sent), seen.overran, seen.done]
             text = json.dumps(row, separators=(",", ":"))
             rows.append(f"{json.dumps(cell, ensure_ascii=False)}: {text}")
     target.write_text("{\n" + ",\n".join(rows) + "\n}\n", encoding="utf-8")

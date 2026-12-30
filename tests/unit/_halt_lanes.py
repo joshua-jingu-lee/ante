@@ -30,7 +30,7 @@ from ante.gateway.rate_limiter import RateLimitConfig
 from ante.strategy import StrategyContext
 from tests.conftest import ManualClock
 from tests.unit._cancel_times import Sleeps
-from tests.unit._kis_wire import refused
+from tests.unit._kis_wire import refused, trip
 from tests.unit._leftover_rig import leftovers
 from tests.unit._stop_limit_rig import (
     ACCOUNT,
@@ -103,6 +103,8 @@ class Seen:
     "끝난 뒤 남은 줄의 태스크."
     sent: list[float] = field(default_factory=list)
     "증권사가 취소의 요청을 받은 때."
+    overran: int = 0
+    "기한을 넘겨 뒤에서 이어진 정리의 단계의 수."
 
 
 async def _bots(desk: Desk, count: int) -> tuple[list[Any], list[Script]]:
@@ -156,11 +158,13 @@ async def halted(
     horizon: float = HORIZON,
     shut_at: float | None = None,
     again_at: float | None = None,
+    by_orders: bool = False,
 ) -> Seen:
     """주문들을 걸고 그 길로 거둔 뒤 ``horizon`` 까지 본다.
 
     ``shut_at`` 을 주면 그때 서버를 끄고 끝난 때까지만 본다. ``again_at`` 을 주면
-    전략이 그때 열린 주문의 취소를 다시 낸다.
+    전략이 그때 열린 주문의 취소를 다시 낸다. ``by_orders`` 면 차단기를 조회가 아니라
+    주문의 길의 실패로 연다.
     """
     hands = Hands(path)
     manual = hands.clock = ManualClock(TEN)
@@ -168,7 +172,7 @@ async def halted(
         desk = await hands.boot()
         try:
             cell = _Cell(desk, manual, how, orders)
-            await cell.arrange(breaker, back)
+            await cell.arrange(breaker, back, by_orders)
             return await cell.run(horizon, shut_at, again_at)
         finally:
             await within(desk.shut())
@@ -184,7 +188,9 @@ class _Cell:
         self.seen.told = [[] for _ in orders]
         self.retried: set[str] = set()
 
-    async def arrange(self, breaker: float | str | None, back: float) -> None:
+    async def arrange(
+        self, breaker: float | str | None, back: float, by_orders: bool
+    ) -> None:
         desk, orders = self.desk, self.orders
         self.bots, self.scripts = await _bots(desk, 1 + max(bot for *_, bot in orders))
         self.ids = ids = await desk.give(
@@ -206,6 +212,8 @@ class _Cell:
         if breaker is not CLOSED:
             while broken._state != "open":
                 broken.record_failure()
+            if by_orders:
+                trip(broken)
             self.manual.advance(60.0 if breaker == HALF else float(breaker))
             assert (broken.state == "half_open") is (breaker == HALF)
         transition = broken._transition
@@ -240,8 +248,19 @@ class _Cell:
         self.works._sweep = counted  # type: ignore[method-assign]
         self.timed = [self.works, manager]
         self.timed += [*manager._executors.values(), *manager._supervisors.values()]
+        for executor in manager._executors.values():
+            self._count_overruns(executor)
         for connection in (desk.db._writer, desk.db._reader):
             self.sleeps.count(connection)
+
+    def _count_overruns(self, executor: Any) -> None:
+        keep = executor._keep
+
+        def counted(task: Any) -> None:
+            self.seen.overran += 1
+            keep(task)
+
+        executor._keep = counted
 
     def _watch(self) -> None:
         exchange, bus = self.desk.exchange, self.desk.bus
