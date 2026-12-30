@@ -134,7 +134,7 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 | 체결을 반영하지 못하고 있음 — 직접 확인 필요 (보류가 세 폴 이어서. 이어지는 동안 6시간마다 다시) | broker (UnfitFills) | ERROR | trade |
 | 보류한 체결의 회복 (알린 보류가 풀렸을 때 한 번) | broker (UnfitFills) | INFO | trade |
 | 값이 빠진 체결을 반영함 — 직접 확인 필요 (주문마다 한 번) | broker (UnfitFills) | ERROR | trade |
-| 체결 내역을 읽지 못함 — 직접 확인 필요 (해석 오류가 세 번 이어서. 이어지는 동안 6시간마다 다시) | broker (UnfitFills) | ERROR | broker |
+| 체결 내역을 읽지 못함 — 직접 확인 필요 (폴의 실패가 세 번 이어서. 이어지는 동안 6시간마다 다시) | broker (UnfitFills) | ERROR | broker |
 | 체결 내역의 읽기 회복 (알린 뒤 처음 읽혔을 때 한 번) | broker (UnfitFills) | INFO | broker |
 | 서킷 브레이커 차단 (닫힌 차단기가 열릴 때. 다시 열리는 동안 6시간마다 다시) | broker (CircuitBreaker) | ERROR | broker |
 | 증권사의 목록 조회가 끝까지 오지 않음 — 직접 확인 필요 (같은 조회가 세 번 이어서, 기동 카치업이면 한 번에. 이어지는 동안 6시간마다 다시) | broker (UnfinishedLists) | ERROR | broker |
