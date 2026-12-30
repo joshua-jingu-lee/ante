@@ -460,6 +460,20 @@ async def test_a_reservation_left_behind_is_freed_later(
     ]
 
 
+async def test_a_stop_during_the_submit_is_not_a_turn_to_free(rig: StopRig) -> None:
+    """제출의 처리가 끝나기 앞에 지나간 정지는 풀 차례로 치지 않는다(#3945).
+
+    그 뒤 추적 기록을 만들지 못한 매수는 끝낸 뒤의 만료의 회수에도 남고, 다시 실행한
+    뒤의 정지가 푼다."""
+    order_id = await _untracked(rig)
+    await rig.tracker.submissions.end([order_id], "2026-12-29T01:00:00")
+    await rig.treasury._release_expired_reservations()
+    await rig.settled({order_id: RESERVED})
+    await rig.start()
+    await rig.stop()
+    await rig.settled({})
+
+
 @pytest.mark.parametrize("freed_by", ["stop", "shutdown", "delete"])
 async def test_freeing_does_not_ask_the_broker_about_an_untracked_order(
     rig: StopRig, freed_by: str

@@ -37,6 +37,7 @@ from tests.unit._unanswered_rig import DAY, OTHER, TITLE, World, world
 
 BEFORE = Path(__file__).resolve().parents[1] / "fixtures/reservation_table_before.json"
 HELD = "이 주문의 예약은 끝이 정해질 때까지 묶입니다."
+AT_LEAST = "이 주문의 예약은 적어도 끝이 정해질 때까지 묶입니다."
 MONEY = ("reserved", "budget", "idle")
 ALREADY_HELD = {"추적의 실패", DEAD}
 "고치기 전에도 끝낸 뒤까지 예약이 남던 제출의 끝."
@@ -249,7 +250,20 @@ async def test_the_notices_of_an_unknown_buy_say_that_its_reservation_is_held(
     at.hands.clock.advance(6 * 3600.0)
     await at.poll()
     first, again = [n for n in at.told if n.title == TITLE]
-    assert HELD in first.message and HELD in again.message
+    assert HELD in first.message and AT_LEAST in again.message
+
+
+@pytest.mark.parametrize("ending", [UNTRACKED, DEAD])
+async def test_the_notice_does_not_promise_a_release_at_the_end(
+    at: World, ending: str
+) -> None:
+    """실패의 통보 없이 모르게 된 매수의 예약은 끝난 뒤에도 남는다."""
+    await buy(at, "limit", ending, "체결 0")
+    at.told.clear()
+    at.hands.clock.advance(6 * 3600.0)
+    await at.poll()
+    [notice] = [n for n in at.told if n.title == TITLE]
+    assert AT_LEAST in notice.message and HELD not in notice.message
 
 
 async def test_the_notice_of_an_unknown_sell_does_not(at: World) -> None:
@@ -257,4 +271,4 @@ async def test_the_notice_of_an_unknown_sell_does_not(at: World) -> None:
     at.told.clear()
     at.exchange.refusals = [TimeoutError]
     await at.desk.give(signal("limit", "sell"))
-    assert at.told and all(HELD not in n.message for n in at.told)
+    assert at.told and all("예약" not in n.message for n in at.told)

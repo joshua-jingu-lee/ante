@@ -232,7 +232,7 @@ class UnansweredOrders:
         if kind is NoticeKind.LEFT:
             title, end = "주문 접수 여부 미상", why or end
             if not why and orders[0].side == "buy":
-                end = f"이 주문의 예약은 끝이 정해질 때까지 묶입니다. {end}"
+                end = f"이 주문의 예약은 적어도 끝이 정해질 때까지 묶입니다. {end}"
         elif kind is NoticeKind.NOT_FOUND:
             title = "접수 여부를 모르던 주문을 내역에서 찾지 못해 끝냄"
             sure = not (why or rows or orders[0].broker_order_id)
