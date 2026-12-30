@@ -307,8 +307,7 @@ class FillReconcileScheduler:
         finally:
             if not cancel_requested():
                 await self._unfit.tell()
-                if self._history_read:
-                    await self._ask_unanswered_day()
+                await self._ask_unanswered_day()
 
     async def _ask_unanswered_day(self) -> None:
         """지난 날의 접수 여부를 모르는 주문이 있는 하루를 따로 물어 끝낸다."""
@@ -317,11 +316,10 @@ class FillReconcileScheduler:
                 return
             answer = None
             zone = self._tracker.day_zone(self._account_id)
-            with self._logging_watch_failure(
-                "접수 여부를 모르는 주문의 날의 조회 실패"
-            ):
-                with uncounted(), unrecorded():
-                    answer = await self._ask(day, day, zone, apart=True)
+            if self._history_read:
+                with self._logging_watch_failure("모르는 주문의 날의 조회 실패"):
+                    with uncounted(), unrecorded():
+                        answer = await self._ask(day, day, zone, apart=True)
             await self._unanswered.settle(day, answer)
 
     async def _poll(self) -> int:

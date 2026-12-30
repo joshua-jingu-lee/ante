@@ -36,6 +36,11 @@ _UNSURE = (
     "예산에 반영하지 않았습니다. 증권사 앱에서 확인하세요."
 )
 
+_UNREAD = (
+    "앞서 끝낸 주문인데, 마지막으로 확인할 그 날의 체결 내역을 다시 읽지 못하고 "
+    "있습니다. 읽을 때까지 다시 묻습니다. 증권사 앱에서 체결을 확인하세요."
+)
+
 
 def _original(row: SeenRow) -> str:
     """견주는 꼴의 원주문번호."""
@@ -162,6 +167,9 @@ class UnansweredOrders:
                 told |= dict.fromkeys(ids, (notice, left))
             elif waiting := [here[i] for i in ids if i in unknown]:
                 await self._told(("가름", *ids), self._notice(kind, waiting, left))
+        for order_id in () if whole else last:
+            notice = self._notice(NoticeKind.LEFT, [here[order_id]], why=_UNREAD)
+            await self._told((order_id,), notice)
         for order_id in unsure if whole else ():
             left = vague.get(order_id, [])
             notice = self._notice(NoticeKind.UNCLEAR, [here[order_id]], left, _UNSURE)
@@ -173,7 +181,7 @@ class UnansweredOrders:
             else:
                 self._found |= {(row.key, day) for row in seen}
                 self._found |= {(order_id, "")} & pairs
-        dropped = last if whole else last - unsure
+        dropped = last if whole else set[str]()
         ended = unknown & (told.keys() | {i for i, _ in self._found})
         await store.end(ended, clock.now(UTC).isoformat(), dropped)
 
@@ -200,7 +208,7 @@ class UnansweredOrders:
             "반영하지 않았습니다. 증권사 앱에서 확인하세요."
         )
         if kind is NoticeKind.LEFT:
-            title = "주문 접수 여부 미상"
+            title, end = "주문 접수 여부 미상", why or end
         elif kind is NoticeKind.NOT_FOUND:
             title = "접수 여부를 모르던 주문을 내역에서 찾지 못해 끝냄"
             sure = not (why or rows or orders[0].broker_order_id)

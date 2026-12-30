@@ -227,7 +227,8 @@ def left_writes(sources: dict[str, str]) -> list[tuple[str, str]]:
                 text = ast.unparse(node)
             elif isinstance(node, ast.Attribute | ast.Subscript):
                 text = "" if isinstance(node.ctx, ast.Load) else ast.unparse(node)
-            ours = path == SUBMISSIONS or "submissions" in text
+            named = ("submissions", "store")
+            ours = path == SUBMISSIONS or any(name in text for name in named)
             if ours and re.match(r"\S*\._left\b", text):
                 found.append((owner, text))
     return found
@@ -322,6 +323,7 @@ def test_an_order_is_marked_told_in_one_place_after_the_publish() -> None:
     [
         "t.submissions._left.update(x)",
         "t.submissions._left.clear()",
+        "store = t.submissions; store._left.update(x)",
         "t.submissions._left.setdefault('o', x)",
         "del t.submissions._left['o']",
         "t.submissions._left |= x",

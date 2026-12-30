@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import AsyncIterator, Callable
+from dataclasses import replace
 from itertools import product
 from pathlib import Path
 from typing import Any
@@ -16,8 +17,17 @@ import pytest
 from ante.core import clock
 from ante.eventbus.events import NotificationEvent
 from ante.trade.order_tracker import FillDoubt
-from tests.unit._stop_limit_rig import ACCOUNT, Hands
-from tests.unit._unanswered_rig import DAY, GONE, ORDERS, OTHER, World, lose, world
+from tests.unit._stop_limit_rig import ACCOUNT, BOT, KST, Hands, signal, within
+from tests.unit._unanswered_rig import (
+    DAY,
+    GONE,
+    ORDERS,
+    OTHER,
+    TITLE,
+    World,
+    lose,
+    world,
+)
 from tests.unit._unanswered_table import _stray
 
 FOUND = "찾지 못해 끝낸 주문의 체결이 나타남 — 직접 확인 필요"
@@ -221,6 +231,58 @@ async def test_an_ended_order_does_not_vanish_quietly(at: World, shown: str) -> 
     assert left(at) == {}
 
 
+UNREAD: dict[str, tuple[bool, str]] = {
+    "그 날의 물음이 실패": (False, "broken"),
+    "그 날의 목록이 끊김": (False, "cut"),
+    "본 조회가 실패": (True, "broken"),
+    "본 조회가 끊김": (True, "cut"),
+}
+"본 조회인지와 고장 난 꼴."
+
+
+@pytest.mark.parametrize("event", ["그대로", "봇을 지움", "다시 띄움"])
+@pytest.mark.parametrize("shape", UNREAD)
+@pytest.mark.parametrize("paired", [False, True], ids=["못 찾음", "짝을 알림"])
+async def test_a_row_that_stays_is_told_every_six_hours(
+    at: World, paired: bool, shape: str, event: str
+) -> None:
+    """마지막 물음이 이어서 읽히지 않는 동안. 폴의 수마다 남은 행의 알림을 본다."""
+    of_today, how = UNREAD[shape]
+    await lose(at, *BUY, 10.0)
+    at.exchange.hidden = set() if paired else {at.number}
+    await _day(at)
+    at.exchange.close()
+    at.hands.clock.advance(DAY)
+    if of_today:
+        await at.desk.give(replace(signal("limit"), symbol=OTHER))
+    broken = clock.now(KST).strftime("%Y%m%d") if of_today else at.sent_on
+    getattr(at.exchange, how).add(broken)
+    if event == "봇을 지움":
+        assert at.desk.manager is not None
+        await within(at.desk.manager.remove_bot(BOT))
+    elif event == "다시 띄움":
+        await at.reboot()
+    at.told.clear()
+    heard = []
+    for polls in range(1, 14):
+        await at.poll()
+        heard += [n for n in at.told if at.order_id in n.message]
+        at.told.clear()
+        assert left(at) == {at.order_id: True}
+        assert len(heard) == 1 + (polls - 1) // 6, (polls, "남았는데 조용하다")
+        at.hands.clock.advance(DAY / 24)
+    for notice in heard:
+        assert (notice.level, notice.title) == ("error", TITLE)
+        assert "내역을 다시 읽지 못하고 있습니다" in notice.message
+        assert "bot remove" not in notice.message
+    getattr(at.exchange, how).clear()
+    at.exchange.hidden = set()
+    await at.poll()
+    known = paired and event != "다시 띄움"
+    assert [n.title for n in ends(at)] == ([] if known else [FOUND])
+    assert left(at) == {}
+
+
 async def test_the_last_word_is_not_lost_when_its_publish_fails(at: World) -> None:
     await lose(at, *BUY, 10.0)
     at.exchange.hidden = {at.number}
@@ -267,17 +329,25 @@ async def test_after_a_restart_the_doubt_waits_for_its_day_to_be_asked(
     assert at.exchange.asked[1:] == [(days[1], days[1])]
 
 
-async def test_a_refunded_order_still_contends_for_the_row(at: World) -> None:
-    """끝낸 주문도 다툼의 상대다. 남은 주문의 체결로 단정하지 않는다."""
+@pytest.mark.parametrize("when", ["앞의 폴", "그 폴"])
+async def test_a_refunded_order_still_contends_for_the_row(
+    at: World, when: str
+) -> None:
+    """끝낸 주문도 다툼의 상대다. 바로 그 폴에 끝냈어도 남은 주문의 것이 아니다."""
     made = await twins(at, "buy", True, "10")
     tracker: Any = at.desk.tracker
 
     async def refunded(bot_id: str) -> bool:
         return bot_id == "bot-x"
 
+    if when == "그 폴":
+        at.hands.clock.advance(DAY)
     tracker._refunded = refunded
     await at.poll()
-    assert [made[1] in n.message for n in ends(at)] == [True]
-    await _day(at)
-    titles = {n.title for n in ends(at) if made[0] in n.message}
+    first = ends(at)
+    assert [n.title for n in first if made[1] in n.message][0] == GONE
+    if when == "앞의 폴":
+        await _day(at)
+        first = ends(at)
+    titles = {n.title for n in first if made[0] in n.message}
     assert titles == {UNCLEAR}
