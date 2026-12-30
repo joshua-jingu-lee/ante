@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from itertools import product
 from typing import Any
 
 import aiohttp
@@ -19,10 +20,18 @@ from multidict import CIMultiDict, CIMultiDictProxy
 import ante.broker.kis as kis_module
 from ante.broker.exceptions import APIError
 from ante.broker.kis import KISDomesticAdapter
+from tests.unit.kis_overseas_adapter_kit import (
+    LIVE,
+    ORDER_PATH,
+    PAPER,
+    master_replies,
+    overseas,
+)
+from tests.unit.kis_overseas_master import masters
+from tests.unit.kis_overseas_wire import Reply
 
 UNKNOWN = "order_outcome_unknown"
 NEW_ORDER_TRS = ("VTTC0012U", "TTTC0012U", "VTTC0011U", "TTTC0011U")
-OVERSEAS_ORDER_TRS = ("TTTT1002U", "TTTT1006U", "VTTT1002U", "VTTT1001U")
 CANCEL_TR = "VTTC0013U"
 QUERY_TR = "FHKST01010100"
 URL = "https://example.invalid/uapi/domestic-stock/v1/trading/order-cash"
@@ -450,10 +459,23 @@ async def test_new_order_tr_set_matches_place_order() -> None:
             adapter, session = _make([_status(200, _SUCCESS)], is_paper=is_paper)
             await adapter.place_order("005930", side, 1)
             chosen.update(session.sent_tr_ids)
+    overseas_chosen = set()
+    for is_paper, side in product((True, False), ("buy", "sell")):
+        host = PAPER if is_paper else LIVE
+        placed = Reply.of({"rt_cd": "0", "output": {"ODNO": "1"}})
+        seas, wire = overseas(
+            {**master_replies(masters()), f"{host}{ORDER_PATH}": placed},
+            is_paper=is_paper,
+        )
+        await seas.prepare_order("AAPL", side)
+        await seas.place_order("AAPL", side, 1, "limit", 1.0)
+        overseas_chosen.add(wire.calls[-1][2]["headers"]["tr_id"])
 
     new_order_trs = kis_module._NEW_ORDER_TR_IDS
     assert chosen == set(NEW_ORDER_TRS)
-    assert new_order_trs == chosen | set(OVERSEAS_ORDER_TRS)
+    assert len(overseas_chosen) == 4
+    assert overseas_chosen == kis_module._OVERSEAS_NEW_ORDER_TR_IDS
+    assert new_order_trs == chosen | overseas_chosen
     assert new_order_trs < kis_module._ORDER_TR_IDS
     assert "VTTC0013U" not in new_order_trs
     assert "TTTC0013U" not in new_order_trs

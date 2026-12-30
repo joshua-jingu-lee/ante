@@ -349,16 +349,20 @@ ORDERS = [
 
 @pytest.mark.parametrize("connected", [False, True])
 @pytest.mark.parametrize("is_paper", [False, True], ids=["live", "paper"])
-async def test_no_order_is_ever_sent(is_paper: bool, connected: bool) -> None:
-    """신규와 정정과 취소의 모든 칸이 요청 없이 거부된다. 토큰도 받지 않는다."""
+async def test_only_a_new_limit_order_can_be_sent(
+    is_paper: bool, connected: bool
+) -> None:
+    """정정과 취소의 모든 칸과, 준비하지 않은 신규의 모든 칸은 요청 없이 거부된다."""
     adapter, wire = overseas(is_paper=is_paper, connected=connected)
     adapter._session = wire
     adapter.access_token = None
     for _, side, kind, price, stop in ORDERS:
-        with pytest.raises(BrokerError, match="주문을 받지 않습니다: 신규"):
+        why = "연결되지 않았습니다"
+        if connected:
+            why = "거래소를 정하지" if price else "실을 수 없는 단가"
+            why = why if kind == "limit" else "지원하지 않는 주문 유형"
+        with pytest.raises(BrokerError, match=why):
             await adapter.place_order("AAPL", side, 1, kind, price, stop)
-    with pytest.raises(BrokerError, match="주문을 받지 않습니다: 신규"):
-        await adapter.place_order("AAPL", "buy", 1)
     for terms in (None, StopLimitTerms(10.0, 11.0)):
         with pytest.raises(BrokerError, match="주문을 받지 않습니다: 취소"):
             await adapter.cancel_order("1", stop_limit=terms)

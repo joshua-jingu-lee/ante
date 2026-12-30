@@ -1,7 +1,8 @@
 """보낼 준비에서 기다리는 사이의 정지를 고치기 전과 나란히 견준다 (#3963).
 
 기다리지 않는 준비의 칸은 고치기 전과 글자까지 같다. 기다린 준비의 칸은 이름을 적은
-매수만 다르고, 매도는 한 칸도 다르지 않다.
+매수만 다르고, 매도는 한 칸도 다르지 않다. 기다린 칸의 준비와 보내기는 실제 해외
+어댑터가 한다.
 """
 
 from __future__ import annotations
@@ -19,12 +20,14 @@ from ante.broker.exceptions import BrokerError
 from ante.eventbus.events import OrderFailedEvent, OrderSubmittedEvent
 from tests.unit._async_test_utils import hooks_done, until
 from tests.unit._ending_rig import BOT, KINDS, NEW, SIDES, ends
-from tests.unit._prepare_windows import AT, before, cells, windows
+from tests.unit._prepare_windows import AT, before, cells, place_overseas, windows
 from tests.unit._send_failure_cells import Wired
 from tests.unit._stop_limit_rig import Desk, desk, hands, signal
 from tests.unit._stop_windows import Held
+from tests.unit.kis_overseas_adapter_kit import LIVE, ORDER_PATH
 from tests.unit.kis_overseas_replies import holding_row
 from tests.unit.kis_overseas_wallet import Wallet
+from tests.unit.kis_overseas_wire import Reply
 
 __all__ = ["desk", "hands"]
 
@@ -81,6 +84,53 @@ async def test_only_the_named_buys_that_waited_differ_from_before(
         if blocked:
             assert ended != "나감", cell
         assert "예약" not in ended and "기록" not in ended, cell
+
+
+@pytest.mark.parametrize("side", ["buy", "sell"])
+@pytest.mark.parametrize(
+    ("reply", "code", "sent"),
+    [
+        (Reply(error=TimeoutError()), "order_outcome_unknown", 1),
+        (Reply(error=ConnectionResetError()), "order_outcome_unknown", 1),
+        (Reply.of({"rt_cd": "1", "msg_cd": "APBK0013"}), "order_outcome_unknown", 1),
+        (Reply.of({"rt_cd": "0", "output": {}}), "order_outcome_unknown", 1),
+        (Reply(status=503), "order_outcome_unknown", 1),
+        (Reply.of({"rt_cd": "1", "msg_cd": "APBK0919"}), "APBK0919", 1),
+        (Reply.of({"rt_cd": "1", "msg_cd": "EGW00201"}), "EGW00201", 4),
+    ],
+    ids=["timeout", "reset", "two-signals", "no-number", "503", "refused", "limit"],
+)
+async def test_only_an_unknown_overseas_order_leaves_its_record(
+    desk: Desk, side: str, reply: Reply, code: str, sent: int
+) -> None:
+    """미상의 주문은 제출의 기록과 알림이 남고, 거부와 끝까지 한도인 주문은 지워진다."""
+    if side == "sell":
+        await desk.hold()
+    wallet = Wallet()
+    place_overseas(desk, wallet)
+    wallet.wire.replies[f"{LIVE}{ORDER_PATH}"] = reply
+    wallet.adapter._retry_handler._backoff_base = 0.0
+    await desk.give(signal("limit", side, 1.0))
+    assert desk.codes() == [code]
+    assert [m for m, _, _ in wallet.wire.calls].count("POST") == sent
+    rows = await desk.db.fetch_all("SELECT * FROM order_submissions")
+    unknown = code == "order_outcome_unknown"
+    assert len(rows) == int(unknown)
+    assert desk.titles() == (["주문 접수 여부 미상"] if unknown else [])
+
+
+async def test_the_overseas_order_is_tracked_by_its_number(desk: Desk) -> None:
+    """나간 주문은 받은 번호로 추적되고, 정수가 아닌 수량은 요청 없이 실패한다."""
+    bodies = place_overseas(desk, Wallet())
+    await desk.give(signal("limit", quantity=2.0))
+    [submitted] = desk.seen[OrderSubmittedEvent]
+    [tracked] = await desk.open_orders()
+    assert submitted.broker_order_id == tracked.broker_order_id
+    assert [(b["ORD_QTY"], b["OVRS_ORD_UNPR"]) for b in bodies] == [("2", "1000")]
+    await desk.give(signal("limit", quantity=0.5))
+    [failed] = desk.seen[OrderFailedEvent]
+    assert (failed.error_code, len(bodies)) == ("", 1)
+    assert "양의 정수" in failed.error_message
 
 
 def test_the_named_cells_are_real_buys() -> None:
