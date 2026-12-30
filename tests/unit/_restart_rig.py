@@ -100,7 +100,7 @@ class Shop:
 class Till(MockBrokerAdapter):
     """``Shop`` 을 읽는 증권사. 이력과 보유의 조회가 ``down`` 이면 실패하고 ``cut``
     이면 끝까지 오지 않고 ``nameless`` 면 번호 없는 체결만 있고 ``hung`` 이면
-    답이 없다."""
+    답이 없고 ``odd`` 면 행을 읽을 수 없다."""
 
     shops: dict[str, Shop]
 
@@ -122,6 +122,8 @@ class Till(MockBrokerAdapter):
     async def _answer(self, how: str, rows: list[Any]) -> list[Any]:
         if how == "down":
             raise ConnectionError("fake")
+        if how == "odd":
+            return [{"name": "종목의 자리가 없는 행"}]
         if how == "hung":
             await asyncio.Event().wait()
         if how in ("cut", "nameless"):

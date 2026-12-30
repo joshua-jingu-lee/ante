@@ -118,11 +118,11 @@ async def test_the_mark_stands_before_any_command_is_heard(
         assert {status for _, status in server.at[heard]["bots"]} == {"stopped"}
 
 
-@pytest.mark.parametrize("holdings", ["down", "hung"])
+@pytest.mark.parametrize("holdings", ["down", "hung", "odd"])
 async def test_a_boot_that_cannot_read_the_holdings_goes_on_without_the_mark(
     server: Restart, monkeypatch: pytest.MonkeyPatch, holdings: str
 ) -> None:
-    """받아들이는 대가: 보유를 읽지 못하거나 답이 없으면 기동은 제한 시간 안에 이어지고,
+    """받아들이는 대가: 보유를 읽지 못하거나 답이 없어도 기동은 제한 시간 안에 이어지고,
     다음 대사까지 판정대로다."""
     await down(server, UNANSWERED, 13.0)
     monkeypatch.setattr(main_module, "RESTART_RECONCILE_SECONDS", 0.05)

@@ -192,6 +192,7 @@ def test_the_doubts_are_looked_at_twice_and_nothing_waits_before_the_judgment() 
     assert looks(sources, "doubts") == [
         (ENGINE, "RuleEngine._doubts"),
         (TRACKER, "OrderTracker._doubts_on"),
+        (TRACKER, "OrderTracker.may_rest"),
         (TRACKER, "OrderTracker.only_rested"),
     ]
     assert looks(sources, "_missing_fill") == [HANDLER]

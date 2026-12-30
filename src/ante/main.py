@@ -1648,8 +1648,7 @@ async def _rest_restored(s: Services) -> None:
     for account_id, scheduler in list(s.reconcile_schedulers.items()):
         if s.order_tracker.may_rest(account_id):
             try:
-                async with asyncio.timeout(RESTART_RECONCILE_SECONDS):
-                    await scheduler.run_once()
+                await asyncio.wait_for(scheduler.run_once(), RESTART_RECONCILE_SECONDS)
             except Exception:
                 logger.warning("기동의 대사 미완: %s", account_id, exc_info=True)
 

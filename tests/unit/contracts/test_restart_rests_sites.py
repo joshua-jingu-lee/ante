@@ -74,15 +74,15 @@ def guards(sources: _Sources) -> list[str]:
             continue
         if isinstance(node, ast.If):
             found.append(ast.unparse(node.test))
-        if isinstance(node, ast.AsyncWith):
-            found.append(ast.unparse(node.items[0]))
+        if isinstance(node, ast.Await):
+            found.append(ast.unparse(node.value))
     return found
 
 
 def test_only_a_doubted_account_is_asked_and_only_for_so_long() -> None:
     expected = [
         "s.order_tracker.may_rest(account_id)",
-        "asyncio.timeout(RESTART_RECONCILE_SECONDS)",
+        "asyncio.wait_for(scheduler.run_once(), RESTART_RECONCILE_SECONDS)",
     ]
     assert guards(_sources()) == expected
     assert called(_sources(), "may_rest") == [BOOT]
