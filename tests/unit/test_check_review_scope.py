@@ -1526,6 +1526,7 @@ def _delta_scope_cells() -> tuple[dict[str, tuple[Files, Files]], set[str]]:
         "rename out of docs": ({docs: NEGATIVE}, {docs: None, x: NEGATIVE}),
         "rename into docs": ({x: NEGATIVE}, {x: None, docs: NEGATIVE}),
         "add link": ({docs: NEGATIVE}, {x: Path("../../docs/x.json")}),
+        "add link whose target is a negative delta": ({}, {x: Path(NEGATIVE)}),
         "add directory link": ({docs: NEGATIVE}, {DELTAS: Path("../docs")}),
         "add in subdirectory": ({}, {f"{DELTAS}/s/x.json": NEGATIVE}),
         "add dot name": ({}, {f"{DELTAS}/.x.json": NEGATIVE}),
@@ -1565,6 +1566,7 @@ def _commit_files(repo: Repo, files: Files) -> None:
 def test_only_new_all_negative_deltas_skip(repo: Repo) -> None:
     repo.write(SPEC_WORD_BASELINE, SPEC_WORD_BASE)
     repo.commit("baseline")
+    budget = _load_script("check_spec_word_budget")
     cells, skips = _delta_scope_cells()
     skipped = set()
     for name, (base, head) in cells.items():
@@ -1580,8 +1582,10 @@ def test_only_new_all_negative_deltas_skip(repo: Repo) -> None:
         else:
             assert "\nreview\t" in result.stdout, name
         assert ("\tR\t" in result.stdout) is name.startswith("rename"), name
+        if " link" in name:
+            assert budget.run(repo.root)[0] == 2, name
 
-    assert len(cells) == 58
+    assert len(cells) == 59
     assert skipped == skips
 
 
