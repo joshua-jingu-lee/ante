@@ -210,6 +210,11 @@ async def test_a_delete_waits_no_longer_than_its_limit(tmp_path: Path) -> None:
 async def test_a_delete_waits_no_longer_than_its_step(tmp_path: Path) -> None:
     """앞의 취소들이 단계의 기한을 먼저 썼으면 남은 만큼만 기다린다."""
     orders = [("L", "refused", 0)] * 3 + limits(1)
+    left: list[int] = []
+
+    def arrange(cell: SentCell) -> None:
+        _busy_later(cell, left)
+
     seen = await sent_cell(
         tmp_path / "a.db",
         [(0.0, STOP, 0), (40.0, DELETE, 0)],
@@ -218,20 +223,25 @@ async def test_a_delete_waits_no_longer_than_its_step(tmp_path: Path) -> None:
         answer=UNOPENED,
         horizon=80.0,
         back=1000.0,
-        arrange=_busy_later,
+        arrange=arrange,
     )
     sent = seen.times[-1][-1]
     assert 55.1 < sent < 70.0
     assert seen.returned["delete 0"] == pytest.approx(70.0, abs=0.1)
     assert len(told(seen, UNFINISHED)) == 2
+    assert left == [0]
 
 
-def _busy_later(cell: SentCell) -> None:
-    """삭제가 시작된 뒤에만 확인이 묻지 못한다."""
+def _busy_later(cell: SentCell, left: list[int]) -> None:
+    """삭제가 시작된 뒤에만 확인이 묻지 못한다. 기한 바로 뒤에 남은 태스크를 센다."""
 
     async def hold() -> None:
         await cell._until(41.0)
         busy(cell)
+        await cell._until(71.0)
+        manager = cell.desk.manager
+        assert manager is not None
+        left.append(len(manager._executors[cell.bots[0].bot_id].orphans))
 
     play = cell._one
 
@@ -313,9 +323,12 @@ async def test_what_is_never_confirmed_is_told_as_left(
         horizon=290.0,
     )
     left = told(seen, WAITING_TITLE)
+    lost = told(seen, "주문 취소 실패")
     if answer in CONFIRMED:
-        assert left == []
+        assert left == lost == []
         return
+    assert len(lost) == size
+    assert all(at < 10.0 for at, _ in lost)
     [(at, message)] = left
     assert 120.0 <= at < 122.0
     assert f"취소되지 않은 주문 {size}건" in message
