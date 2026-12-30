@@ -870,6 +870,7 @@ async def test_another_request_waits_for_two_slots_at_most(
     exchange._cancel = lambda _: NO  # type: ignore[method-assign]
     del broker._rate_limit_wait
     monkeypatch.setattr("ante.broker.kis.asyncio", Queued(hands))
+    monkeypatch.setattr("ante.core.request_line.asyncio", Queued(hands))
     requests = {
         "place": lambda: broker.place_order(SYMBOL, "buy", 1, "limit", 1000.0),
         "cancel": lambda: broker.cancel_order("0000000099"),
