@@ -261,7 +261,7 @@ class OrderSubmissions:
         self, account_id: str, stages: Collection[Stage]
     ) -> list[Submission]:
         """그 계좌의 그 때들의 주문. 장부에 빠진 체결이 있을 수 있는지를 모두 이것으로
-        묻는다(대사, 매수의 관문, 미복구 매수 가드, 메우기, 자금)."""
+        묻는다(대사, 매수의 관문, 미복구 매수 가드, 메우기, 자금, 봇의 정지)."""
         found = self.sending(account_id) if Stage.SENDING in stages else []
         return found + (self.unknown(account_id) if Stage.UNKNOWN in stages else [])
 

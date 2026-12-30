@@ -460,9 +460,10 @@ async def test_an_order_not_yet_on_its_way_at_the_stop_is_left(
     await _left_alone(desk, hands, order.order_id)
 
 
-async def test_a_submit_in_flight_at_the_stop_is_left_after_a_restart(
+async def test_a_submit_in_flight_at_the_stop_is_cancelled_after_a_restart(
     hands: Hands,
 ) -> None:
+    """추적에 뒤에 적혔어도 정지의 앞에 보낸 주문이다(#3945)."""
     desk = await hands.boot()
     desk.exchange.gate.clear()
     late = asyncio.ensure_future(desk.enter("fill", stop_limit()))
@@ -472,7 +473,9 @@ async def test_a_submit_in_flight_at_the_stop_is_left_after_a_restart(
     desk.exchange.gate.set()
     await within(late)
     [order] = await desk.open_orders()
-    await _left_alone(await relisted(hands), hands, order.order_id)
+    again = await relisted(hands)
+    await rounds(again, hands, 2)
+    assert await again.status(order.order_id) == "cancelled"
 
 
 async def test_the_notice_starts_over_after_a_restart(hands: Hands) -> None:
