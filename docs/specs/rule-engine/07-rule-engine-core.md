@@ -221,6 +221,7 @@ OrderRequestEvent preflight 도메인 검증(`side`/`order_type`/`symbol`/`price
 | 온전함 | 읽음 | 읽음 |
 | 물을 주문이 없음 | 읽음 | 읽음 |
 | 온전하나 지난 날을 따로 묻는 조회가 실패함 | 읽음 | 읽음 |
+| 온전하나 접수 여부를 모르는 주문의 날을 따로 묻는 조회가 실패함([broker-adapter/18](../broker-adapter/18-fill-recovery.md) §4.7) | 읽음 | 읽음 |
 | 모의투자의 메우기의 실패 | 아님 | 읽음 |
 | 만료의 저장의 실패 | 아님 | 읽음 |
 | 반영의 예외 | 아님 | 아님 |

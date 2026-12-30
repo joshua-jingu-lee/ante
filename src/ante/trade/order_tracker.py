@@ -1270,7 +1270,9 @@ class OrderTracker:
         held = [(h.record, h.unfit) for h in self.held_fills(account_id)]
         found = [Doubt(FillDoubt.HELD, r, unfit, (r.symbol,)) for r, unfit in held]
         found += [Doubt(FillDoubt.UNSEEN, r) for r in self.unlooked(account_id)]
-        if named := frozenset().union(*self._nameless.get(account_id, {}).values()):
+        seen = self._nameless.get(account_id, {}).values()
+        named = frozenset().union(self.submissions.nameless(account_id), *seen)
+        if named:
             found.append(Doubt(FillDoubt.NAMELESS, symbols=named))
         read = self._read_at.get(account_id)
         if read is None and account_id in self._history_since:
@@ -1309,6 +1311,22 @@ class OrderTracker:
         """번호와 날짜가 같은 주문. 상태를 가리지 않는다(spec 18 §4.1)."""
         found = await self.orders_by_number(account_id, number)
         return next((order for order in found if order.date == date), None)
+
+    async def numbers_on(self, account_id: str, day: str) -> dict[str, str]:
+        """그 날짜의 번호(견주는 꼴)마다 그 주문의 종목과 방향과 수량을 이은 글."""
+        rows = await self._db.fetch_all(
+            """SELECT broker_order_id, symbol || side || CAST(ordered_qty AS INT) AS of
+                 FROM order_tracker o
+                WHERE account_id = ?1 AND submitted_date = ?2 AND NOT EXISTS (
+                    SELECT 1 FROM order_broker_numbers n WHERE n.order_id = o.order_id)
+               UNION SELECT n.broker_order_id,
+                      symbol || side || CAST(ordered_qty AS INT)
+                 FROM order_broker_numbers n JOIN order_tracker USING (order_id)
+                WHERE n.account_id = ?1 AND number_date = ?2
+                  AND n.broker_order_id IS NOT NULL""",
+            (account_id, day),
+        )
+        return {order_number_key(row["broker_order_id"]): row["of"] for row in rows}
 
     async def lookup_order_id(
         self, account_id: str, broker_order_id: str, submitted_date: str

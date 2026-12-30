@@ -1,7 +1,7 @@
 """짝의 함수가 순수하다는 것과 부르는 자리를 소스에서 잠근다 (#3945).
 
 - 시계, 비동기, DB, 추적, 이벤트를 import하지 않는다. 자료형만의 import도 든다.
-- 제품에서 부르는 자리는 닫힌 목록이다. 지금은 없다.
+- 제품에서 부르는 자리는 닫힌 목록이다.
 
 뒤쪽 대조군은 실제 소스를 한 곳 바꾼 사본에서 검사가 달라지는지 본다.
 """
@@ -32,7 +32,10 @@ IMPORTS = {
     "math",
     "typing",
 }
-CALLERS: list[_Site] = []
+CALLERS: list[_Site] = [
+    ("broker/unanswered_orders.py", ""),
+    ("broker/unanswered_orders.py", "UnansweredOrders.settle"),
+]
 
 
 def imports(sources: _Sources) -> set[str]:
@@ -65,7 +68,7 @@ def test_the_match_is_pure() -> None:
     assert waits(_sources()) == 0
 
 
-def test_nothing_in_the_product_asks_for_a_match_yet() -> None:
+def test_the_product_asks_for_a_match_in_one_place() -> None:
     assert users(_sources()) == CALLERS
 
 
@@ -99,4 +102,4 @@ def test_control_a_caller_is_found() -> None:
         "from ante.broker.submission_match import match_submissions\n"
         "def f():\n    return match_submissions()\n"
     )
-    assert users(more) == [("new.py", ""), ("new.py", "f")]
+    assert users(more) == [*CALLERS, ("new.py", ""), ("new.py", "f")]

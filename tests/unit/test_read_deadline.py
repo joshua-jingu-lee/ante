@@ -82,6 +82,8 @@ BUYS = (SAME, SYMBOL_APART, BOT_APART)
 OVERDUE = "fills_unsettled: history_overdue"
 UNLOOKED = "fills_unsettled: unseen_day"
 SIX_HOURS = 6 * 3600.0
+UNANSWERED = "온전하나 접수 여부를 모르는 주문의 날을 따로 묻는 조회가 실패함"
+"실행은 ``test_two_days_asked_apart.py`` 가 본다."
 SPEC = (
     Path(__file__).parents[2]
     / "docs"
@@ -181,12 +183,12 @@ def test_the_ends_of_a_poll_are_the_ones_of_the_spec() -> None:
     for line in table.splitlines():
         names, gate, reconcile = re.findall(r"[^|]+", line)
         for name in names.split(","):
-            rows[name.strip()] = tuple(
+            rows[name.partition("(")[0].strip()] = tuple(
                 {"읽음": True, "아님": False}[told.strip()]
                 for told in (gate, reconcile)
             )
     ends = {n: (e.gate, e.reconcile) for n, e in ENDS.items() if n != LATE}
-    assert rows == ends
+    assert rows == {**ends, UNANSWERED: ends[APART]}
     assert ENDS[LATE] == ENDS[REQUEST]
 
 

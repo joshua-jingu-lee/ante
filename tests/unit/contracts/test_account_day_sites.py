@@ -44,6 +44,7 @@ ENGINE, REPORT, TIME = "rule/engine.py", "trade/daily_report.py", "core/time.py"
 ACCOUNTS, KIS = "account/service.py", "broker/kis.py"
 TRACKER, POLLER = "trade/order_tracker.py", "broker/fill_scheduler.py"
 ROWS = "broker/fill_rows.py"
+UNANSWERED = "broker/unanswered_orders.py"
 FAKE = "broker/mock.py"
 OVERSEAS = "broker/kis_overseas.py"
 TOTALS, TRADES = "trade/performance.py", "trade/recorder.py"
@@ -245,6 +246,19 @@ ORIGINS = Counter(
         (POLLER, "_poll", "_ask_held_day <- zone"): 2,
         (POLLER, "_ask_held_day", "_ask <- zone"): 1,
         (POLLER, "_ask", "read_rows <- zone"): 2,
+        # 모르는 주문의 지난 날: 물을 날을 고를 때, 물을 때, 답을 읽을 때 묻는다
+        (POLLER, "_ask_unanswered_day", ASKED): 1,
+        (POLLER, "_ask_unanswered_day", f"zone = {ASKED}"): 1,
+        (POLLER, "_ask_unanswered_day", "_ask <- zone"): 1,
+        **{
+            (UNANSWERED, scope, text): count
+            for scope, days in (("_due", 2), ("settle", 1))
+            for text, count in (
+                (ASKED, 1),
+                (f"zone = {ASKED}", 1),
+                ("business_date <- zone", days),
+            )
+        },
         (ROWS, "read_rows", "_normalize_history_date <- zone"): 1,
         (ROWS, "_normalize_history_date", "business_date <- zone"): 1,
         (POLLER, "_late_fill_watch_since", "day_bounds <- zone"): 1,
@@ -508,12 +522,16 @@ def test_the_orders_use_the_functions_of_the_day() -> None:
     assert dated == {
         TRACKER: {"_submitted_date": 2, "is_past_day": 1},
         POLLER: {"_poll": 1},
+        UNANSWERED: {"_due": 2, "settle": 1},
         ROWS: {"_normalize_history_date": 1},
         FAKE: {"_expire_stop_limits": 2},
     }
     assert callers(sources, ROWS, "_normalize_history_date") == {"read_rows": 1}
     assert callers(sources, POLLER, "read_rows") == {"_ask": 2}
-    assert callers(sources, POLLER, "day_zone") == {"_poll": 1}
+    assert callers(sources, POLLER, "day_zone") == {
+        "_poll": 1,
+        "_ask_unanswered_day": 1,
+    }
     assert callers(sources, POLLER, "account_zone") == {}
 
 
