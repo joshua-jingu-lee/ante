@@ -1281,7 +1281,10 @@ class KISDomesticAdapter(KISBaseAdapter):
         price: float | None = None,
         stop_price: float | None = None,
     ) -> str:
-        """주문 접수. 스톱지정가의 분명한 거부는 다시 보내지 않는다."""
+        """주문 접수. 스톱지정가의 분명한 거부는 다시 보내지 않는다.
+
+        보내기 전의 실패(토큰의 확인)는 ``BrokerError`` 다.
+        """
         ensure_order_side(side)
 
         if side == "buy":
@@ -1294,16 +1297,21 @@ class KISDomesticAdapter(KISBaseAdapter):
             symbol, side, quantity, order_type, price, stop_price
         )
 
-        if order_type == "stop_limit":
+        stop_limit = order_type == "stop_limit"
+        call = _StopLimitCall(_clearly_refused) if stop_limit else _StopLimitCall()
+        try:
             result = await self._request(
-                "POST",
-                url,
-                tr_id,
-                json_data=order_data,
-                stop_limit=_StopLimitCall(_clearly_refused),
+                "POST", url, tr_id, json_data=order_data, stop_limit=call
             )
-        else:
-            result = await self._request("POST", url, tr_id, json_data=order_data)
+        except BrokerError:
+            raise
+        except Exception as e:
+            if call.in_doubt:
+                raise
+            cause = str(KISErrorClassifier.to_api_error(e, self._timeout_auth))
+            raise BrokerError(
+                f"주문을 보내기 전에 실패했습니다: {cause or type(e).__name__}"
+            ) from e
         order_output = KISOrderOutput.from_body(result)
         broker_order_id = order_output.order_id
         if broker_order_id is None:

@@ -620,7 +620,7 @@ class TestAPIGatewayEvents:
         assert len(received) == 1
         assert "broker error" in received[0].error_message
         assert received[0].account_id == "acc-001"
-        assert received[0].error_code == ""
+        assert received[0].error_code == "order_outcome_unknown"
 
     async def test_order_failure_with_api_error_code(
         self, gateway, eventbus, broker, account_service

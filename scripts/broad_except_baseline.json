@@ -18,7 +18,7 @@
   "src/ante/broker/base.py": 1,
   "src/ante/broker/circuit_breaker.py": 1,
   "src/ante/broker/fill_scheduler.py": 3,
-  "src/ante/broker/kis.py": 5,
+  "src/ante/broker/kis.py": 6,
   "src/ante/broker/unfinished_lists.py": 1,
   "src/ante/cli/cold_path.py": 1,
   "src/ante/cli/commands/account.py": 1,

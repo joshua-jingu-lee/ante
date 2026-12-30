@@ -20,7 +20,7 @@ from ante.broker.exceptions import (
     CircuitOpenError,
     ModifyNotAppliedError,
 )
-from ante.broker.kis import DEFAULT_BACKOFF_BASE, KISDomesticAdapter
+from ante.broker.kis import DEFAULT_BACKOFF_BASE, KISDomesticAdapter, _StopLimitCall
 from ante.broker.models import StopLimitTerms
 from ante.core.time import business_date_kst
 from tests.conftest import ManualClock
@@ -121,7 +121,7 @@ async def test_both_cancel_bodies_carry_the_exchange_office() -> None:
 
 
 async def test_other_types_call_the_request_as_before() -> None:
-    """시장가와 지정가의 주문과 취소는 요청 함수에 넘기는 인자까지 그대로다."""
+    """시장가와 지정가의 주문과 취소는 요청의 규칙을 바꾸는 표지를 넘기지 않는다."""
     made = adapter(Wire())
     calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
 
@@ -137,9 +137,10 @@ async def test_other_types_call_the_request_as_before() -> None:
     root = f"{made.base_url}/uapi/domestic-stock/v1/trading"
     market = {**ORDER, "ORD_DVSN": "01", "ORD_UNPR": "0"}
     limit = {**ORDER, "ORD_DVSN": "00", "ORD_UNPR": "69000"}
+    plain = {"stop_limit": _StopLimitCall()}
     assert calls == [
-        (("POST", f"{root}/order-cash", "TTTC0012U"), {"json_data": market}),
-        (("POST", f"{root}/order-cash", "TTTC0011U"), {"json_data": limit}),
+        (("POST", f"{root}/order-cash", "TTTC0012U"), {"json_data": market, **plain}),
+        (("POST", f"{root}/order-cash", "TTTC0011U"), {"json_data": limit, **plain}),
         (("POST", f"{root}/order-rvsecncl", "TTTC0013U"), {"json_data": OLD}),
     ]
 
