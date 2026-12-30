@@ -14,6 +14,7 @@ from ante.bot.exceptions import BotError
 from ante.eventbus.events import OrderCancelledEvent, OrderRejectedEvent
 from ante.trade.models import TradeStatus
 from tests.unit._async_test_utils import until
+from tests.unit._budget_overlap_rig import BUY_RATE
 from tests.unit._stop_limit_rig import (
     ACCOUNT,
     BOT,
@@ -35,8 +36,10 @@ from tests.unit._stop_limit_rig import (
 __all__ = ["desk", "hands"]
 
 ALLOCATED = 1_000_000.0
+WITH_FEE = 1 + BUY_RATE
 HALF_DAY = 12 * 3600.0
 PART = 4.0
+PART_COST = PART * LIMIT * WITH_FEE
 
 
 async def hung(desk: Desk, **over: Any) -> str:
@@ -149,16 +152,16 @@ async def test_a_cancel_after_a_partial_fill_keeps_the_unsettled_part(
     await desk.poller._poll_and_apply()
     if settled:
         await desk.publisher.catch_up_once()
-        assert desk.reserved() == {order_id: pytest.approx(COST - PART * LIMIT)}
+        assert desk.reserved() == {order_id: pytest.approx(COST - PART_COST)}
 
     await cancel(desk, order_id)
 
-    waiting = {} if settled else {order_id: PART * LIMIT}
+    waiting = {} if settled else {order_id: pytest.approx(PART_COST)}
     assert desk.reserved() == waiting
-    assert desk.available() == ALLOCATED - PART * LIMIT
+    assert desk.available() == pytest.approx(ALLOCATED - PART_COST)
     await desk.publisher.catch_up_once()
-    assert (desk.reserved(), desk.available()) == ({}, ALLOCATED - PART * LIMIT)
-    assert desk.treasury.get_budget(BOT).spent == PART * LIMIT  # type: ignore[union-attr]
+    assert (desk.reserved(), desk.available()) == ({}, ALLOCATED - PART_COST)
+    assert desk.treasury.get_budget(BOT).spent == pytest.approx(PART_COST)  # type: ignore[union-attr]
     assert desk.problems() == []
 
 
@@ -172,7 +175,7 @@ async def test_a_fill_seen_after_the_cancel_leaves_the_available_directly(
     desk.exchange.fill(PART)
     await desk.poll()
 
-    assert (desk.reserved(), desk.available()) == ({}, ALLOCATED - PART * LIMIT)
+    assert (desk.reserved(), desk.available()) == ({}, ALLOCATED - PART_COST)
     assert desk.problems() == []
 
 
@@ -193,13 +196,16 @@ async def test_the_fills_after_the_trigger_move_it_to_spent(desk: Desk) -> None:
     order_id = await hung(desk)
     desk.exchange.fill(PART, 995.0)
     await desk.poll()
-    assert desk.reserved() == {order_id: pytest.approx(COST - PART * 995.0)}
+    assert desk.reserved() == {order_id: pytest.approx(COST - PART * 995.0 * WITH_FEE)}
 
     desk.exchange.fill(LOT - PART, 995.0)
     await desk.poll()
 
     assert await desk.status(order_id) == "filled"
-    assert (desk.reserved(), desk.available()) == ({}, ALLOCATED - LOT * 995.0)
+    assert (desk.reserved(), desk.available()) == (
+        {},
+        ALLOCATED - LOT * 995.0 * WITH_FEE,
+    )
     [row] = await desk.trades.get_trades(bot_id=BOT, status=TradeStatus.FILLED, limit=1)
     assert row.order_type == "stop_limit"
     assert desk.problems() == []
@@ -283,7 +289,7 @@ async def test_a_restarted_server_keeps_it_with_its_open_order(hands: Hands) -> 
 
     hands.exchange.fill(LOT)
     await again.poll()
-    assert (again.reserved(), again.available()) == ({}, ALLOCATED - LOT * LIMIT)
+    assert (again.reserved(), again.available()) == ({}, ALLOCATED - COST)
     assert again.problems() == []
 
 

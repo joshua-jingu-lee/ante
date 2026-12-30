@@ -71,7 +71,7 @@
   "src/ante/strategy/registry.py": 5,
   "src/ante/strategy/store.py": 1,
   "src/ante/trade/daily_report.py": 1,
-  "src/ante/trade/fill_applier.py": 1,
+  "src/ante/trade/fill_applier.py": 2,
   "src/ante/trade/fill_outbox.py": 5,
   "src/ante/trade/market.py": 1,
   "src/ante/trade/order_submissions.py": 1,

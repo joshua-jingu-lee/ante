@@ -17,6 +17,7 @@ import shutil
 from collections.abc import Awaitable, Callable, Iterator
 from datetime import UTC
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -24,7 +25,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from ante.account.models import TradingMode
+from ante.account.models import TradingMode, commission_rates
 from ante.bot.manager import StopCleanup
 from ante.bot.providers.virtual import VirtualExecutor
 from ante.broker.fill_scheduler import business_date_kst
@@ -37,7 +38,11 @@ from ante.eventbus.events import (
     OrderSubmittedEvent,
     OrderValidatedEvent,
 )
-from ante.main import _init_fill_outbox_publisher, _subscribe_order_tracker
+from ante.main import (
+    _account_fees,
+    _init_fill_outbox_publisher,
+    _subscribe_order_tracker,
+)
 from ante.strategy.registry import StrategyRegistry
 from ante.trade.fill_applier import FillApplier
 from ante.trade.fill_outbox import FillOutbox, FillOutboxPublisher
@@ -165,6 +170,16 @@ class FakeDaemon:
         strategies = StrategyRegistry(db)
         await strategies.initialize()
         publisher = FillOutboxPublisher(outbox=outbox, eventbus=bus)
+        account = dataclasses.replace(
+            make_account(cell.account_id, **_kind(cell)),
+            buy_commission_rate=Decimal(str(harness.BUY_RATE)),
+            sell_commission_rate=Decimal(str(harness.SELL_RATE)),
+        )
+        accounts: Any = SimpleNamespace(
+            get=AsyncMock(return_value=account),
+            peek_status=lambda _: account.status,
+            commission_rates=lambda _: commission_rates(account),
+        )
         applier = FillApplier(
             db=db,
             order_tracker=tracker,
@@ -172,17 +187,9 @@ class FakeDaemon:
             eventbus=bus,
             outbox=outbox,
             publisher=publisher,
+            fees=partial(_account_fees, accounts),
         )
         if not cell.live:
-            account = dataclasses.replace(
-                make_account(cell.account_id, **_kind(cell)),
-                buy_commission_rate=Decimal(str(harness.BUY_RATE)),
-                sell_commission_rate=Decimal(str(harness.SELL_RATE)),
-            )
-            accounts: Any = SimpleNamespace(
-                get=AsyncMock(return_value=account),
-                peek_status=lambda _: account.status,
-            )
             executor = VirtualExecutor(
                 bus,
                 runtime_readiness=ready_registry(cell.account_id, **_kind(cell)),
@@ -393,8 +400,12 @@ def test_a_release_by_the_stop_is_read(fake: FakeDaemon, cell: scenario.Cell) ->
     fake.reads_waiting = False
     with pytest.raises(AssertionError) as raised:
         _run(fake, cell)
+    kept = scenario.PARTIAL.spent
     partial = {
-        "partial stopped: funds": (scenario.RELEASED, (140_000, 360_000, 0)),
+        "partial stopped: funds": (
+            scenario.RELEASED,
+            (kept, scenario.ALLOCATION - kept, 0),
+        ),
         "partial stopped: ledger": ([UNRESERVED] * 2, []),
     }
     assert _wrong_cells(raised.value) == {

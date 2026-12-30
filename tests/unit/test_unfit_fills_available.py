@@ -31,6 +31,13 @@ from tests.unit._unfit_rig import (
 
 __all__ = ["hands"]
 
+
+@pytest.fixture(autouse=True)
+def _no_fees(hands: Hands) -> None:
+    """견주는 두 표가 수수료를 적기 전의 코드로 뜬 것이다(#3962)."""
+    hands.fees = False
+
+
 TABLE = Path(__file__).parents[1] / "fixtures" / "unfit_fills_table.json"
 END_TABLE = TABLE.with_name("unfit_fills_end_table.json")
 "만료와 회수의 뒤까지 돈 끝의 가용. 역시 고치기 전의 코드로 떴다."

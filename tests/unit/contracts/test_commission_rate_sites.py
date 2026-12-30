@@ -2,6 +2,8 @@
 
 - 가상 실행기의 소스에는 0이 아닌 실수가 없고, 받는 율은 미끄러짐뿐이다. 수수료의 두
   율은 계좌의 두 칸이다.
+- 체결의 수수료를 셈하려고 두 율을 읽는 함수는 ``commission_rates`` 하나다. 계좌의
+  율을 읽는 자리와 율을 곱하는 자리는 닫힌 목록이다 (#3962).
 - 자금 관리를 만드는 자리는 모두 두 율을 계좌에서 넘기고, 뒤에 바꾸는 자리는
   요율을 고치는 명령 하나다.
 - 계좌를 새로 만드는 둘은 두 율을 넘기지 않아 자료형의 기본값 0이 저장된다. 두 율을
@@ -39,7 +41,36 @@ FROM_ACCOUNT = tuple(f"float(account.{rate})" for rate in RATES)
 FROM_ROW = tuple(f"Decimal(str(row['{rate}']))" for rate in RATES)
 UNSET = ("", "")
 
-FEES = Counter({(VIRTUAL, FROM_ACCOUNT): 1})
+FEES = Counter({(VIRTUAL, "*rates"): 1, ("main.py", "*rates"): 1})
+"어댑터 밖에서 수수료를 셈하는 자리와 그 율."
+READER = (MODELS, "commission_rates")
+READS = {
+    READER,
+    (SERVICE, "AccountService._persist_account"),
+    (SERVICE, "AccountService.update"),
+    (SERVICE, "AccountService._reject_open_reservations"),
+    (SERVICE, "AccountService._build_broker_adapter"),
+    (MANAGER, "TreasuryManager.create_treasury"),
+    (TREASURY_CLI, "_create_treasury"),
+    (ACCOUNT_CLI, "_commission_rates"),
+    (ACCOUNT_CLI, "_account_to_detail"),
+    # 로그에 적을 값
+    (VIRTUAL, "VirtualExecutor._on_order_approved"),
+    # 계좌의 율이 아니다: 율을 곱하는 자료형 자신과 백테스트의 설정
+    ("broker/models.py", "CommissionInfo.calculate"),
+    ("backtest/service.py", "BacktestService.run"),
+}
+"두 율의 칸을 읽는 자리."
+PRODUCTS = Counter(
+    {
+        ("broker/models.py", "CommissionInfo.calculate"): 2,
+        ("treasury/treasury.py", "Treasury._approve"): 2,
+        ("backtest/executor.py", "BacktestExecutor._execute_signal"): 2,
+        # 퍼센트로 보이는 글
+        (ACCOUNT_CLI, "_exact_percent"): 1,
+    }
+)
+"율을 곱하는 자리: 체결의 수수료, 매수의 예약, 백테스트."
 TREASURIES = Counter({(MANAGER, FROM_ACCOUNT): 1, (TREASURY_CLI, FROM_ACCOUNT): 1})
 ACCOUNTS = Counter(
     {
@@ -85,6 +116,63 @@ def made(sources: Sources, kind: str) -> Counter[tuple[str, tuple[str, str]]]:
         if f"{kind}(" in text
         for name, given in calls(text)
         if name == kind
+    )
+
+
+def sites(sources: Sources) -> Iterator[tuple[tuple[str, str], ast.AST]]:
+    """``rate`` 가 나오는 파일의 노드와 그것을 감싼 함수."""
+
+    def walk(node: ast.AST, scope: str) -> Iterator[tuple[str, ast.AST]]:
+        for child in ast.iter_child_nodes(node):
+            inside = scope
+            if isinstance(child, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
+                inside = f"{scope}.{child.name}".lstrip(".")
+            yield inside, child
+            yield from walk(child, inside)
+
+    for path, text in sources.items():
+        if "rate" in text:
+            for scope, node in walk(ast.parse(text), ""):
+                yield (path, scope), node
+
+
+def reads(sources: Sources) -> set[tuple[str, str]]:
+    """두 율의 칸을 이름으로 읽는 함수."""
+    return {
+        site
+        for site, node in sites(sources)
+        if (
+            isinstance(node, ast.Attribute)
+            and node.attr in RATES
+            and isinstance(node.ctx, ast.Load)
+        )
+        or (
+            isinstance(node, ast.Call)
+            and ast.unparse(node.func) == "getattr"
+            and any(isinstance(a, ast.Constant) and a.value in RATES for a in node.args)
+        )
+    }
+
+
+def products(sources: Sources) -> Counter[tuple[str, str]]:
+    """수수료율을 곱하는 식."""
+    return Counter(
+        site
+        for site, node in sites(sources)
+        if isinstance(node, ast.BinOp)
+        and isinstance(node.op, ast.Mult)
+        and re.search(r"commission_rate|\brates?\b", ast.unparse(node))
+    )
+
+
+def fee_makers(sources: Sources) -> Counter[tuple[str, str]]:
+    """어댑터 밖에서 ``CommissionInfo`` 를 만드는 자리와 그 인자."""
+    return Counter(
+        (site[0], ", ".join(ast.unparse(a) for a in (*node.args, *node.keywords)))
+        for site, node in sites(sources)
+        if isinstance(node, ast.Call)
+        and ast.unparse(node.func).endswith("CommissionInfo")
+        and not site[0].startswith("broker/")
     )
 
 
@@ -154,8 +242,12 @@ def rate_arguments(text: str) -> set[str]:
 def test_the_executor_has_no_rate_of_its_own(sources: Sources) -> None:
     assert constants(sources[VIRTUAL]) == []
     assert rate_arguments(sources[VIRTUAL]) == {"slippage_rate"}
-    fees = made({VIRTUAL: sources[VIRTUAL]}, "CommissionInfo")
-    assert fees == FEES
+
+
+def test_one_function_reads_the_rates_for_a_fee(sources: Sources) -> None:
+    assert fee_makers(sources) == FEES
+    assert reads(sources) == READS
+    assert products(sources) == PRODUCTS
 
 
 def test_the_treasury_takes_both_rates_from_the_account(sources: Sources) -> None:
@@ -260,10 +352,28 @@ def test_the_old_defaults_are_seen(sources: Sources) -> None:
 
 
 def test_a_swapped_or_literal_fee_is_seen(sources: Sources) -> None:
-    buy, sell = FROM_ACCOUNT
-    for old, new in ((sell, buy), (buy, "RATE")):
-        changed = swap(sources, VIRTUAL, old, new)
-        assert made({VIRTUAL: changed[VIRTUAL]}, "CommissionInfo") != FEES
+    for new in ("rates[1], rates[0]", "0.00015, 0.00195", ""):
+        changed = swap(sources, VIRTUAL, "(*rates)", f"({new})")
+        assert fee_makers(changed) != FEES
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["fee = 1.0 * account.sell_commission_rate", "fee = 1.0 * rates[1]"],
+)
+def test_a_fee_made_elsewhere_is_seen(sources: Sources, line: str) -> None:
+    path = "trade/fill_applier.py"
+    changed = {**sources, path: f"{sources[path]}\n{line}\n"}
+    assert products(changed) - PRODUCTS == Counter({(path, ""): 1})
+
+
+@pytest.mark.parametrize(
+    "read", ["account.buy_commission_rate", "getattr(account, 'buy_commission_rate')"]
+)
+def test_another_reader_is_seen(sources: Sources, read: str) -> None:
+    path = "trade/fill_applier.py"
+    changed = {**sources, path: f"{sources[path]}\nrate = {read}\n"}
+    assert reads(changed) - READS == {(path, "")}
 
 
 def test_a_treasury_without_the_account_rate_is_seen(sources: Sources) -> None:

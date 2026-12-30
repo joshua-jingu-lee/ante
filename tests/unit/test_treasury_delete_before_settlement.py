@@ -30,6 +30,7 @@ from tests.unit._budget_overlap_rig import (
     ACCOUNT,
     ALLOCATED,
     BOT,
+    BUY_RATE,
     LIVE,
     RESERVING,
     VIRTUAL,
@@ -42,6 +43,7 @@ from tests.unit._budget_overlap_rig import (
 from tests.unit.test_bot_gateway_refusal import Hold
 from tests.unit.test_treasury_budget_serial import HeldTransaction
 from tests.unit.test_treasury_settlement_neighbours import (
+    COST,
     FIRST,
     LOT,
     PRICE,
@@ -60,7 +62,7 @@ from tests.unit.test_treasury_stop_before_settlement import (
 
 CASH = 10_000_000.0
 UNALLOCATED = CASH - ALLOCATED
-SPENT = LOT * PRICE
+SPENT = LOT * COST
 Boot = Callable[..., Awaitable[Stack]]
 
 
@@ -174,7 +176,7 @@ async def _open_part(stack: Stack) -> float:
     """남은 수량은 삭제가 취소한다."""
     _, placed = await buy(stack)
     await stack.fill(placed, FIRST, PRICE)
-    return FIRST * PRICE
+    return FIRST * COST
 
 
 async def _two_fills(stack: Stack) -> float:
@@ -187,7 +189,7 @@ async def _two_fills(stack: Stack) -> float:
 async def _first_settled(stack: Stack) -> float:
     await _two_fills(stack)
     await settle_one(stack)
-    assert funds(stack)[2] == FIRST * PRICE
+    assert funds(stack)[2] == FIRST * COST
     return SPENT
 
 
@@ -195,20 +197,20 @@ async def _two_orders(stack: Stack) -> float:
     await _full(stack)
     _, placed = await buy(stack, 1_000.0)
     await stack.fill(placed, FIRST, 1_000.0)
-    return SPENT + FIRST * 1_000.0
+    return SPENT + FIRST * 1_000.0 * (1 + BUY_RATE)
 
 
 async def _over_the_reservation(stack: Stack) -> float:
     _, placed = await buy(stack)
     await stack.fill(placed, LOT, 60_000.0)
-    return LOT * 60_000.0
+    return LOT * 60_000.0 * (1 + BUY_RATE)
 
 
 async def _over_the_budget(stack: Stack) -> float:
     """미할당에 더할 값이 음수다. 정산한 뒤의 가용과 같다."""
     _, placed = await buy(stack)
     await stack.fill(placed, LOT, 120_000.0)
-    return LOT * 120_000.0
+    return LOT * 120_000.0 * (1 + BUY_RATE)
 
 
 async def _settled_unmarked(stack: Stack) -> float:
@@ -294,7 +296,7 @@ async def _whole_numbers(stack: Stack) -> float:
 async def _fractional(stack: Stack) -> float:
     _, placed = await buy(stack)
     await stack.fill(placed, LOT, 33_333.71)
-    return 333_337.1
+    return 333_337.1 * (1 + BUY_RATE)
 
 
 async def _nothing(stack: Stack) -> float:
@@ -602,7 +604,7 @@ async def test_an_unusable_row_leaves_the_rest_to_the_settlement_of_another_fill
     await _two_fills(stack)
     await _change(stack, changed)
     await settle_one(stack)
-    first = FIRST * PRICE
+    first = FIRST * COST
     assert funds(stack) == (ALLOCATED - RESERVED, RESERVED - first, first)
     assert sum("다른 체결을 읽지 못했다" in m for m in caplog.messages) == 1
 
@@ -630,7 +632,7 @@ async def test_a_repaired_row_lets_the_bot_be_deleted(
 async def test_a_row_without_a_price_is_held_only_until_it_is_published(
     boot: Boot,
 ) -> None:
-    """되살릴 수는 있는 행은 발행을 막지 않는다. 0원으로 정산되고 예약은 남는다.
+    """되살릴 수는 있는 행은 발행을 막지 않는다. 수수료만 정산되고 예약은 남는다.
 
     발행된 뒤의 삭제는 정산이 실패한 매수처럼 그 돈까지 돌려준다(알려진 한계).
     """
@@ -640,9 +642,10 @@ async def test_a_row_without_a_price_is_held_only_until_it_is_published(
     with pytest.raises(RuntimeError, match="예산을 환수하지 않는다"):
         await stack.treasury.release_budget(BOT)
     assert await stack.publisher.catch_up_once() == 1
-    assert funds(stack) == (ALLOCATED - RESERVED, RESERVED, 0.0)
+    fee = RESERVED - LOT * PRICE
+    assert funds(stack) == (ALLOCATED - RESERVED, RESERVED - fee, fee)
     await stack.treasury.release_budget(BOT)
-    assert_gone(stack, CASH)
+    assert_gone(stack, CASH - fee)
 
 
 async def test_a_row_whose_key_column_is_broken_does_not_stop_the_refund(
@@ -666,7 +669,7 @@ async def test_a_row_that_is_not_a_buy_of_the_account_stops_nothing(
     await _two_fills(stack)
     [order_id] = stack.treasury.get_reservations(BOT)
     await _change(stack, changed)
-    first = FIRST * PRICE
+    first = FIRST * COST
     if by == "delete":
         await stack.treasury.release_budget(BOT)
         assert_gone(stack, CASH - first)
@@ -983,7 +986,7 @@ async def _swept(folder: Path, by: str, at: int) -> tuple[int, float, list[str]]
         order_id, placed = await buy(stack)
         if by != "late fill":
             await stack.fill(placed, FIRST, PRICE)
-        spent = FIRST * PRICE
+        spent = FIRST * COST
 
         def launch() -> Any:
             if by == "settle":
@@ -1040,7 +1043,7 @@ async def test_anything_at_any_wait_of_the_refund_adds_up(
         after.add(round(value, 2))
         found += problems
     assert found == []
-    spent = FIRST * PRICE
+    spent = FIRST * COST
     if by == "sync":
         assert after == {CASH - 2 * spent, CASH - spent}
     elif by == "late fill":

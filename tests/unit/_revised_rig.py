@@ -240,7 +240,7 @@ async def revised(hands: Hands) -> Revised:
 async def fresh(path: Path, hands: Hands) -> AsyncIterator[Revised]:
     """격자의 칸 하나. 새 DB와 새 증권사로 돌고 끝에 닫는다."""
     cell = Hands(path)
-    cell.clock = hands.clock
+    cell.clock, cell.fees = hands.clock, hands.fees
     try:
         yield await revised(cell)
     finally:

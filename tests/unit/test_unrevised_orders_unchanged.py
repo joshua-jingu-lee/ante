@@ -254,6 +254,7 @@ async def _untouched(at: Revised, name: str) -> None:
 
 
 async def test_unrevised_orders_match_the_table(tmp_path: Path, hands: Hands) -> None:
+    hands.fees = False
     seen = await _seen(tmp_path, hands) | await _seen(tmp_path, hands, paper=True)
     if os.environ.get("ANTE_WRITE_UNREVISED"):
         TABLE.write_text(json.dumps(seen, ensure_ascii=False, indent=1) + "\n")

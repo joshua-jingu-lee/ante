@@ -24,6 +24,7 @@ from ante.core import clock
 from ante.eventbus.events import NotificationEvent, PositionMismatchEvent
 from ante.trade.reconciler import PositionReconciler
 from tests.unit._async_test_utils import until
+from tests.unit._budget_overlap_rig import BUY_RATE
 from tests.unit._leftover_rig import listed, restored
 from tests.unit._revised_rig import Revised, fresh, revised
 from tests.unit._stop_limit_rig import (
@@ -134,9 +135,10 @@ async def test_the_reservation_stays_until_a_whole_row(hands: Hands, name: str) 
     await at.desk.treasury._release_expired_reservations()
     end = await seen(at)
     assert end["trades"] == [[4.0, PRICE]] and end["holding"][0] == 4.0
-    left = {} if end["status"] in ("cancelled", "expired") else RESERVED - 4 * PRICE
+    paid = 4 * PRICE * (1 + BUY_RATE)
+    left = {} if end["status"] in ("cancelled", "expired") else RESERVED - paid
     assert end["reserved"] == pytest.approx(left or 0.0)
-    assert end["available"] == pytest.approx(CASH - 4 * PRICE - (left or 0.0))
+    assert end["available"] == pytest.approx(CASH - paid - (left or 0.0))
 
 
 @pytest.mark.parametrize("name", ["취소", "봇의 정지", "만료의 때"])

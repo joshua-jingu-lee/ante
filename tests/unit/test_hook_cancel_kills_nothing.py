@@ -34,7 +34,7 @@ from ante.eventbus.events import (
 )
 from ante.trade.fill_outbox import FillOutbox, FillOutboxPublisher
 from tests.unit._async_test_utils import hooks_done, until
-from tests.unit._budget_overlap_rig import RECORDING, Stack, count
+from tests.unit._budget_overlap_rig import BUY_RATE, RECORDING, Stack, count
 from tests.unit._first_cancels import HALTS
 from tests.unit._leftover_rig import launch, refused_stop
 from tests.unit._stop_limit_rig import (
@@ -183,7 +183,7 @@ def _settled(desk: Desk, lots: int) -> None:
     """정산이 체결마다 한 번이다."""
     budget = desk.treasury.get_budget(BOT)
     assert budget is not None
-    assert budget.spent == pytest.approx(lots * LIMIT)
+    assert budget.spent == pytest.approx(lots * LIMIT * (1 + BUY_RATE))
     assert count(desk.path, "treasury_fill_dedup") == lots
 
 
@@ -303,8 +303,9 @@ async def test_a_cut_fill_arrives_after_the_next_one_and_the_sums_agree(
     assert spent == 1900.0
     budget = desk.treasury.get_budget(BOT)
     assert budget is not None
-    assert (budget.spent, budget.reserved) == pytest.approx((spent, 0.0))
-    assert budget.available == pytest.approx(budget.allocated - spent)
+    paid = spent * (1 + BUY_RATE)
+    assert (budget.spent, budget.reserved) == pytest.approx((paid, 0.0))
+    assert budget.available == pytest.approx(budget.allocated - paid)
     assert desk.reserved() == {}
     [held] = desk.positions.get_positions_sync(BOT)
     assert (held.quantity, held.avg_entry_price) == pytest.approx((2.0, spent / 2))
