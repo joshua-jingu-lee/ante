@@ -224,11 +224,7 @@ class ReconcileScheduler:
         return all_corrections
 
     async def _loop(self) -> None:
-        """interval 간격으로 run_once()를 부른다. 미룬 종목만 남으면 한 번 앞당긴다.
-
-        도는 봇이 없으면 앞당기지 않는다. 멈춘 봇의 대사는 표지를 내리지 못해, 앞당긴
-        회를 쓰고 나면 다시 실행한 뒤 온 주기를 막는다.
-        """
+        """주기마다 run_once(). 미룬 종목만 남고 도는 봇이 있으면 한 번 앞당긴다."""
         early = False
         while True:
             left, once, early, first = self._interval, early, False, None
