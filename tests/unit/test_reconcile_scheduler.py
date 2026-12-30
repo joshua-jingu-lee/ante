@@ -15,13 +15,14 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from ante.bot.reconcile_scheduler import ReconcileScheduler
+from ante.trade.order_tracker import Began
 
 # ── Fixtures ─────────────────────────────────────────
 
 
 @pytest.fixture
 def reconciler():
-    mock = AsyncMock(rests=MagicMock(return_value=[]))
+    mock = AsyncMock(asks=MagicMock(return_value=Began()))
     mock.reconcile = AsyncMock(return_value=[])
     mock.detect_account_level = AsyncMock(return_value=[])
     return mock

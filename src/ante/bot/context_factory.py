@@ -99,6 +99,7 @@ class StrategyContextFactory:
                     treasury=treasury,
                     position_history=self._position_history,
                     account_id=config.account_id,
+                    order_tracker=self._order_tracker,
                 )
             except KeyError:
                 logger.warning(

@@ -147,7 +147,7 @@ class ReconcileScheduler:
             return all_corrections
 
         received_only = False
-        began = self._reconciler.rests(account_id)
+        began = self._reconciler.asks(account_id)
         try:
             broker_positions = await self._broker.get_account_positions()
         except IncompleteListError as exc:

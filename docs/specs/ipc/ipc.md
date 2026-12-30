@@ -130,7 +130,7 @@ maintenance/test 스펙 없이는 제공하지 않는다.
 줄을 낸다(#2632). `--fix`의 뒤에 고치지 않아 표지가 선 종목이 있으면
 ([trade/03-07](../trade/03-07-position-reconciler.md#대사가-미룬-종목의-표지-4000)) 응답의
 `unfixed`에 종목마다 `symbol`과 `reason`(미룬 때의 사유)을 싣고, 사람용 출력에 종목마다 한 줄을 낸다.
-앞서 선 표지가 남은 종목도 든다.
+앞서 선 표지가 남은 종목도 든다. 그동안 `bot.positions`는 장부를 싣고, 전략은 [잠정 보유](../trade/03-07-position-reconciler.md#쉬는-동안의-잠정-보유-3945)가 있으면 그것을 본다.
 그런 종목이 없으면 `unfixed` 키가 없다. `fix_applied`의 뜻은 그대로다(#3945).
 
 #### Signal

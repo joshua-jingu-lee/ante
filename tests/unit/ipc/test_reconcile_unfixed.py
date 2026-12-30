@@ -169,7 +169,7 @@ async def test_a_look_does_not_carry_the_marks_of_a_round_beside_it() -> None:
     """보기만 하는 명령은 그 사이에 주기 대사가 세운 표지를 싣지 않는다."""
     harness = _Harness()
     mark = Rested("b-1", "005930", FillDoubt.HELD.value, frozenset())
-    harness.reconciler.rests = MagicMock(side_effect=[MARKS, [*MARKS, mark]])
+    harness.reconciler.rests = MagicMock(return_value=[*MARKS, mark])
     given = {"account_id": SHOWN, "fix": False}
     answer = (await harness.send("broker.reconcile", given))["result"]
     assert set(answer) == KEYS
@@ -177,7 +177,7 @@ async def test_a_look_does_not_carry_the_marks_of_a_round_beside_it() -> None:
 
 def _shown(*marks: Rested, options: tuple[str, ...] = ()) -> str:
     harness = _Harness()
-    harness.reconciler.rests = MagicMock(side_effect=[MARKS, [*marks]])
+    harness.reconciler.rests = MagicMock(return_value=[*marks])
     argv = [*options, "broker", "reconcile", "--account", SHOWN, "--fix"]
     return _run_cli(harness, argv)[1]
 

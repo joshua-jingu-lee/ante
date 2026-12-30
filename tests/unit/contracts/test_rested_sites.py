@@ -30,11 +30,28 @@ HANDED = (RECONCILER, "PositionReconciler.rests")
 PERIODIC = ("bot/reconcile_scheduler.py", "ReconcileScheduler.run_once")
 MANUAL = ("ipc/registry.py", "_handle_broker_reconcile")
 OFFLINE = ("cli/commands/broker.py", "reconcile._run_reconcile")
-HOLDS = {(TRACKER, f"OrderTracker.{name}") for name in ("rest", "rests", "rejudged")}
+READS = [
+    ("bot/providers/live.py", "LivePortfolioView.get_positions"),
+    ("trade/fill_applier.py", "FillApplier._apply_locked"),
+    (TRACKER, "OrderTracker.mirror_rested"),
+]
+"잠정 보유를 읽는 자리(``test_provisional_sites.py``)."
+HOLDS = {
+    (TRACKER, f"OrderTracker.{name}")
+    for name in ("rest", "rested", "rests", "rejudged")
+}
 CALLS: dict[str, list[_Site]] = {
     "rest": [ROUND, ROUND],
-    "rests": [(TRACKER, "OrderTracker.doubts"), HANDED, PERIODIC, MANUAL, MANUAL],
+    "rests": [
+        (TRACKER, "OrderTracker.doubts"),
+        (TRACKER, "OrderTracker.open.mirror"),
+        (TRACKER, "OrderTracker.asks"),
+        HANDED,
+        MANUAL,
+    ],
+    "asks": [(RECONCILER, "PositionReconciler.asks"), PERIODIC, MANUAL],
     "rejudged": [DETECT, ROUND],
+    "rested": [ROUND, (TRACKER, "OrderTracker.rest"), *READS],
     "only_rested": [LOOP, (RECONCILER, "PositionReconciler.only_rested")],
 }
 ANSWERS = {
@@ -77,7 +94,13 @@ def test_the_marks_are_written_by_the_reconcile_and_read_by_the_doubts() -> None
 
 def asked(sources: _Sources, site: _Site) -> list[tuple[int, str]]:
     """그 자리에서 표지를 뜨고 보유를 묻고 대사를 부르는 차례와, 넘기는 표지."""
-    names = ("rests", "get_account_positions", "reconcile", "detect_account_level")
+    names = (
+        "asks",
+        "rests",
+        "get_account_positions",
+        "reconcile",
+        "detect_account_level",
+    )
     found = []
     for where, node in _nodes({site[0]: sources[site[0]]}):
         if where != site or not isinstance(node, ast.Call):
@@ -89,7 +112,7 @@ def asked(sources: _Sources, site: _Site) -> list[tuple[int, str]]:
     return sorted(found)
 
 
-IN_ORDER = ["rests", "get_account_positions", "reconcile began"]
+IN_ORDER = ["asks", "get_account_positions", "reconcile began"]
 IN_ORDER += ["detect_account_level began"]
 
 
@@ -110,11 +133,29 @@ def test_the_marks_are_taken_before_the_holdings_are_asked() -> None:
             and isinstance(node, ast.Assign)
             and ast.unparse(node.targets[0]) == "began"
         ]
-        assert len(kept) == 1 and kept[0].endswith("econciler.rests(account_id)")
+        assert len(kept) == 1 and kept[0].endswith("econciler.asks(account_id)")
+
+
+def test_every_periodic_round_goes_through_the_one_place_that_asks() -> None:
+    """주기와 앞당긴 회, 기동의 첫 회, 다시 띄운 뒤의 회가 한 함수이고, 수동의 두 꼴은
+    한 처리기다. 표지의 목록만 읽는 자리는 묻는 것이 아니다."""
+    rounds = [
+        site
+        for site, node in _nodes(_sources())
+        if isinstance(node, ast.Call)
+        and ast.unparse(node.func).endswith("run_once")
+        and site[0] in ("main.py", PERIODIC[0])
+    ]
+    scheduler = "ReconcileScheduler"
+    assert sorted(rounds) == [
+        (PERIODIC[0], f"{scheduler}._loop"),
+        (PERIODIC[0], f"{scheduler}.start"),
+        ("main.py", "_rest_restored"),
+    ]
 
 
 def test_control_marks_taken_after_the_holdings_are_found() -> None:
-    take = "    began = svc.reconciler.rests(account_id)\n"
+    take = "    began = svc.reconciler.asks(account_id)\n"
     ask = "    broker_positions = one_row_each(await broker.get_account_positions())\n"
     late = _changed(MANUAL[0], take + ask, ask + take)
     assert [name for _, name in asked(late, MANUAL)][:2] != IN_ORDER[:2]
@@ -147,7 +188,7 @@ def between(sources: _Sources) -> list[str]:
         for i, s in enumerate(lines)
         if isinstance(s, ast.If)
         and ast.unparse(s.orelse[0] if s.orelse else s).endswith(
-            "rest(account_id, bot_id, symbol, reason)"
+            "rest(account_id, bot_id, symbol, reason, held, began.nth)"
         )
     ]
     assert asked < set_
@@ -164,13 +205,14 @@ def refused(sources: _Sources) -> str:
     assert isinstance(last, ast.If) and ast.unparse(last.test) == "correction"
     before = loop(sources).body[-2]
     assert ast.unparse(before).startswith("correction = await")
-    return ast.unparse(last.orelse[0])
+    return "; ".join(ast.unparse(s) for s in last.orelse[:2])
 
 
 def test_the_mark_is_set_with_no_wait_after_the_reason_is_known() -> None:
     assert between(_sources()) == []
-    known = "known(account_id, symbol) or reason"
-    assert refused(_sources()) == f"rest(account_id, bot_id, symbol, {known})"
+    known = "why = known(account_id, symbol) or reason"
+    set_ = "rest(account_id, bot_id, symbol, why, held, began.nth)"
+    assert refused(_sources()) == f"{known}; {set_}"
     line = "            delayed = is_external_buy and skip_external_buy\n"
     late = _changed(RECONCILER, line, line + "            await self._told()\n")
     assert between(late) != []
@@ -201,7 +243,7 @@ def skips(sources: _Sources) -> list[str]:
 def test_every_branch_that_goes_on_has_an_answer() -> None:
     found = skips(_sources())
     assert set(found) == set(ANSWERS)
-    assert len(found) == len(ANSWERS) + 1, "자기 주문의 갈래는 매도와 매수 둘이다"
+    assert len(found) == len(ANSWERS)
     line = "            if delayed:\n"
     extra = "            if b_avg < 0:\n                continue\n"
     assert set(skips(_changed(RECONCILER, line, extra + line))) != set(ANSWERS)

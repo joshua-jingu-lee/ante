@@ -596,7 +596,9 @@ class TestReconcilerNotification:
         trade_service.get_positions.return_value = [mock_position]
 
         # OrderTracker: broker 초과분(30주)을 설명하는 미체결 매수 주문 존재
-        order_tracker = AsyncMock(rejudged=MagicMock())
+        order_tracker = AsyncMock(
+            rejudged=MagicMock(), rested=MagicMock(return_value=None)
+        )
         open_order = MagicMock()
         open_order.ordered_qty = 30.0
         open_order.recorded_filled_qty = 0.0
@@ -749,7 +751,9 @@ class TestReconcilerNotification:
         mock_position.avg_entry_price = 70000.0
         trade_service.get_positions.return_value = [mock_position]
 
-        order_tracker = AsyncMock(rejudged=MagicMock())
+        order_tracker = AsyncMock(
+            rejudged=MagicMock(), rested=MagicMock(return_value=None)
+        )
         open_order = MagicMock()
         open_order.ordered_qty = 30.0
         open_order.recorded_filled_qty = 0.0

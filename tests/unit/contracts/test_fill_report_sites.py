@@ -414,8 +414,9 @@ RECONCILED = {
         "sent_symbol(symbol)",
         "sent_symbol(symbol)",
         "sent_symbol(symbol)",
-        "sent_symbol(symbol)",
     ],
+    (TRACKER, f"{TRACKED}.renew"): ["sent_symbol(mark.symbol)"],
+    (TRACKER, f"{TRACKED}.mirror_rested"): ["sent_symbol(symbol)"],
     (TRACKER, f"{TRACKED}._may_fill"): ["sent_symbol(o.symbol)", "sent_symbol(symbol)"],
     ("treasury/treasury.py", "Treasury._external_eval_now"): [
         "sent_symbol(s)",
