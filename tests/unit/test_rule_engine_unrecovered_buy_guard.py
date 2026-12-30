@@ -23,6 +23,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -109,6 +110,7 @@ class FakeOrderTracker:
         self._records = records or {}
         self._raise = raise_on_query
         self.calls: list[dict[str, str]] = []
+        self.submissions = SimpleNamespace(unanswered=lambda *_: [])
 
     def doubts(self, account_id: str) -> list[object]:
         """빠진 체결이 없다."""

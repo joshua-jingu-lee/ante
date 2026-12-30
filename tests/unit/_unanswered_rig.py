@@ -90,8 +90,16 @@ class World:
     told: list[NotificationEvent] = field(default_factory=list)
     seen: list[dict[str, Any]] = field(default_factory=list)
     asked: int = 0
+    repeats: bool = False
+
+    def repeat(self) -> None:
+        """모르는 주문과 같은 종목의 매수를 잇게 미복구 매수 가드를 끈다."""
+        self.repeats = True
+        self.desk.engine.set_unrecovered_buy_overlap(BOT, True)
 
     def listen(self) -> None:
+        if self.repeats:
+            self.repeat()
         self.desk.bus.subscribe(NotificationEvent, self.told.append, priority=0)
 
     async def reboot(self, *, bot: bool = True) -> None:
