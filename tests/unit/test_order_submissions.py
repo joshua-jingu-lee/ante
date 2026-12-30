@@ -28,7 +28,7 @@ from ante.broker.exceptions import (
 )
 from ante.core.fill_report import order_number_key
 from ante.eventbus.events import OrderFailedEvent, OrderSubmittedEvent
-from ante.trade.order_submissions import RECORD_LIMIT, OrderSubmissions
+from ante.trade.order_submissions import RECORD_LIMIT, OrderSubmissions, Submission
 from tests.unit._async_test_utils import until
 from tests.unit._ending_rig import (
     ACCOUNT,
@@ -758,6 +758,23 @@ async def test_a_row_that_could_not_be_dropped_is_dropped_at_the_next_end(
 
     assert submissions._sending == {}
     assert committed(made.desk.path, "order_submissions") == []
+
+
+async def test_the_end_of_another_order_keeps_the_row_of_an_unknown_one(
+    desk: Desk,
+) -> None:
+    """모름으로 옮긴 주문의 저장이 끝나기 앞에 다른 주문이 끝나도 그 행은 남는다."""
+    store = desk.tracker.submissions
+    row = Submission(
+        "unknown", ACCOUNT, "b", "s", "1", "buy", "limit", 1, 1, None, "KRX", "t", "d"
+    )
+    assert await store.record(row)
+    assert await store.record(dataclasses.replace(row, order_id="refused"))
+    store.finish("unknown", alive=True, number=None)
+    await store.close("refused", alive=False, number=None)
+    assert [r["order_id"] for r in committed(desk.path, "order_submissions")] == [
+        "unknown"
+    ]
 
 
 # ── 고치기 전과의 견줌 ──

@@ -15,7 +15,7 @@ import json
 import shutil
 import sys
 import tempfile
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from itertools import product
 from pathlib import Path
 from typing import Any
@@ -51,8 +51,9 @@ LOST: dict[str, Any] = {
 "접수 여부를 모르게 하는 답."
 CUT, UNTRACKED = "제출이 도중에 취소됨", "추적의 실패"
 DEAD = "제출 도중에 서버가 죽음"
+UNSAVED = "답 없음과 해제의 저장 실패"
 OK, REFUSED = "성공", "분명한 거부"
-UNKNOWN = {*LOST, CUT, UNTRACKED, DEAD}
+UNKNOWN = {*LOST, CUT, UNTRACKED, DEAD, UNSAVED}
 "끝을 모르는 제출의 끝."
 NOWHERE = "접수되지 않음"
 ENDINGS: dict[str, tuple[str, ...]] = {
@@ -62,6 +63,7 @@ ENDINGS: dict[str, tuple[str, ...]] = {
     CUT: tuple(WORLDS),
     UNTRACKED: tuple(w for w in WORLDS if w != NOWHERE),
     DEAD: tuple(WORLDS),
+    UNSAVED: tuple(WORLDS),
 }
 "제출의 끝마다 있을 수 있는 증권사의 사실."
 
@@ -229,6 +231,24 @@ async def _cancelled(at: World, kind: str, taken: bool, *, dead: bool) -> None:
         await at.reboot()
 
 
+@contextlib.contextmanager
+def _unsaved(at: World) -> Iterator[None]:
+    """예약의 행을 지우는 문장이 실패한다. 실패의 통보를 처리하는 동안이다."""
+    db: Any = at.desk.db
+    real = db.execute
+
+    async def failing(sql: str, params: Any = ()) -> Any:
+        if "DELETE FROM treasury_reservations" in sql:
+            raise OSError("disk I/O error")
+        return await real(sql, params)
+
+    db.execute = failing
+    try:
+        yield
+    finally:
+        db.execute = real
+
+
 async def buy(at: World, kind: str, ending: str, fact: str) -> None:
     """매수 하나를 내고 그렇게 끝낸다."""
     at.sent_on = clock.now(KST).strftime("%Y%m%d")
@@ -237,7 +257,9 @@ async def buy(at: World, kind: str, ending: str, fact: str) -> None:
     if ending in (CUT, DEAD):
         await _cancelled(at, kind, taken, dead=ending == DEAD)
     else:
-        answer = NO if ending == REFUSED else LOST.get(ending)
+        answer = (
+            NO if ending == REFUSED else {**LOST, UNSAVED: TimeoutError}.get(ending)
+        )
 
         def lost() -> Any:
             if taken:
@@ -254,8 +276,10 @@ async def buy(at: World, kind: str, ending: str, fact: str) -> None:
 
             tracker.open = failing  # type: ignore[method-assign, assignment]
         order = stop_limit() if kind == "stop_limit" else signal(kind)
+        broken = _unsaved(at) if ending == UNSAVED else contextlib.nullcontext()
         try:
-            await at.desk.give(order)
+            with broken:
+                await at.desk.give(order)
         finally:
             tracker.open = real  # type: ignore[method-assign]
             exchange.refusals.clear()
