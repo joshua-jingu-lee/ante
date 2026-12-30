@@ -147,13 +147,11 @@ class UnansweredOrders:
             told[order.order_id] = (notice, [row])
         pairs = {(order_id, "") for order_id in told}
         paired = {order_id for order_id, _ in pairs | self._found}
-        unsure: dict[str, list[SeenRow]] = dict.fromkeys(last - paired, [])
+        unsure = last - paired - {order.order_id for order in found.ended}
+        vague: dict[str, list[SeenRow]] = {}
         for kind, group, left in found.notices:
             ids = [order.order_id for order in group]
-            for order_id in unsure.keys() & set(ids):
-                unsure[order_id] = left
-                if kind is not NoticeKind.UNCLEAR:
-                    del unsure[order_id]
+            vague |= dict.fromkeys(ids, left)
             if kind is NoticeKind.NOT_FOUND and ids[0] in unknown:
                 left = [r for r in left if _original(r) not in numbers]
                 why = "" if rows else "그 날의 체결 내역에 행이 없습니다."
@@ -164,7 +162,8 @@ class UnansweredOrders:
                 told |= dict.fromkeys(ids, (notice, left))
             elif waiting := [here[i] for i in ids if i in unknown]:
                 await self._told(("가름", *ids), self._notice(kind, waiting, left))
-        for order_id, left in unsure.items() if whole else ():
+        for order_id in unsure if whole else ():
+            left = vague.get(order_id, [])
             notice = self._notice(NoticeKind.UNCLEAR, [here[order_id]], left, _UNSURE)
             told[order_id] = (notice, [])
         for order_id, (notice, seen) in list(told.items()):
@@ -174,7 +173,7 @@ class UnansweredOrders:
             else:
                 self._found |= {(row.key, day) for row in seen}
                 self._found |= {(order_id, "")} & pairs
-        dropped = last if whole else last - unsure.keys()
+        dropped = last if whole else last - unsure
         ended = unknown & (told.keys() | {i for i, _ in self._found})
         await store.end(ended, clock.now(UTC).isoformat(), dropped)
 
