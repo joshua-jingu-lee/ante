@@ -28,6 +28,7 @@ from tests.unit._budget_overlap_rig import (
     ACCOUNT,
     ALLOCATED,
     BOT,
+    BUY_RATE,
     LIVE,
     VIRTUAL,
     Stack,
@@ -45,11 +46,10 @@ from tests.unit.test_bot_stop_cancels_orders import (
 from tests.unit.test_virtual_fill_overlap import suspend
 
 PRICE = 50_000.0
-COST = round(PRICE * 1.00015, 4)
+COST = round(PRICE * (1 + BUY_RATE), 4)
+"예약하고, 정산이 지출로 옮기는 금액. 가상과 실전이 같다."
 OTHER = "bot-b"
 CLOSED = 3_000.0
-SPENT = {LIVE: PRICE, VIRTUAL: COST}
-"정산이 지출로 옮기는 금액. 실전의 체결에는 수수료가 실리지 않는다."
 Boot = Callable[..., Awaitable[Stack]]
 
 both = pytest.mark.parametrize("mode", [LIVE, VIRTUAL])
@@ -195,7 +195,7 @@ async def _never_stopped(boot: Boot, mode: str) -> tuple[float, float, float]:
         await stack.fill_open()
         assert await stack.publisher.catch_up_once() == 1
     after = funds(stack)
-    assert after == (ALLOCATED - SPENT[mode], 0.0, SPENT[mode])
+    assert after == (ALLOCATED - COST, 0.0, COST)
     return after
 
 
@@ -224,7 +224,7 @@ async def test_every_way_of_stopping_keeps_it_until_it_settles(
     assert funds(stack) == before
     assert released(stack) == []
     assert await stack.publisher.catch_up_once() == 1
-    assert funds(stack) == (ALLOCATED - SPENT[mode], 0.0, SPENT[mode])
+    assert funds(stack) == (ALLOCATED - COST, 0.0, COST)
     assert stack.problems() == []
 
 
@@ -242,7 +242,7 @@ async def test_a_boot_after_a_kill_keeps_it_until_it_settles(
     await again.treasury.reclaim_bot_reservations(BOT)
     assert funds(again) == before
     assert await again.publisher.catch_up_once() == 1
-    assert funds(again) == (ALLOCATED - SPENT[mode], 0.0, SPENT[mode])
+    assert funds(again) == (ALLOCATED - COST, 0.0, COST)
     assert again.problems() == []
 
 
@@ -295,8 +295,8 @@ async def test_a_fill_that_never_publishes_ties_the_money_until_the_delete(
     await within(manager.delete_bot(BOT))
     assert stack.treasury.get_budget(BOT) is None
     assert stack.treasury.get_reservations(BOT) == {}
-    given_back = ALLOCATED - (2 * PRICE if mode == LIVE else 0.0)
-    assert stack.treasury.unallocated == unallocated + given_back
+    given_back = ALLOCATED - (2 * COST if mode == LIVE else 0.0)
+    assert stack.treasury.unallocated == pytest.approx(unallocated + given_back)
 
 
 @both
@@ -506,7 +506,7 @@ async def test_a_stop_ends_while_the_delivery_is_stuck(
         stack = await boot(mode)
         assert await stack.publisher.catch_up_once() == 2
     await until(lambda: not stack.treasury.get_reservations(BOT), "정산됐다")
-    spent = 2 * SPENT[mode]
+    spent = 2 * COST
     assert funds(stack) == (ALLOCATED - spent, 0.0, spent)
 
 
@@ -522,7 +522,7 @@ def _stopping(stack: Stack, how: str) -> Coroutine[Any, Any, Any]:
 LOT = 10.0
 LATE = 4.0
 LOT_COST = round(LOT * COST, 4)
-LATE_SPENT = LATE * PRICE
+LATE_SPENT = LATE * COST
 
 
 async def ended(stack: Stack, status: str = "expired") -> tuple[str, str]:

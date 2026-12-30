@@ -136,7 +136,7 @@ def test_control_a_second_publisher_is_found(body: str) -> None:
 
 
 def test_control_a_publisher_inside_the_gateway_is_found() -> None:
-    line = "        if await self._skips_broker_submit(event):\n"
+    line = "        if await self._skips_broker_submit(event.account_id):\n"
     changed = _changed(_HOME, line, f"        OrderRequestEvent()\n{line}")
     found = builders(changed, REQUEST) - builders(_sources(), REQUEST)
     assert found == {(_HOME, "APIGateway._on_order_approved")}

@@ -214,6 +214,10 @@ class BrokerAdapter(ABC):
         """증권사에 살아 있는 주문. 답할 수 없으면 ``None`` 이고 그것이 기본이다."""
         return None
 
+    async def cancel_ends(self, since: str) -> list[dict[str, Any]] | None:
+        """``since`` (``YYYYMMDD``)부터의 주문마다 취소로 끝났는지. 기본은 ``None``."""
+        return None
+
     async def ask_living_orders(
         self, since: float, *, fresh: bool = False
     ) -> LivingAnswer:

@@ -201,6 +201,7 @@ ROW_MODULES = (
     "broker/fill_scheduler.py",
     "broker/stop_limit_watch.py",
     "broker/submission_match.py",
+    "broker/kis_overseas_end.py",
     "trade/fill_applier.py",
     "trade/order_numbers.py",
 )

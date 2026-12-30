@@ -36,8 +36,8 @@ from ante.account.models import (
     Account,
     AccountStatus,
     TradingMode,
+    commission_rates,
     is_storable_rate,
-    is_usable_rate,
     missing_required_credentials,
 )
 from ante.account.presets import (
@@ -559,6 +559,14 @@ class AccountService:
         place = self._facts(account_id)
         return market_of(place.broker_type, place.exchange, place.currency)
 
+    def commission_rates(self, account_id: str) -> tuple[float, float] | None:
+        """매수와 매도의 요율. 쓸 수 없으면 ``None``, 삭제됐거나 모르면 예외다."""
+        account = self._accounts.get(account_id)
+        if account is None:
+            self._facts(account_id)
+            raise AccountDeletedException(f"삭제된 계좌입니다: '{account_id}'")
+        return commission_rates(account)
+
     def _remember(self, account: Account) -> Account:
         """메모리에 두지 않는 계좌의 시장과 하루의 재료를 기억한다."""
         self._places[account.account_id] = _Place(
@@ -709,7 +717,7 @@ class AccountService:
     async def _reject_open_reservations(self, account: Account, rate: Any) -> None:
         """예약이 남은 매수가 있는 계좌의 쓸 수 있는 매수 요율을 바꾸지 않는다."""
         stored = account.buy_commission_rate
-        if not is_usable_rate(stored) or float(stored) == float(rate):
+        if not is_storable_rate(stored) or float(stored) == float(rate):
             return
         try:
             rows = await self._db.execute_fetch_all(

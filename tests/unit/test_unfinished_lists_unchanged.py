@@ -275,7 +275,7 @@ async def test_an_alert_that_could_not_be_published_is_told_by_the_next_unfinish
 
 @pytest.mark.parametrize("shape", [NO_KEYS, LAST_PAGE, *UNSAID])
 @pytest.mark.parametrize(
-    ("quantity", "reserved"), [(0.0, 10_001.5), (4.0, 6_001.5), (LOT, 0.0)]
+    ("quantity", "reserved"), [(0.0, 10_001.5), (4.0, 6_000.9), (LOT, 0.0)]
 )
 async def test_received_fills_are_applied_once(
     hands: Hands, shape: str, quantity: float, reserved: float
