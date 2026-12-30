@@ -261,10 +261,14 @@ def test_every_registered_type_answers_as_written(paper: bool) -> None:
 def test_the_proofs_of_the_live_account_do_not_open_the_paper_one(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """실전인지 모르는 어댑터도 닫혀 있다."""
     kind = BROKER_REGISTRY["kis-overseas"]
     monkeypatch.setattr(kind, "history_proofs", NEEDED)
     assert _answers(NEEDED, False)["kis-overseas"] is True
     assert _answers(NEEDED, True)["kis-overseas"] is False
+    unread: BrokerAdapter = object.__new__(kind)
+    assert not hasattr(unread, "is_paper")
+    assert history_proved(unread, NEEDED) is False
 
 
 def test_control_another_place_of_the_proofs_is_caught() -> None:
