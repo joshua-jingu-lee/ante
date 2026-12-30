@@ -79,6 +79,27 @@ async def rested(ready: Bench) -> Any:
 MARK = (BOT, SYMBOL, FillDoubt.NAMELESS.value)
 
 
+async def test_what_no_round_has_compared_is_not_known(ready: Bench) -> None:
+    """받아들이는 대가: 대사가 견주기 앞의 외부의 매매는 까닭이 있든 없든 판정에 없다.
+    앞의 매수는 장부로 판정한다."""
+    engine = ready.desk.engine
+    engine.clear_rules()
+    limit = (HELD + 2) * 1000.0
+    engine.add_account_rule(PositionSizeRule("r", {"max_position_amount": limit}))
+    assert (marks(ready), await judged(ready.desk, SAME)) == ([], "")
+    await ready.reconcile()
+    assert "exceed" in await judged(ready.desk, SAME)
+
+
+async def test_a_mark_of_another_account_does_nothing_here(ready: Bench) -> None:
+    tracker = ready.desk.tracker
+    tracker.rest("another", BOT, SYMBOL, "까닭")
+    assert (marks(ready), await judged(ready.desk, SAME)) == ([], "")
+    assert not tracker.only_rested(ACCOUNT)
+    await ready.reconcile()
+    assert [m.symbol for m in tracker.rests("another")] == [SYMBOL]
+
+
 # ── 세운다 ──
 
 
@@ -149,17 +170,19 @@ async def test_an_ordinary_correction_never_sets_a_mark(
 # ── 새로 세우지 않고, 있으면 남긴다 ──
 
 
+@pytest.mark.parametrize("side", ["buy", "sell"])
 async def test_a_difference_an_open_order_explains_keeps_the_mark(
-    ready: Bench,
+    ready: Bench, side: str
 ) -> None:
     """받아들이는 대가: 표지가 있으면 그 주문이 끝난 뒤의 대사까지 막히고, 없으면
     그 대사까지 판정대로다."""
-    odno = await ready.order("buy")
+    ready.exchange.positions = {SYMBOL: HELD + (3 if side == "buy" else -3)}
+    odno = await ready.order(side)
     await ready.reconcile()
     assert (marks(ready), await judged(ready.desk, SAME)) == ([], "")
     await ready.desk.tracker.mark_terminal(odno, "cancelled")
     await rested(ready)
-    again = await ready.order("buy")
+    again = await ready.order(side)
     for shape in (WHOLE, NO_KEYS, WHOLE):
         await ready.reconcile(shape)
         assert marks(ready) == [MARK]
@@ -189,6 +212,7 @@ async def test_a_round_that_only_looks_neither_sets_nor_clears(
         doubt(ready)
     await look()
     assert marks(ready) == []
+    assert (await judged(ready.desk, SAME) == "") is not why
     mark = await rested(ready)
     if why:
         doubt(ready)
