@@ -13,6 +13,7 @@ from typing import Any
 
 from ante.account.models import AccountStatus
 from ante.core.price import SYNCED_PRICE_MISSING
+from ante.eventbus.events import OrderApprovedEvent
 from ante.rule.base import Rule, RuleAction, RuleContext, RuleEvaluation, RuleResult
 from ante.rule.global_rules import DailyLossLimitRule
 from ante.rule.strategy_rules import TradeFrequencyRule, UnrealizedLossLimitRule
@@ -224,6 +225,25 @@ async def leave_open(made: Bench, submitted_at: str) -> None:
     )
 
 
+async def _left_unknown(made: Bench) -> None:
+    """접수 여부를 모르는 매수 하나를 제출 기록에 둔다(#3945)."""
+    tracker = made.desk.tracker
+    await tracker.record_submission(
+        OrderApprovedEvent(
+            account_id=ACCOUNT,
+            order_id=GUARDED,
+            bot_id=BOT,
+            strategy_id=STRATEGY,
+            symbol=SYMBOL,
+            side="buy",
+            quantity=LOT,
+            price=LIMIT,
+            order_type="limit",
+        )
+    )
+    await tracker.submissions.close(GUARDED, alive=True, number=None)
+
+
 def nothing_held(made: Bench) -> None:
     made.inputs.held = 0.0
 
@@ -272,6 +292,7 @@ NEW_SCENARIOS = [
     Scenario(NEW, "missing-fill", _with(_missing_fill)),
     Scenario(NEW, "guarded", _with(nothing_held), _left_open(HOUR_AGO)),
     Scenario(NEW, "guarded-held", _order("buy"), _left_open(HOUR_AGO)),
+    Scenario(NEW, "guarded-unknown", _order("buy"), _left_unknown),
     Scenario(NEW, "guarded-ahead", _with(nothing_held), _left_open(HOUR_AHEAD)),
     Scenario(NEW, "bad-side", _order("hold")),
     Scenario(NEW, "bad-type", _order(order_type="stop")),

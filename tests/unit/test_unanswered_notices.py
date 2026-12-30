@@ -32,6 +32,7 @@ async def at(tmp_path: Path) -> AsyncIterator[World]:
     manual = Hands(tmp_path / "clock").clock
     with clock.use_clock(manual):
         async with world(tmp_path / "ledger.db", manual) as made:
+            made.repeat()
             await made.desk.hold()
             made.told.clear()
             yield made
