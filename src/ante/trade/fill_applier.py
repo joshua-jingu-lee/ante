@@ -13,6 +13,7 @@ from datetime import UTC
 from typing import TYPE_CHECKING, Any, ClassVar
 from uuid import uuid4
 
+from ante.account.errors import AccountDeletedException
 from ante.account.presets import Market, account_market
 from ante.account.scoping import require_account_id
 from ante.core import clock
@@ -31,6 +32,7 @@ from ante.trade.models import TradeRecord, TradeStatus
 if TYPE_CHECKING:
     from datetime import datetime
 
+    from ante.broker.models import CommissionInfo
     from ante.core.database import Database
     from ante.eventbus.bus import EventBus
     from ante.eventbus.events import OrderFilledEvent
@@ -78,6 +80,7 @@ class FillApplier:
         outbox: FillOutbox | None = None,
         publisher: FillOutboxPublisher | None = None,
         market: Callable[[str], Market] = lambda _: account_market(None),
+        fees: Callable[[str], CommissionInfo | None] | None = None,
     ) -> None:
         self._db = db
         self._tracker = order_tracker
@@ -86,6 +89,7 @@ class FillApplier:
         self._outbox = outbox
         self._publisher = publisher
         self._market = market
+        self._fees = fees
         self._lock = asyncio.Lock()
         self._told_overlaps: set[str] = set()
 
@@ -197,6 +201,7 @@ class FillApplier:
         assert isinstance(record, OrderTrackerRecord)
         fill_dedup_key = ""
         currency = market_or_default(self._market, account_id).currency
+        fees, unread = self._read_fees(account_id)
         counted, average = observed_cumulative, price
         with self._position_history.defer_cache():
             async with self._db.transaction():
@@ -230,6 +235,8 @@ class FillApplier:
                 delta = result.delta
                 if delta <= 0:
                     return 0.0
+                amount = delta * result.price
+                commission = fees.calculate(record.side, amount) if fees else 0.0
                 trade = TradeRecord(
                     trade_id=uuid4(),
                     bot_id=record.bot_id,
@@ -240,6 +247,7 @@ class FillApplier:
                     price=result.price,
                     status=TradeStatus.FILLED,
                     order_type=record.order_type,
+                    commission=commission,
                     timestamp=clock.now(UTC),
                     order_id=order_id,
                     account_id=account_id,
@@ -261,6 +269,7 @@ class FillApplier:
                         result.price,
                         fill_dedup_key,
                     )
+                    payload |= {"commission": commission} if commission else {}
                     await self._outbox.enqueue(
                         fill_dedup_key=fill_dedup_key, payload=payload
                     )
@@ -269,24 +278,58 @@ class FillApplier:
             order_id, result.confirmed_cumulative, result.new_status
         )
 
+        if fees is None:
+            self._tell_unusable(account_id, order_id, unread)
         if self._outbox is not None:
             if self._publisher is not None:
                 self._publisher.notify()
         else:
             await self._publish_filled(
-                record, order_id, broker_order_id, delta, result.price
+                record, commission, order_id, broker_order_id, delta, result.price
             )
         logger.info(
-            "체결 반영: order=%s odno=%s %s %s delta=%s @ %s (cumulative=%s)",
+            "체결 반영: order=%s odno=%s %s %s delta=%s @ %s commission=%s "
+            "(cumulative=%s)",
             order_id,
             broker_order_id,
             record.side,
             record.symbol,
             delta,
             result.price,
+            commission,
             result.confirmed_cumulative,
         )
         return delta
+
+    def _read_fees(
+        self, account_id: str
+    ) -> tuple[CommissionInfo | None, Exception | None]:
+        """계좌의 요율과, 읽다 난 예외. 체결은 이미 났으므로 올리지 않는다."""
+        try:
+            return self._fees(account_id) if self._fees else None, None
+        except Exception as exc:
+            logger.debug("수수료율을 읽지 못함: account=%s", account_id, exc_info=True)
+            return None, exc
+
+    def _tell_unusable(
+        self, account_id: str, order_id: str, unread: Exception | None
+    ) -> None:
+        """수수료를 0으로 적은 체결의 로그. 삭제된 계좌면 경고, 그 밖은 오류다."""
+        if isinstance(unread, AccountDeletedException):
+            logger.warning(
+                "계좌가 삭제돼 요율을 알 수 없다 — 수수료를 0으로 적는다: order=%s",
+                order_id,
+            )
+        elif self._fees is not None:
+            logger.error(
+                "계좌의 수수료율을 쓸 수 없어 체결의 수수료를 0으로 적었다: account=%s "
+                "order=%s. 서버를 멈추고 `ante account set-commission %s --buy-rate "
+                "<비율> --sell-rate <비율>`로 두 율을 고치세요.",
+                account_id,
+                order_id,
+                account_id,
+                exc_info=unread,
+            )
 
     async def _save_trade(self, trade: TradeRecord) -> None:
         """trades 테이블에 체결 기록 insert (트랜잭션 내)."""
@@ -347,6 +390,7 @@ class FillApplier:
     async def _publish_filled(
         self,
         record: object,
+        commission: float,
         order_id: str,
         broker_order_id: str,
         delta: float,
@@ -368,6 +412,7 @@ class FillApplier:
                 side=record.side,
                 quantity=delta,
                 price=price,
+                commission=commission,
                 order_type=record.order_type,
                 exchange=record.exchange or "KRX",
             )

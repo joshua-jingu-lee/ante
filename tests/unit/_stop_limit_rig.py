@@ -294,8 +294,15 @@ WATCHED: tuple[type[Event], ...] = (
 class Desk(Stack):
     """실전투자 계좌의 봇 하나와 그 주문의 길 전부."""
 
-    def __init__(self, path: Path, exchange: Exchange, broker: Any = None) -> None:
-        super().__init__(path, LIVE)
+    def __init__(
+        self,
+        path: Path,
+        exchange: Exchange,
+        broker: Any = None,
+        *,
+        fees: bool = True,
+    ) -> None:
+        super().__init__(path, LIVE, fees=fees)
         self.exchange = exchange
         self.broker: Any = broker or adapter(exchange)  # type: ignore[arg-type]
         self.script = Script()
@@ -524,13 +531,17 @@ def an_update() -> OrderSubmittedEvent:
 
 
 class Hands:
-    """기동을 여러 번 할 수 있는 한 벌: 시계, 증권사, DB 파일."""
+    """기동을 여러 번 할 수 있는 한 벌: 시계, 증권사, DB 파일.
+
+    ``fees`` 를 끄는 것은 수수료를 적기 전의 코드로 뜬 표와 견주는 테스트뿐이다(#3962).
+    """
 
     def __init__(self, path: Path, at: datetime = TEN) -> None:
         self.path = path
         self.clock = ManualClock(at)
         self.exchange = Exchange()
         self.broker: Any = None
+        self.fees = True
         self.opened: list[Desk] = []
 
     async def boot(
@@ -538,7 +549,7 @@ class Hands:
     ) -> Desk:
         """새 서비스들을 같은 DB 파일과 증권사 위에 올린다."""
         fresh = not self.opened
-        desk = Desk(self.path, self.exchange, self.broker)
+        desk = Desk(self.path, self.exchange, self.broker, fees=self.fees)
         await desk.open(fund=fresh)
         self.opened.append(desk)
         await desk.manage(strategy, start=start)

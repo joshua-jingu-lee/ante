@@ -15,6 +15,7 @@ from pathlib import Path
 from ante.broker.exceptions import CircuitOpenError
 from ante.core import clock
 from ante.eventbus.events import OrderFilledEvent
+from tests.unit._budget_overlap_rig import BUY_RATE, SELL_RATE
 from tests.unit._revised_rig import PRICE, Applied, Revised, lost, revised
 from tests.unit._stop_limit_rig import NO, SYMBOL, Hands, within
 from tests.unit.test_kis_order_outcome_unknown import _status
@@ -137,9 +138,11 @@ class _Cell:
             self.wrong.append(f"끝의 누적 {counts}, 증권사 {quantity}")
         if quantity and abs(record.avg_fill_price - amount / quantity) > 1e-6:
             self.wrong.append(f"평균 {record.avg_fill_price}, {amount / quantity}")
+        settled = amount * (1 + BUY_RATE if self.side == "buy" else 1 - SELL_RATE)
         for name, booked in (await self.booked()).items():
-            if abs(booked - amount) > 1e-6:
-                self.wrong.append(f"{name} {booked}, 증권사 {amount}")
+            due = settled if name == "예산" else amount
+            if abs(booked - due) > 1e-6:
+                self.wrong.append(f"{name} {booked}, 증권사 {due}")
         held = await at.desk.positions.get_current("bot-a", SYMBOL, account_id="acc")
         start = 0.0 if self.side == "buy" else 10.0
         if abs(held["quantity"] - start) != quantity:

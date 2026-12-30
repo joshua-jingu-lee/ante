@@ -53,12 +53,12 @@ DB 트랜잭션으로 수행한다. 백스톱 경로(REST
 1. `lookup_order_id`로 추적 주문 확인. 없으면 **무시**(self/external 경계 — 진짜
    외부 포지션은 reconciler 영역).
 2. `Database.transaction()` 단일 트랜잭션 안에서: CAS advance(delta 산출) →
-   `delta<=0`이면 no-op → `delta>0`이면 `TradeRecord` insert +
+   `delta<=0`이면 no-op → `delta>0`이면 [수수료](../broker-adapter/06-broker-presets.md#체결의-수수료)를 실은 `TradeRecord` insert +
    `PositionHistory.on_trade` + (#1949) `OrderFilledEvent` payload를
    `fill_outbox`에 INSERT → commit.
 3. commit 이후 `FillOutboxPublisher` 워커가 outbox 미발행분을 at-least-once 발행
    한다(이벤트는 quantity=delta, price=그 체결분의 단가
-   ([broker-adapter/18](../broker-adapter/18-fill-recovery.md) §4.3), order_id/bot_id/strategy_id/
+   ([broker-adapter/18](../broker-adapter/18-fill-recovery.md) §4.3), commission=거래의 행의 값, order_id/bot_id/strategy_id/
    account_id는 tracker 복원, `fill_dedup_key` 포함). outbox 미주입 fallback
    경로는 commit 직후 직접 1회 발행한다(crash window 잔존, #1949 이전 동작).
 

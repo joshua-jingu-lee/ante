@@ -115,7 +115,7 @@ async def _run(at: Revised, cell: str, side: str, *, backwards: bool) -> list[st
             return ["그 번호가 나지 않았다"]
     held = await at.desk.positions.get_current("bot-a", SYMBOL, account_id="acc")
     start, sign = (10.0, -1.0) if side == "sell" else (0.0, 1.0)
-    rest = COST - expected * LIMIT if expected < 10.0 and side == "buy" else 0.0
+    rest = COST * (1 - expected / 10.0) if expected < 10.0 and side == "buy" else 0.0
     record = await at.record()
     seen = {
         "정정": exchange_revised(at) == cell.split().count("r"),

@@ -8,10 +8,11 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from decimal import Decimal
+from functools import partial
 from types import SimpleNamespace
 from typing import Any
 
-from ante.account.models import Account, TradingMode
+from ante.account.models import Account, TradingMode, commission_rates
 from ante.account.presets import BROKER_PRESETS
 from ante.account.readiness import (
     ALL_FLAGS,
@@ -28,6 +29,7 @@ from ante.eventbus.events import (
     OrderRejectedEvent,
     OrderValidatedEvent,
 )
+from ante.main import _account_fees
 from ante.trade.fill_applier import FillApplier
 from ante.trade.fill_outbox import FillOutbox, FillOutboxPublisher
 from ante.trade.order_tracker import OrderTracker
@@ -101,6 +103,9 @@ class Accounts:
     async def get(self, account_id: str) -> Account:
         return self._known[account_id]
 
+    def commission_rates(self, account_id: str) -> tuple[float, float] | None:
+        return commission_rates(self._known[account_id])
+
     def get_sync(self, account_id: str) -> Account:
         return self._known[account_id]
 
@@ -163,6 +168,7 @@ class Book:
             position_history=self.positions,
             eventbus=self.bus,
             outbox=self.outbox,
+            fees=partial(_account_fees, Accounts(acct)),
         )
         self.publisher = FillOutboxPublisher(outbox=self.outbox, eventbus=self.bus)
         self.performance = PerformanceTracker(db)
