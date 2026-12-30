@@ -495,6 +495,8 @@ ante broker order-history --account <account_id> [--from <날짜>] [--to <날짜
 ante broker reconcile --account <account_id> [--fix]  # 시스템↔증권사 포지션 대사 (scope: broker:read, --fix 시 broker:admin 추가)
 ```
 
+`broker reconcile`의 응답의 키와 `--fix`가 고치지 않은 종목의 줄은 [ipc.md](../ipc/ipc.md)의 Broker 절이 정한다.
+
 모든 `broker` live 커맨드는 서버가 시작 시 생성한 BrokerAdapter를 통해 실행하는
 런타임 IPC 커맨드다. CLI가 별도 adapter를 직접 생성하면 credentials 복호화, 연결
 상태, rate limit, circuit breaker, audit 경로가 서버와 분리되므로 허용하지 않는다.
