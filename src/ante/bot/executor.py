@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import Counter
-from collections.abc import Awaitable, Callable, Collection, Coroutine, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Protocol, assert_never
@@ -56,6 +56,7 @@ from ante.bot.lifecycle import (
 )
 from ante.broker.order_types import cancels_past_breaker
 from ante.core import clock
+from ante.core.fill_report import Stage as SubmitStage
 from ante.eventbus.events import (
     BotErrorEvent,
     BotRestartExhaustedEvent,
@@ -581,20 +582,22 @@ class BotEffects:
         if self._run is not None:
             self._run.stopped = True
         if state.run == self._marked_run:
-            self._mark = replace(self._mark, at=stamp(at, self._mark.last))
+            mark = self._mark
+            self._mark = replace(mark, at=stamp(at, mark.last, mark.sent))
             return self._mark.at
         self._marked_run = state.run
         if state.shutting_down:
             self._mark = StopMark()
         else:
-            orders, last = self._orders_now()
-            self._mark = StopMark(stamp(at, last), frozenset(orders), last)
+            mark = self._orders_now()
+            self._mark = replace(mark, at=stamp(at, mark.last, mark.sent))
         return self._mark.at
 
-    def _orders_now(self) -> tuple[Collection[str], str]:
-        """지금 열렸거나 제출 중인 주문과 추적의 마지막 주문. 읽지 못하면 없다."""
+    def _orders_now(self) -> StopMark:
+        """지금 열렸거나 보냈거나 접수 여부를 모르는 주문의 표지. 못 읽으면 비었다."""
         ports, bot = self._ports, self._bot
         orders: set[str] = set()
+        sent: set[str] = set()
         last = ""
         try:
             if ports.tracker is not None:
@@ -603,12 +606,16 @@ class BotEffects:
                     bot.config.account_id, bot.bot_id
                 )
                 orders.update(record.order_id for record in opened)
+                unknown = ports.tracker.submissions.unanswered(
+                    bot.config.account_id, (SubmitStage.UNKNOWN,)
+                )
+                sent.update(o.order_id for o in unknown if o.bot_id == bot.bot_id)
             if ports.pending_submits is not None:
-                orders.update(ports.pending_submits())
+                sent.update(filter(None, ports.pending_submits()))
         except Exception:
             logger.exception("정지 때의 주문을 읽지 못함: %s", bot.bot_id)
-            return (), ""
-        return orders, last
+            return StopMark()
+        return StopMark("", frozenset(orders | sent), last, frozenset(sent))
 
     async def _save_desired(self, effect: SaveDesired, state: Lifecycle) -> None:
         """기한 안에서 바라는 상태를 쓴다. 기한을 넘긴 쓰기는 끊지 않고 쥔다."""

@@ -30,6 +30,7 @@ from ante.bot.desired_store import (
     StopMark,
     last_order,
     saved_of,
+    sent_orders,
     shown,
 )
 from ante.bot.exceptions import (
@@ -1303,11 +1304,11 @@ class BotManager:
         self, bot_id: str, account_id: str, row: DesiredRow | None
     ) -> StopMark:
         """저장된 행의 정지가 취소하기로 한 주문. 가를 수 없으면 주문이 없다."""
-        tracker, last = self._order_tracker, last_order(row)
-        if row is None or tracker is None or not last:
+        tracker, last, sent = self._order_tracker, last_order(row), sent_orders(row)
+        if row is None or tracker is None or not (last or sent):
             return StopMark()
-        orders = await tracker.open_through(account_id, bot_id, last)
-        return StopMark(row.updated_at, orders, last)
+        orders = await tracker.open_through(account_id, bot_id, last, sent)
+        return StopMark(row.updated_at, orders, last, sent)
 
     async def owed_of(self, bot_id: str, account_id: str) -> Owed | None:
         """그 봇의 열린 주문 가운데 다시 취소할 것. 목록에 없으면 저장된 행을 읽는다."""
