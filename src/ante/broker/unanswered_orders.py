@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
 from functools import partial
 from typing import TYPE_CHECKING
@@ -16,7 +16,7 @@ from ante.broker.submission_match import (
     match_submissions,
 )
 from ante.broker.unfinished_lists import NAMELESS_FILLS, logged
-from ante.broker.unfit_fills import _nowhere, _shown, _todo
+from ante.broker.unfit_fills import _nowhere, _shown
 from ante.core import clock
 from ante.core.fill_report import order_number_key
 from ante.core.time import business_date
@@ -43,6 +43,17 @@ def _asked(order: Submission) -> Unanswered:
     sent = (order.submitted_date, order.symbol, order.side, order.quantity)
     return Unanswered(
         order.order_id, order.bot_id, order.order_type, Terms(*sent, *prices)
+    )
+
+
+def _todo(bots: Iterable[str]) -> str:
+    """끝나지 않은 주문의 알림에 적는 할 일."""
+    ends = [f"`ante bot stop {b}`, `ante bot remove {b} --yes`" for b in bots]
+    return (
+        "증권사 앱에서 이 주문을 확인하세요. 체결됐어도 장부에 반영되지 않습니다. "
+        "주문을 낸 날이 지나면 그 날의 체결 내역으로 끝내고, 내역으로 가를 수 없으면 "
+        "끝내지 않습니다. 더 기다리지 않으려면 앱에서 이 주문과 보유를 정리한 뒤 봇을 "
+        f"정지하고 지우세요: {', '.join(ends)}"
     )
 
 
@@ -162,7 +173,7 @@ class UnansweredOrders:
         why: str = "",
     ) -> NotificationEvent:
         """주문들과 내역의 주문번호와 할 일을 적은 알림. ``why`` 는 끝낸 까닭이다."""
-        level, end = "error", "\n".join({_todo(o.bot_id): None for o in orders})
+        level, end = "error", _todo({o.bot_id: None for o in orders})
         lost = (
             "내역에서 체결을 찾았습니다. 장부에 붙이지 않고 끝냈고, 거래와 예산에 "
             "반영하지 않았습니다. 증권사 앱에서 확인하세요."

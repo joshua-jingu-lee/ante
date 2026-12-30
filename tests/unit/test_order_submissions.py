@@ -248,6 +248,20 @@ def _mistold(fault: Fault) -> str:
     return "" if unknown is (seen.submission is not None) else f"행과 끝 {codes}"
 
 
+def _silent(found: list[Fault]) -> list[str]:
+    """모르는 주문이 남았는데 알림이 나지도, 다음 폴이 내지도 않는 칸."""
+    left = [f for f in found if f.seen.submission]
+    heard = {UNKNOWN, UNTRACKED}
+    return [f.label for f in left if not heard & {*f.seen.titles, *f.seen.next}]
+
+
+def _again(found: list[Fault]) -> list[str]:
+    """이미 알렸는데 다음 폴이 같은 제목을 또 내는 칸. 발행과 표지의 사이뿐이다."""
+    return [
+        f.label for f in found if UNKNOWN in f.seen.titles and UNKNOWN in f.seen.next
+    ]
+
+
 def _broken(found: list[Fault]) -> list[str]:
     return [f"{why} — {f.label}" for f in found if (why := _wrong(f))]
 
@@ -264,6 +278,8 @@ async def test_a_cut_at_any_wait_keeps_what_may_be_at_the_broker(
     ]
     assert _broken(found) == []
     assert [f.label for f in found if _mistold(f)] == []
+    assert _silent(found) == []
+    assert _again(found) == []
     left = [f for f in found if f.seen.submission]
     gone = [f for f in found if not f.seen.submission]
     assert left and gone
@@ -282,6 +298,8 @@ async def test_a_fault_at_any_call_keeps_what_may_be_at_the_broker(
         for fault in await _calls(made, NEW, kind, side, name, error)
     ]
     assert _broken(found) == []
+    assert _silent(found) == []
+    assert all("_tell_unanswered: " in where for where in _again(found))
 
 
 @pytest.mark.parametrize(("kind", "side"), CELLS)

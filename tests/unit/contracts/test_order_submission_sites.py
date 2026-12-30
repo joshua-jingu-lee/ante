@@ -13,6 +13,8 @@ from __future__ import annotations
 import ast
 import re
 
+import pytest
+
 from tests.unit.contracts.test_broker_departures import (
     _GATEWAY,
     _MAIN,
@@ -181,6 +183,8 @@ WRITES_LEFT = [
     ("OrderSubmissions.end", "self._left.pop(order_id, None)"),
 ]
 "거울을 쓰는 자리."
+_CHANGES = re.compile(r"\._left\.(pop|popitem|update|clear|setdefault|__\w+__)$")
+"거울을 고치는 메서드."
 
 
 def ends(sources: dict[str, str]) -> set[tuple[str, str]]:
@@ -212,10 +216,10 @@ def left_writes(sources: dict[str, str]) -> list[tuple[str, str]]:
     for path, source in sources.items():
         for node, owner in _walk(ast.parse(source)):
             text = ""
-            if isinstance(node, ast.Call) and "._left.pop(" in ast.unparse(node):
+            if isinstance(node, ast.Call) and _CHANGES.search(ast.unparse(node.func)):
                 text = ast.unparse(node)
             elif isinstance(node, ast.Attribute | ast.Subscript):
-                text = ast.unparse(node) if isinstance(node.ctx, ast.Store) else ""
+                text = "" if isinstance(node.ctx, ast.Load) else ast.unparse(node)
             ours = path == SUBMISSIONS or "submissions" in text
             if ours and re.match(r"\S*\._left\b", text):
                 found.append((owner, text))
@@ -257,6 +261,49 @@ def test_the_nameless_fills_of_a_day_asked_apart_have_one_reader() -> None:
         if isinstance(node, ast.Attribute) and node.attr == "saw_nameless_apart"
     ]
     assert kept == [("src/ante/broker/unanswered_orders.py", "UnansweredOrders.settle")]
+
+
+def test_an_order_is_marked_told_in_one_place_after_the_publish() -> None:
+    sources = _sources()
+    told = [
+        (path, owner)
+        for path, source in sources.items()
+        for node, owner in _walk(ast.parse(source))
+        if isinstance(node, ast.Attribute)
+        and node.attr == "told"
+        and "submissions" in ast.unparse(node.value)
+    ]
+    assert told == [(_GATEWAY, "APIGateway._tell_unanswered")]
+    body = _function(sources[_GATEWAY], "APIGateway._tell_unanswered").body
+    assert ast.unparse(body[1]) == "await self._eventbus.publish(notice)"
+    claims = [
+        (path, owner)
+        for path, source in sources.items()
+        for node, owner in _walk(ast.parse(source))
+        if isinstance(node, ast.Attribute)
+        and node.attr == "claim"
+        and re.search(r"(submissions|^self)\.notices$", ast.unparse(node.value))
+    ]
+    assert claims == [
+        ("src/ante/broker/unanswered_orders.py", "UnansweredOrders._told"),
+        (SUBMISSIONS, "OrderSubmissions.told"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "t.submissions._left.update(x)",
+        "t.submissions._left.clear()",
+        "t.submissions._left.setdefault('o', x)",
+        "del t.submissions._left['o']",
+        "t.submissions._left |= x",
+    ],
+)
+def test_control_another_writer_of_the_mirror_is_found(line: str) -> None:
+    sources = _sources()
+    sources[_MAIN] += f"\n\ndef _p(t, x):\n    {line}\n"
+    assert left_writes(sources) != WRITES_LEFT
 
 
 def test_control_a_mirror_moved_before_the_commit_is_found() -> None:

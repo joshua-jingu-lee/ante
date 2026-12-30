@@ -200,6 +200,8 @@ async def test_a_row_that_cannot_be_told_apart_is_told_every_six_hours(
     [notice] = told(at)
     assert (notice.level, notice.title) == ("error", UNCLEAR)
     assert f"bot remove {BOT}" in notice.message and at.number in notice.message
+    assert "스스로 풀립니다" not in notice.message
+    assert "가를 수 없으면 끝내지 않습니다" in notice.message
     at.hands.clock.advance(6 * HOUR - 1)
     await at.poll()
     assert said(at) == []

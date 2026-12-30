@@ -92,8 +92,8 @@ class OrderSubmissions:
     """제출 기록의 저장소. 이 표의 SQL은 이 파일에만 있다.
 
     보내는 중인 주문은 메모리로 가른다. 보내기를 마치고 남은 행은 접수 여부를 모르는
-    주문이고 메모리에 거울이 있다. 거울은 커밋의 뒤에만 옮긴다. ``notices`` 는 그
-    주문들을 마지막으로 알린 때다.
+    주문이고 메모리에 거울이 있다. 끝과 지움은 커밋의 뒤에만 거울에
+    옮기고, 새 주문은 저장이 실패해도 거울에 둔다. ``notices`` 는 마지막으로 알린 때다.
     """
 
     def __init__(
@@ -181,8 +181,11 @@ class OrderSubmissions:
             )
         if self._sending.pop(order_id, None) is not None:
             self._left[order_id] = left
-            with self.notices.claim((order_id,)):
-                pass
+
+    def told(self, order_id: str) -> None:
+        """끝을 모르게 된 그 주문을 방금 알렸다. 폴의 알림의 간격을 여기부터 센다."""
+        with self.notices.claim((order_id,)):
+            pass
 
     async def _sweep(self) -> None:
         """끝난 주문의 행을 지운다. 실패하면 메모리에 남긴다."""
