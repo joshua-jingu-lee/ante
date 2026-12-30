@@ -125,7 +125,7 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 | 체결의 발행기가 끝나 다시 띄움 (이어지면 6시간마다) | trade (FillOutboxPublisher) | ERROR | system |
 | 전략의 훅이 끝나지 않음 — 이 봇의 같은 훅이 밀리는 중 (봇과 훅의 짝마다, 이어지면 6시간마다) | bot (HookLine) | WARNING | bot |
 | 주문 접수 여부 미상 (매수·매도 주문의 접수 여부를 알 수 없는 실패 — 응답 없음·결과를 판정하지 못한 응답, 제출 도중의 취소와 뜻밖의 예외) | gateway (APIGateway) | ERROR | trade |
-| 주문 접수 여부 미상 (끝을 모르는 동안. 다시 띄운 뒤의 첫 폴과, 마지막 알림에서 6시간마다) | broker (UnansweredOrders) | ERROR | trade |
+| 주문 접수 여부 미상 (끝을 모르는 동안. 다시 띄운 뒤의 첫 폴과, 마지막 알림에서 6시간마다. 봇마다 묶는다 — [broker-adapter/18 §4.7](../broker-adapter/18-fill-recovery.md)) | broker (UnansweredOrders) | ERROR | trade |
 | 접수 여부를 모르던 주문을 내역에서 찾지 못해 끝냄 (주문마다 한 번. 수위는 [broker-adapter/18 §4.7](../broker-adapter/18-fill-recovery.md)) | broker (UnansweredOrders) | INFO 또는 ERROR | trade |
 | 접수 여부를 모르는 주문과 맞는 주문을 가르지 못함 — 직접 확인 필요 (끝나지 않는 동안 6시간마다, 끝냈으면 한 번) | broker (UnansweredOrders) | ERROR | trade |
 | 찾지 못해 끝낸 주문의 체결이 나타남 — 직접 확인 필요 (주문마다 한 번) | broker (UnansweredOrders) | ERROR | trade |
