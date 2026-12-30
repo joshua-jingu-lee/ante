@@ -190,6 +190,7 @@ SHORT = {
     "unseen_day": "S",
     "unowned_fill": "N",
     "unanswered_order": "A",
+    "history_overdue": "R",
 }
 "판정의 글자. 통과는 o다."
 

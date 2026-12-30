@@ -56,3 +56,8 @@ def now(tz: tzinfo | None) -> datetime:
 
 def monotonic() -> float:
     return _current.monotonic()
+
+
+def overdue(since: float, interval: float) -> bool:
+    """그 단조 시각에서 주기의 두 배가 지났는지. 이어서 읽는 값의 기한이다."""
+    return monotonic() - since > 2 * interval

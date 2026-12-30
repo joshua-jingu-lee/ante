@@ -59,7 +59,6 @@ OWN = {
 STALE = {
     "xo": {
         TOGETHER: {GONE, SENDING},
-        NEXT_DAY: {GONE, SENDING},
         ENDED: {MINE, SOLD, GONE, SENDING},
     },
     "ox": {ENDED: {SOLD}},
@@ -81,7 +80,7 @@ def _expected(whose: str, question: str, rule: str, old: str) -> str:
         return "g"
     least = FillScope.ACCOUNT if whose == GONE else OWN[question]
     doubted = SCOPES[rule] is not FillScope.NONE and SCOPES[rule] >= least
-    return "A" if doubted and old in "ox" else old
+    return "A" if doubted and old in "oxR" else old
 
 
 async def test_only_the_named_buys_differ_from_before(tmp_path: Path) -> None:

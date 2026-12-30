@@ -6,12 +6,10 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
-from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator
-from contextlib import contextmanager
+from collections.abc import Awaitable, Callable, Collection, Iterable
 from enum import IntEnum, StrEnum
 from typing import TYPE_CHECKING, NamedTuple
 
-from ante.broker.exceptions import BrokerError
 from ante.broker.unfinished_lists import logged
 from ante.core.fill_report import sent_symbol
 from ante.core.notice_interval import NoticeInterval
@@ -25,17 +23,17 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _REPEATED = 3
-UNSEEN = "다시 띄운 뒤 그 날의 내역을 보지 못했다"
+UNSEEN = "그 날의 내역을 끝까지 보지 못했다"
 "보류의 까닭. 온전하지 않은 행이 아니라 아직 묻지 못한 날이다."
 _HISTORY = ("", "")
-"해석 오류를 세는 열쇠. 보류의 열쇠는 (주문, 견주는 번호)다."
+"폴의 실패를 세는 열쇠. 보류의 열쇠는 (주문, 견주는 번호)다."
 
 
 class Excuse(StrEnum):
     """이력의 조회의 실패를 차단기에 적지 않는 까닭. 묻는 주문이 모두 가져야 한다."""
 
     HELD = "보류가 걸려 있다"
-    UNSEEN = "다시 띄운 뒤 못 본 날이다"
+    UNSEEN = "아직 못 본 날이다"
     NAMELESS = "번호 없는 체결로 만료가 멈췄다"
 
 
@@ -78,6 +76,7 @@ _DETAILS = {
     "UNSEEN": "unseen_day",
     "NAMELESS": "unowned_fill",
     "UNANSWERED": "unanswered_order",
+    "UNREAD": "history_overdue",
 }
 "``FillDoubt`` 마다 거부의 사유에 적는 상세. 겹치면 앞의 것을 적는다."
 
@@ -113,11 +112,16 @@ def _least_scope(
 def missing_notice(event: OrderRequestEvent, missing: MissingFill) -> NotificationEvent:
     """빠진 체결이 있어 매수를 거부한 알림. 까닭과 끝나는 길을 적는다."""
     record = missing.record
-    why = "다시 띄운 뒤 그 날의 체결 내역을 끝까지 읽지 못했습니다. 읽으면 풀립니다."
+    why = "그 날의 체결 내역을 끝까지 읽지 못했습니다. 읽으면 풀립니다."
+    if missing.detail == _DETAILS["UNREAD"]:
+        why = "체결 내역을 기한 안에 끝까지 읽지 못했습니다. 다시 읽으면 풀립니다."
     if missing.detail == _DETAILS["NAMELESS"]:
         why = (
             "마지막으로 읽은 체결 내역에 주문번호가 없는 체결이 있습니다. 그런 체결이 "
-            "없는 내역을 읽거나 그 날을 더 묻지 않으면 풀립니다. 앱에서 확인하세요."
+            "없는 내역을 읽거나 그 날을 더 묻지 않으면 풀립니다. 앱에서 확인하세요. "
+            "지난 날의 것이면 그 날의 주문의 봇을 정지하고 지우세요(`ante bot stop "
+            "<bot_id>`, `ante bot remove <bot_id> --yes`). 그 뒤에도 그 날을 묻는 "
+            "동안은 막힙니다."
         )
     if record is not None and missing.detail == _DETAILS["UNANSWERED"]:
         why = (
@@ -138,7 +142,7 @@ def missing_notice(event: OrderRequestEvent, missing: MissingFill) -> Notificati
 
 
 class UnfitFills:
-    """계좌 하나의 보류와 해석 오류의 셈과 알린 기억. 메모리에만 있다."""
+    """계좌 하나의 보류와 실패한 폴의 셈과 알린 기억. 메모리에만 있다."""
 
     def __init__(
         self,
@@ -172,23 +176,16 @@ class UnfitFills:
         kept = {k: h for k, h in self._held.items() if k in self._told}
         self._held = kept | left
 
-    @contextmanager
-    def reading(self, excused: bool) -> Iterator[None]:
-        """해석 오류로 끝난 본 조회를 센다. ``excused`` 면 요청의 실패도 센다."""
-        try:
-            yield
-        except (ValueError, BrokerError) as exc:
-            if excused or isinstance(exc, ValueError):
-                self._polls[_HISTORY] += 1
-            raise
+    def failed(self) -> None:
+        """폴이 실패했다. 까닭을 가리지 않고 센다."""
+        self._polls[_HISTORY] += 1
 
-    def readable(self, *, whole: bool) -> None:
-        """해석한 이력이다. 끝까지 온 것이면 해석 오류의 셈을 지운다."""
-        if whole:
-            self._clear(_HISTORY)
+    def readable(self) -> None:
+        """읽은 폴의 끝이거나 번호 없는 체결만 빼고 반영했다. 실패의 셈을 지운다."""
+        self._clear(_HISTORY)
 
     def unasked(self) -> None:
-        """이력을 묻지 않은 폴. 해석 오류가 이어지는지 모르므로 셈과 기억을 지운다."""
+        """이력을 묻지 않은 폴. 실패가 이어지는지 모르므로 셈과 기억을 지운다."""
         self._clear(_HISTORY)
         self._told.discard(_HISTORY)
 
@@ -241,12 +238,13 @@ class UnfitFills:
         )
 
     def _problem(self, key: tuple[str, str], polls: int) -> NotificationEvent:
-        """이어진 보류나 해석 오류의 알림."""
+        """이어진 보류나 폴의 실패의 알림."""
         held = self._held.get(key)
         if held is None or held.unfit.reason == UNSEEN:
             what = (
-                "이 계좌의 체결의 반영과 지난 날의 주문의 만료가 쉽니다. 증권사 앱에서 "
-                "주문과 체결을 확인하세요."
+                "이 계좌의 체결의 폴이 끝까지 돌지 못합니다. 체결이 반영되지 않았을 수 "
+                "있고 지난 날의 주문의 만료가 쉽니다. 증권사 앱에서 주문과 체결을 "
+                "확인하세요."
                 if held is None
                 else f"{self._order(held.record)}\n까닭: {UNSEEN} "
                 f"({held.unfit.date}). 체결이 있었는지 모르므로 이 주문에 남은 예약을 "
@@ -270,7 +268,7 @@ class UnfitFills:
         )
 
     def _ending(self, held: HeldFill | None) -> NotificationEvent:
-        """알린 보류나 해석 오류의 끝의 알림."""
+        """알린 보류나 폴의 실패의 끝의 알림."""
         if held is None or held.unfit.reason == UNSEEN:
             what = "" if held is None else f"\n{self._order(held.record)}"
             return NotificationEvent(

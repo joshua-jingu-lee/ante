@@ -990,6 +990,10 @@ async def _register_fill_scheduler_for_account(s: Services, account: Any) -> boo
         else True
     )
 
+    sync_interval = (
+        s.config.get("treasury.sync_interval_seconds", 300) if s.config else 0.0
+    )
+
     try:
         broker = await s.account_service.get_broker(account_id)
     except Exception:
@@ -1018,6 +1022,8 @@ async def _register_fill_scheduler_for_account(s: Services, account: Any) -> boo
         eventbus=s.eventbus,
         fallback_enabled=fallback_enabled,
         instrument_service=s.instrument_service,
+        sync_interval=sync_interval,
+        previous=existing,
     )
     result = await scheduler.catch_up_once()
     if not result.succeeded:

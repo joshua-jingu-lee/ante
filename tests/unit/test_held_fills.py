@@ -598,14 +598,14 @@ async def test_a_failed_publish_is_told_again(hands: Hands) -> None:
 
 
 async def test_the_parse_error_is_told_and_ends(hands: Hands) -> None:
-    """세 번 이어지면 알린다. 요청의 실패는 셈을 바꾸지 않고, 읽히면 회복을 알린다."""
+    """까닭을 가리지 않고 세 번 이어지면 알리고, 읽히면 회복을 알린다."""
     at = await revised(hands)
     row = await place(at, "limit")
     row["tot_ccld_amt"] = "많음"
     real = at.desk.broker.get_order_history
     for n in range(3):
         assert await polled(at) == "JSONDecodeError"
-        assert at.desk.titles().count(UNREAD) == (n == 2)
+        assert at.desk.titles().count(UNREAD) == (n > 0)
         at.desk.broker.get_order_history = AsyncMock(side_effect=APIError("down"))
         assert await polled(at) == "APIError"
         at.desk.broker.get_order_history = real

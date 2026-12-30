@@ -251,8 +251,9 @@ async def different_cells(
                 day = old_business_date(moment)
                 old[name].open.append(day)
                 since.clear()
-                asked = await made.poll(name)
-                got = (since[0], asked, made.scheduler(name)._last_success_poll_date)
+                asked, *apart = await made.poll(name)
+                assert all(first == last for first, last in apart)
+                got = (since[0], [asked], made.scheduler(name)._last_success_poll_date)
                 cells = zip(
                     (record.submitted_date, *got),
                     (day, *old[name].poll(moment)),
@@ -846,7 +847,8 @@ class TestAssembly:
                 for moment, name in itertools.product(moments, names):
                     at(manual, moment)
                     record = await made.submit(name)
-                    [(_, asked)] = await made.poll(name)
+                    (_, asked), *apart = await made.poll(name)
+                    assert all(first == last for first, last in apart)
                     limit = await limit_day(made, name)
                     today = moment.astimezone(ZoneInfo(MIXED[name][2]))
                     expected = today.strftime("%Y%m%d")

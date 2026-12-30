@@ -17,6 +17,7 @@ import pytest
 
 from ante.broker.exceptions import IncompleteListError
 from ante.broker.unfit_fills import UNSEEN
+from ante.core import clock
 from ante.core.fill_report import UnfitFill
 from ante.eventbus.events import (
     NotificationEvent,
@@ -39,6 +40,7 @@ from tests.unit._fill_verdicts import (
     SYMBOL_APART,
     judged,
 )
+from tests.unit._read_deadline import LIMIT
 from tests.unit._revised_rig import Revised, revised
 from tests.unit._stop_limit_rig import (
     ACCOUNT,
@@ -56,11 +58,11 @@ from tests.unit._unfit_rig import DAY, PRICE, place, polled
 __all__ = ["hands"]
 
 TITLE = "체결을 다 반영하지 못해 매수를 내지 않음"
-HELD, UNLOOKED, UNOWNED = (
+HELD, UNLOOKED, UNOWNED, OVERDUE = (
     f"fills_unsettled: {detail}"
-    for detail in ("held_fill", "unseen_day", "unowned_fill")
+    for detail in ("held_fill", "unseen_day", "unowned_fill", "history_overdue")
 )
-STATES = (HELD, UNLOOKED, UNOWNED)
+STATES = (HELD, UNLOOKED, UNOWNED, OVERDUE)
 
 
 def _all_rules(desk: Desk) -> None:
@@ -108,7 +110,15 @@ async def _unowned(at: Revised, hands: Hands) -> dict[str, Any]:
     return row
 
 
-ARRANGED = {HELD: _held, UNLOOKED: _unlooked, UNOWNED: _unowned}
+async def _overdue(at: Revised, hands: Hands) -> dict[str, Any]:
+    """읽은 폴의 뒤 기한을 넘기도록 폴이 없었다."""
+    row = await place(at, "limit")
+    await at.poll()
+    hands.clock.advance(LIMIT + 1)
+    return row
+
+
+ARRANGED = {HELD: _held, UNLOOKED: _unlooked, UNOWNED: _unowned, OVERDUE: _overdue}
 
 
 async def _arranged(hands: Hands, state: str) -> tuple[Revised, dict[str, Any]]:
@@ -171,7 +181,9 @@ async def test_a_day_that_is_asked_no_more_forgets_the_fill_without_a_number(
     await at.cancel()
     assert await polled(at) == "IncompleteListError"
     assert await judged(at.desk, SYMBOL_APART) == UNOWNED
-    hands.clock.advance(3 * DAY)
+    hands.clock.advance(DAY)
+    await polled(at)
+    hands.clock.advance(2 * DAY)
     before = at.exchange.queries
     assert await polled(at) == ""
     assert at.exchange.queries == before
@@ -201,6 +213,7 @@ async def test_a_day_asked_apart_keeps_and_ends_its_fill_without_a_number(
     row = await _held(at, hands)
     at.exchange.close()
     hands.clock.advance(3 * DAY)
+    await polled(at)
     nameless = {**row, "odno": "", "tot_ccld_qty": "1", "tot_ccld_amt": "995"}
     placed = type(at.exchange.orders[row["odno"]])
     at.exchange.orders["없음"] = placed(nameless, 0.0, False)
@@ -276,7 +289,9 @@ async def test_the_memory_of_an_older_question_does_not_blink(hands: Hands) -> N
     assert await polled(at) == "IncompleteListError"
     await at.cancel(older)
     at.exchange.close()
-    hands.clock.advance(3 * DAY)
+    hands.clock.advance(DAY)
+    await polled(at)
+    hands.clock.advance(2 * DAY)
     engine = at.desk.engine
     engine.clear_rules()
     engine.add_strategy_rule("s1", PositionSizeRule("r", {"max_position_percent": 1.0}))
@@ -372,8 +387,8 @@ async def test_the_gate_does_not_touch_what_is_not_a_buy(
 async def test_a_stopped_buy_leaves_no_submission(
     hands: Hands, state: str, kind: str
 ) -> None:
-    """거부한 매수는 제출의 기록과 증권사의 요청과 예약을 남기지 않는다(#2998). 매도와,
-    규칙을 끈 뒤의 같은 매수는 나간다."""
+    """거부한 매수는 제출의 기록과 증권사의 요청과 예약을 남기지 않고 보낼 준비도 타지
+    않는다(#2998, #3963). 매도와, 규칙을 끈 뒤의 같은 매수는 준비를 타고 나간다."""
     at = await revised(hands)
     await at.desk.hold()
     await ARRANGED[state](at, hands)
@@ -386,15 +401,19 @@ async def test_a_stopped_buy_leaves_no_submission(
         return rows, desk.reserved(), len(at.exchange.placed)
 
     before = await left()
+    prepared = AsyncMock(wraps=desk.broker.prepare_order)
+    desk.broker.prepare_order = prepared
     _loss_only(desk)
     await desk.give(buy)
     assert desk.seen[OrderRejectedEvent][-1].reason == state
     assert await left() == before
+    assert prepared.await_count == 0
     await desk.give(signal("limit", side="sell", quantity=1.0))
     assert len(at.exchange.placed) == before[2] + 1
     desk.engine.clear_rules()
     await desk.give(buy)
     assert len(at.exchange.placed) == before[2] + 2
+    assert prepared.await_count == 2
 
 
 # ── 사이의 바뀜 (T4) ──
@@ -470,7 +489,8 @@ async def test_a_state_after_the_judgment_does_not_take_the_buy_back(
 
 
 async def test_the_first_of_the_reasons_is_told(hands: Hands) -> None:
-    """상태의 겹침 열여섯(못 본 날은 두 가지로 선다)과, 있던 거부의 겹침 열여섯의 곱."""
+    """상태의 겹침(못 본 날은 두 가지로 서고, 읽은 폴이 없으면 기한도 없다)과, 있던
+    거부의 겹침 열여섯의 곱."""
     at = await revised(hands)
     await at.desk.hold()
     await place(at, "limit", symbol=ELSEWHERE)
@@ -494,8 +514,10 @@ async def test_the_first_of_the_reasons_is_told(hands: Hands) -> None:
         quoted += 1
         return float(await price(symbol))
 
-    for flags in product((False, True), repeat=8):
+    for flags in product((False, True), repeat=9):
         no_input, no_quote, no_holding, ruled, unread, *states = flags
+        if unread and states[3]:
+            continue
         broken = AsyncMock(side_effect=RuntimeError("down"))
         treasury.get_prev_day_snapshot = broken if no_input else snapshot
         engine._market_price_resolver = broken if no_quote else quoting
@@ -511,11 +533,12 @@ async def test_the_first_of_the_reasons_is_told(hands: Hands) -> None:
                 tracker.hold_fill(record, unfit)
         if states[2]:
             tracker.saw_nameless(ACCOUNT, "20261229", frozenset({SYMBOL}))
-        tracker._history_seen.clear()
+        tracker._read_at.clear()
         if unread:
             tracker.asking_history(ACCOUNT, "20261229")
         else:
-            tracker._history_since.clear()
+            began = clock.monotonic() - (LIMIT + 1 if states[3] else 0.0)
+            tracker.expiry_done(ACCOUNT, began, LIMIT / 2)
         states[1] = states[1] or unread
         failures = [
             (no_input, "account_not_ready: treasury_unavailable"),
@@ -603,8 +626,10 @@ async def test_the_notice_says_how_it_ends(hands: Hands, state: str) -> None:
     command = f"`ante bot remove {BOT} --yes`"
     assert (command in told.message) is (state == HELD)
     assert ("풀립니다" in told.message) and f"계좌 `{ACCOUNT}`" in told.message
-    if state != UNOWNED:
-        assert at.order_id in told.message
+    assert (at.order_id in told.message) is (state in (HELD, UNLOOKED))
+    assert ("ante bot remove <bot_id> --yes" in told.message) is (state == UNOWNED)
+    assert ("그 날을 묻는 동안은 막힙니다" in told.message) is (state == UNOWNED)
+    assert ("기한 안에" in told.message) is (state == OVERDUE)
 
 
 async def test_the_notice_of_an_unread_boot_names_no_order(hands: Hands) -> None:
@@ -660,10 +685,10 @@ async def test_a_buy_outside_the_range_leaves_during_a_hold(hands: Hands) -> Non
 
 
 @pytest.mark.parametrize("cut", [False, True])
-async def test_a_history_that_fails_after_a_whole_one_stops_nothing(
+async def test_a_history_that_fails_after_a_whole_one_stops_the_buy_past_the_deadline(
     hands: Hands, cut: bool
 ) -> None:
-    """한계. 한 번 온전히 읽은 뒤 이력의 실패나 끊김이 이어져도 까닭이 서지 않는다."""
+    """한계와 대가. 읽은 폴의 뒤 이력의 실패나 끊김이 이어지면 기한부터만 막는다."""
     at = await revised(hands)
     await at.desk.hold()
     await place(at, "limit")
@@ -678,12 +703,15 @@ async def test_a_history_that_fails_after_a_whole_one_stops_nothing(
         hands.clock.advance(60)
     _loss_only(at.desk)
     assert await judged(at.desk, SYMBOL_APART) == ""
+    hands.clock.advance(LIMIT + 1 - 3 * 60)
+    assert await polled(at) != ""
+    assert await judged(at.desk, SYMBOL_APART) == OVERDUE
 
 
-async def test_an_unread_history_of_open_orders_ends_before_the_backfill(
+async def test_an_unread_history_of_open_orders_lasts_until_the_backfill(
     hands: Hands,
 ) -> None:
-    """열린 주문만 있으면 이력을 다 읽은 때에 풀린다. 메우기가 실패해도 같다."""
+    """대가. 열린 주문만 있어도 이력을 다 읽고 메우기까지 끝나야 풀린다."""
     at = await revised(hands)
     await place(at, "limit")
     at.desk = await hands.reboot(start=True)
@@ -699,6 +727,9 @@ async def test_an_unread_history_of_open_orders_ends_before_the_backfill(
     assert await judged(at.desk, SYMBOL_APART) == UNLOOKED
     broker.get_order_history = real
     assert await polled(at) == "RuntimeError"
+    assert await judged(at.desk, SYMBOL_APART) == UNLOOKED
+    broker.get_positions = AsyncMock(return_value=[])
+    assert await polled(at) == ""
     assert await judged(at.desk, SYMBOL_APART) == ""
 
 
