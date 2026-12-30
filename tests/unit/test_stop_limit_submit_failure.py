@@ -41,6 +41,9 @@ class Refusing:
         self.error: Exception = APIError("거부", error_code="APBK0919")
         self.asked = 0
 
+    async def prepare_order(self, *_: Any) -> bool:
+        return False
+
     async def place_order(self, **_: Any) -> str:
         self.asked += 1
         raise self.error
@@ -98,6 +101,9 @@ class Gate:
         return True
 
     def running(self, bot_id: str) -> object:
+        return None
+
+    def moment(self, bot_id: str) -> object:
         return None
 
 

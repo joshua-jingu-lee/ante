@@ -315,6 +315,12 @@ EXPECTED_OUTSIDE_READS = [
         "「삭제로 가는가」의 콜백 — 이름이 아니라 그 봇의 감독자의 객체에 묻는다",
     ),
     (_MANAGER, "BotManager._stop_reason_of", "supervisor.state", _SHOWN),
+    (
+        _MANAGER,
+        "BotManager.moment",
+        "supervisor.state",
+        "봇의 때 — 보내기 바로 앞에서 기다림 없이 읽고 견준다",
+    ),
     (_MANAGER, "BotManager._restart_count_supervised", "supervisor.state", _SHOWN),
     (
         _MANAGER,

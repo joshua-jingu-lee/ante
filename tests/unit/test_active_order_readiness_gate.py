@@ -507,6 +507,7 @@ class TestLayer3Gateway:
     def _broker(self) -> MagicMock:
         b = MagicMock()
         b.place_order = AsyncMock(return_value="BRK-1")
+        b.prepare_order = AsyncMock(return_value=False)
         return b
 
     async def test_not_ready_fails_the_order_no_broker(self) -> None:
@@ -659,6 +660,7 @@ class TestLayer3GateFreshFetch:
     ) -> tuple[APIGateway, MagicMock]:
         broker = MagicMock()
         broker.place_order = AsyncMock(return_value="BRK-1")
+        broker.prepare_order = AsyncMock(return_value=False)
         svc.get_broker = AsyncMock(return_value=broker)
         gw = APIGateway(account_service=svc, eventbus=bus, runtime_readiness=registry)
         return gw, broker
@@ -813,6 +815,7 @@ class TestLayer3GatePositionAndBackstop:
     def _broker(self) -> MagicMock:
         b = MagicMock()
         b.place_order = AsyncMock(return_value="BRK-1")
+        b.prepare_order = AsyncMock(return_value=False)
         return b
 
     def _gateway(
@@ -1034,6 +1037,7 @@ class TestResolveAccountStatusSSOT:
         cap = _capture(bus)
         broker = MagicMock()
         broker.place_order = AsyncMock(return_value="BRK-1")
+        broker.prepare_order = AsyncMock(return_value=False)
         svc = _account_service(make_account(ACCOUNT, status=AccountStatus.SUSPENDED))
         svc.get_broker = AsyncMock(return_value=broker)
         gw = APIGateway(
@@ -1081,6 +1085,7 @@ class TestVirtualRouting:
         cap = _capture(bus)
         broker = MagicMock()
         broker.place_order = AsyncMock(return_value="BRK-1")
+        broker.prepare_order = AsyncMock(return_value=False)
         virtual_acc = make_account(
             ACCOUNT, broker_type="kis-domestic", trading_mode=TradingMode.VIRTUAL
         )
@@ -1112,6 +1117,7 @@ class TestVirtualRouting:
         cap = _capture(bus)
         broker = MagicMock()
         broker.place_order = AsyncMock(return_value="BRK-1")
+        broker.prepare_order = AsyncMock(return_value=False)
         virtual_acc = make_account(ACCOUNT, trading_mode=TradingMode.VIRTUAL)
         svc = _account_service(virtual_acc)
         svc.get_broker = AsyncMock(return_value=broker)
@@ -1690,6 +1696,7 @@ class TestVirtualRoutingMarkerP2:
     def _broker(self) -> MagicMock:
         b = MagicMock()
         b.place_order = AsyncMock(return_value="BRK-1")
+        b.prepare_order = AsyncMock(return_value=False)
         return b
 
     def _wire(
@@ -2173,6 +2180,7 @@ class TestPipelineIntegration:
         svc = _account_service(account)
         broker = MagicMock()
         broker.place_order = AsyncMock(return_value="BRK-1")
+        broker.prepare_order = AsyncMock(return_value=False)
         svc.get_broker = AsyncMock(return_value=broker)
 
         db = Database(db_path)
@@ -2435,6 +2443,7 @@ class TestFailClosedOnUnrelatedExceptionType:
         cap = _capture(bus)
         broker = MagicMock()
         broker.place_order = AsyncMock(return_value="BRK-1")
+        broker.prepare_order = AsyncMock(return_value=False)
         calls: list[str] = []
 
         async def _get(account_id: str) -> object:
@@ -2515,6 +2524,7 @@ class TestRegistryNonePerLayer:
         cap = _capture(bus)
         broker = MagicMock()
         broker.place_order = AsyncMock(return_value="BRK-1")
+        broker.prepare_order = AsyncMock(return_value=False)
         svc = _account_service(make_account(ACCOUNT))
         svc.get_broker = AsyncMock(return_value=broker)
         gw = APIGateway(account_service=svc, eventbus=bus, runtime_readiness=None)

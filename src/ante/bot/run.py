@@ -4,9 +4,19 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Coroutine
+from dataclasses import dataclass
 from typing import Any
 
 from ante.bot.lifecycle import RunEnd
+
+
+@dataclass(frozen=True, slots=True)
+class BotMoment:
+    """봇의 때: 멈추지 않은 실행, 받은 정지의 수, 정지를 처리하는 중인가."""
+
+    run: object
+    stops: int
+    stopping: bool
 
 
 class BotRun:

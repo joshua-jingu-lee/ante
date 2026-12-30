@@ -10,7 +10,7 @@
 Bot → OrderRequestEvent (market/limit)
   → RuleEngine 검증 → OrderValidatedEvent
   → Treasury 자금 예약 → OrderApprovedEvent
-  → APIGateway rate limit → 제출 기록 → 계좌와 봇의 관문 → BrokerAdapter.place_order()
+  → APIGateway rate limit → 보낼 준비 → 제출 기록 → 계좌와 봇의 관문 → BrokerAdapter.place_order()
   → KIS API 주문 접수 → 주문번호 반환 → OrderSubmittedEvent → OrderTracker.open(…) → 추적 기록의 확인
   → 체결 확인 → OrderFilledEvent
         - 백스톱  : REST get_order_history 폴 (정합성 보증, 항상)
@@ -32,7 +32,7 @@ Bot → OrderRequestEvent (market/limit)
 Bot → OrderRequestEvent (stop_limit)
   → RuleEngine 검증 (낼 때 한 번) → OrderValidatedEvent
   → Treasury 자금 예약 (매수이면 지정가로) → OrderApprovedEvent
-  → APIGateway → 제출 기록 → 계좌와 봇의 관문 → BrokerAdapter.place_order(stop_price=조건 가격)
+  → APIGateway → 보낼 준비 → 제출 기록 → 계좌와 봇의 관문 → BrokerAdapter.place_order(stop_price=조건 가격)
   → 주문번호 반환 → OrderSubmittedEvent → OrderTracker.open(…) → 추적 기록의 확인
   → 증권사가 가격을 지켜보고 발동 → 체결 확인 → 정산 (지정가와 같다)
 ```

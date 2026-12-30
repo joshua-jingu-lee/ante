@@ -319,6 +319,7 @@ class TestAPIGateway:
         )
         b.get_account_balance = AsyncMock(return_value={"cash": 5000000.0})
         b.place_order = AsyncMock(return_value="BROKER_ORD_001")
+        b.prepare_order = AsyncMock(return_value=False)
         b.cancel_order = AsyncMock(return_value=True)
         return b
 
@@ -539,6 +540,7 @@ class TestAPIGatewayEvents:
     def broker(self):
         b = AsyncMock()
         b.place_order = AsyncMock(return_value="BROKER_ORD_001")
+        b.prepare_order = AsyncMock(return_value=False)
         b.cancel_order = AsyncMock(return_value=True)
         return b
 

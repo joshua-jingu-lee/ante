@@ -1,5 +1,7 @@
 """KIS API 에러코드 분류."""
 
+from typing import Any
+
 PERMANENT_MSG_CODES: frozenset[str] = frozenset(
     {
         "APBK0013",
@@ -103,6 +105,11 @@ def get_error_message(msg_cd: str, fallback: str = "") -> str:
 _ERROR_BODY_OMITTED = "응답 본문 생략"
 
 
+def error_code_values(body: dict[str, Any]) -> list[Any]:
+    """본문에 있는 코드의 칸의 원값(``msg_cd``, ``error_code`` 의 차례)."""
+    return [body[key] for key in ("msg_cd", "error_code") if key in body]
+
+
 def describe_error_body(body: object) -> str:
     """오류 응답 본문을 메시지에 실을 요약으로 바꾼다.
 
@@ -115,8 +122,7 @@ def describe_error_body(body: object) -> str:
             value = body.get(key)
             if isinstance(value, str) and value.strip():
                 return value
-        for key in ("msg_cd", "error_code"):
-            value = body.get(key)
+        for value in error_code_values(body):
             if isinstance(value, str) and value.strip():
                 return f"응답 코드 {value}"
     return _ERROR_BODY_OMITTED
