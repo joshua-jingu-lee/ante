@@ -169,3 +169,20 @@ def test_existing_doc_line_order_does_not_affect_output(
         "├── alpha.py                          # A 모듈\n"
         "└── zeta.py                           # Z 모듈"
     )
+
+
+def test_spec_word_delta_files_do_not_change_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = (*BASE_FILES, "scripts/spec_word_baseline.json")
+    deltas = ("scripts/spec_word_deltas/a.json", "scripts/spec_word_deltas/b.json")
+    neighbor = "scripts/spec_word_deltas_note.md"
+
+    before = _generate(tmp_path, monkeypatch, files)
+    after = _generate(tmp_path, monkeypatch, (*files, *deltas))
+
+    assert "spec_word_baseline.json" in before
+    assert after == before
+    assert "spec_word_deltas_note.md" in _generate(
+        tmp_path, monkeypatch, (*files, *deltas, neighbor)
+    )

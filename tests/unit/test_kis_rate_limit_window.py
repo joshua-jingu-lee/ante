@@ -460,40 +460,60 @@ def vtime(
 
 
 class TestRetryPassesWindow:
-    """#3514: 재시도도 줄의 맨 뒤에서 창을 지나고 창의 기록은 인증 확인 뒤다."""
+    """#3514: 재시도도 새로 온 요청으로 창을 지나고 창의 기록은 인증 확인 뒤다."""
 
     async def test_paper_retry_queues_behind_later_request(
         self, split_clock: _SplitClock, vtime: _VirtualTime
     ) -> None:
-        """모의: 0초 주문이 한도 초과로 재시도하면 0.5초 조회 뒤 2.3초에 나간다."""
+        """모의: 0초 주문이 한도 초과로 재시도하면 0.5초 주문 뒤 2.3초에 나간다."""
         h = _SendHarness(is_paper=True, errors={"order": [_rate_exceeded()]})
         base = split_clock.monotonic()
 
-        await vtime.run([(0.0, h.job("order", _PAPER_ORDER_TR)), (0.5, h.job("query"))])
+        await vtime.run(
+            [
+                (0.0, h.job("order", _PAPER_ORDER_TR)),
+                (0.5, h.job("later", _PAPER_ORDER_TR)),
+            ]
+        )
 
         sent = [at for _, at in h.sends]
         assert _max_in_window(sent, _PER_SECOND_WINDOW) <= 1
         assert [at - base for at in h.times_of("order")] == pytest.approx(
             [0.0, 2.3], abs=1e-9
         )
-        assert [at - base for at in h.times_of("query")] == pytest.approx(
+        assert [at - base for at in h.times_of("later")] == pytest.approx(
             [1.15], abs=1e-9
         )
         assert h.times.appended == sent
 
+    async def test_an_order_sent_again_goes_before_a_waiting_read(
+        self, split_clock: _SplitClock, vtime: _VirtualTime
+    ) -> None:
+        """모의: 한도 초과로 재시도하는 주문은 줄에 먼저 선 조회의 앞이다 (#4010)."""
+        h = _SendHarness(is_paper=True, errors={"order": [_rate_exceeded()]})
+        base = split_clock.monotonic()
+
+        await vtime.run([(0.0, h.job("order", _PAPER_ORDER_TR)), (0.5, h.job("query"))])
+
+        assert [(name, round(at - base, 6)) for name, at in h.sends] == [
+            ("order", 0.0),
+            ("order", 1.15),
+            ("query", 2.3),
+        ]
+
     async def test_live_retry_keeps_three_per_window(
         self, split_clock: _SplitClock, vtime: _VirtualTime
     ) -> None:
-        """실전: 재시도와 0.2·0.4·0.9초 조회를 합쳐 어느 구간에도 3건 이하다."""
+        """실전: 재시도와 0.2·0.4·0.9초 주문을 합쳐 어느 구간에도 3건 이하다."""
         h = _SendHarness(is_paper=False, errors={"order": [_rate_exceeded()]})
         base = split_clock.monotonic()
 
         await vtime.run(
             [
                 (0.0, h.job("order", "TTTC0012U")),
-                (0.2, h.job("q1")),
-                (0.4, h.job("q2")),
-                (0.9, h.job("q3")),
+                (0.2, h.job("q1", "TTTC0012U")),
+                (0.4, h.job("q2", "TTTC0012U")),
+                (0.9, h.job("q3", "TTTC0012U")),
             ]
         )
 
@@ -570,10 +590,10 @@ class TestRetryPassesWindow:
         assert [at - base for at in sent] == pytest.approx(expected, abs=1e-9)
 
     @pytest.mark.parametrize("kind", ["auth", "cooldown"])
-    async def test_auth_failure_inside_lock_releases_without_record(
+    async def test_auth_failure_inside_line_releases_without_record(
         self, split_clock: _SplitClock, vtime: _VirtualTime, kind: str
     ) -> None:
-        """잠금 안의 인증 확인이 실패하면 보내지 않고 잠금을 풀며 창에 적지 않는다."""
+        """줄 안의 인증 확인이 실패하면 보내지 않고 줄에서 빠지며 창에 적지 않는다."""
 
         def _fail() -> None:
             if kind == "auth":
@@ -593,5 +613,6 @@ class TestRetryPassesWindow:
         assert isinstance(result, expected)
         assert h.sends == []
         assert len(h.times.appended) == 1
-        assert not h.adapter._rate_lock.locked()
+        assert h.adapter._request_line._line == []
+        assert h.adapter._request_line._awake is None
         assert h.issued == 1

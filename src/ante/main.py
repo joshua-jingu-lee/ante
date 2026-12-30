@@ -27,6 +27,7 @@ from ante.bot.manager import require_budget_target
 from ante.broker.models import CommissionInfo
 from ante.config import Config, DynamicConfigService
 from ante.core import Database, clock
+from ante.core.request_line import order_place
 from ante.core.time import duration_text, kst_clock_texts
 from ante.eventbus import EventBus, EventHistoryStore
 from ante.eventbus.events import ConfigChangedEvent, NotificationEvent
@@ -830,6 +831,21 @@ async def _get_broker_with_auth_retry(account_service: Any, account_id: str) -> 
             await asyncio.sleep(sleep_seconds)
 
 
+def _order_price_resolver(
+    gateway: Any, account_id: str
+) -> Callable[[str], Awaitable[float]]:
+    """규칙과 자금이 시장가 매수에 쓰는 시세. 주문이 기다려 주문의 자리에 선다."""
+
+    async def resolve(symbol: str) -> float:
+        with order_place():
+            return cast(
+                "float",
+                await gateway.get_current_price(symbol, account_id=account_id),
+            )
+
+    return resolve
+
+
 async def _init_gateway(s: Services) -> None:
     """APIGateway(account_service 주입), 종목 동기화."""
     assert s.eventbus is not None
@@ -906,20 +922,11 @@ async def _init_gateway(s: Services) -> None:
     if s.api_gateway is not None:
         gateway = s.api_gateway
         for account in accounts:
-
-            def _make_resolver(account_id: str) -> Callable[[str], Awaitable[float]]:
-                async def _resolver(symbol: str) -> float:
-                    return cast(
-                        "float",
-                        await gateway.get_current_price(symbol, account_id=account_id),
-                    )
-
-                return _resolver
-
             if s.treasury_manager is not None:
                 try:
                     s.treasury_manager.set_order_reserve_price_resolver(
-                        account.account_id, _make_resolver(account.account_id)
+                        account.account_id,
+                        _order_price_resolver(gateway, account.account_id),
                     )
                 except KeyError:
                     logger.debug(
@@ -930,7 +937,8 @@ async def _init_gateway(s: Services) -> None:
             if s.rule_engine_manager is not None:
                 try:
                     s.rule_engine_manager.set_market_price_resolver(
-                        account.account_id, _make_resolver(account.account_id)
+                        account.account_id,
+                        _order_price_resolver(gateway, account.account_id),
                     )
                 except KeyError:
                     logger.debug(

@@ -51,6 +51,7 @@ from ante.broker.unfinished_lists import uncounted
 from ante.core import clock
 from ante.core.market_data_vocab import CANONICAL_TIMEFRAMES
 from ante.core.price import is_valid_price
+from ante.core.request_line import order_place
 from ante.core.time import default_order_history_range, local_date
 
 if TYPE_CHECKING:
@@ -352,7 +353,8 @@ class KISOverseasAdapter(KISBaseAdapter):
         """거래소마다 끝난 답과 끊긴 목록이 나른 행을 ``rows`` 에 더한다."""
         for code, _ in self._exchanges():
             try:
-                found = await self._balance(code, cb_exempt_timeout=True)
+                with order_place():
+                    found = await self._balance(code, cb_exempt_timeout=True)
             except IncompleteListError as exc:
                 rows += map(KISOverseasPlace.from_row, exc.received)
                 raise

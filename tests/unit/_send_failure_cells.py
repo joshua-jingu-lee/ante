@@ -17,6 +17,7 @@ from ante.bot.signal_channel import SignalChannel
 from ante.broker.kis import _reset_token_cache
 from ante.broker.models import StopLimitTerms
 from ante.core import clock
+from ante.core.request_line import RequestLine
 from tests.unit._async_test_utils import until
 from tests.unit._ending_rig import KINDS, NEW, SIDES, SITUATIONS, Ends
 from tests.unit._kis_wire import refused
@@ -30,22 +31,21 @@ SPOTS = ("outside", "window")
 "토큰을 확인하는 두 자리: 요청의 재시도의 바깥과 요청의 창."
 
 
-class _Turn:
-    """요청의 창의 잠금. 들어올 때마다 ``enter`` 를 부른다."""
+class _Turn(RequestLine):
+    """요청의 줄. 들어올 때마다 ``enter`` 를 부른다."""
 
     def __init__(self) -> None:
+        super().__init__()
         self.enter: Callable[[], None] = lambda: None
         self.parked = False
         self.reached = asyncio.Event()
 
-    async def __aenter__(self) -> None:
+    async def take(self, *given: Any) -> None:
         self.enter()
         if self.parked:
             self.reached.set()
             await asyncio.Event().wait()
-
-    async def __aexit__(self, *_: object) -> None:
-        return None
+        await super().take(*given)
 
 
 class Line:
@@ -108,7 +108,7 @@ class Wired:
         _reset_token_cache()
         self.told.clear()
         self.line = self.broker._session = Line(self.made.desk.exchange)
-        self.turn = self.broker._rate_lock = _Turn()
+        self.turn = self.broker._request_line = _Turn()
         self.broker._request_times.clear()
         self.broker.access_token = "fake-old"
         self.broker.token_expires_at = clock.now(UTC) + timedelta(hours=12)
