@@ -368,6 +368,53 @@ async def test_an_equal_quantity_does_not_clear_while_the_reason_stands(
     assert await judged(ready.desk, SAME) == ""
 
 
+@pytest.mark.parametrize("marked", [True, False])
+@pytest.mark.parametrize("when", ["체결의 폴 앞", "한 회의 안"])
+async def test_limit_an_equal_quantity_before_the_fill_is_applied_clears(
+    ready: Bench, monkeypatch: pytest.MonkeyPatch, when: str, marked: bool
+) -> None:
+    """받아들이는 대가: 까닭은 끝났으나 그 주문의 체결을 아직 반영하지 못한 때의 같음은
+    표지를 내린다. 그 체결을 반영한 뒤 다음 대사까지 판정대로다. ``marked`` 가 거짓이면
+    표지가 없던 때와 견주는 대조이고 매수의 답이 같다. 뒤의 PR이 닫는다."""
+    tracker, engine = ready.desk.tracker, ready.desk.engine
+    if not marked:
+        monkeypatch.setattr(tracker, "rest", lambda *_: None)
+    engine.clear_rules()
+    limit = (HELD + 0.5) * 1000.0
+    engine.add_account_rule(PositionSizeRule("r", {"max_position_amount": limit}))
+    end = await _stands(ready, SENDING)
+    ready.exchange.positions = {SYMBOL: HELD - 3}
+    await ready.reconcile()
+    assert bool(marks(ready)) is marked
+
+    async def answered() -> None:
+        await end()
+        ready.exchange.fill(3.0, odno=await ready.order("sell"))
+
+    ready.exchange.positions = {SYMBOL: HELD}
+    if when == "체결의 폴 앞":
+        await answered()
+        await ready.reconcile()
+        assert marks(ready) == []
+        await ready.poll()
+    else:
+        await ready.put(1.0, NEW)
+
+        async def meanwhile(event: PositionMismatchEvent) -> None:
+            if event.symbol == NEW:
+                await answered()
+                await ready.poll()
+
+        ready.desk.bus.subscribe(PositionMismatchEvent, meanwhile)
+        await ready.reconcile()
+        ready.desk.bus.unsubscribe(PositionMismatchEvent, meanwhile)
+    assert (marks(ready), (await ready.book())[0]) == ([], HELD - 3)
+    assert await judged(ready.desk, SAME) == ""
+    await ready.reconcile()
+    assert (await ready.book())[0] == HELD
+    assert "exceed" in await judged(ready.desk, SAME)
+
+
 async def test_an_empty_symbol_keeps_its_mark_while_the_reason_stands(
     ready: Bench,
 ) -> None:
