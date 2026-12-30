@@ -167,6 +167,22 @@ async def test_a_lost_order_whose_number_belongs_to_another_ends_with_an_error(
         assert "다른 주문이 쓰는 번호" in notice.message
 
 
+async def test_a_lost_order_folded_under_a_larger_fill_ends_as_information(
+    at: World,
+) -> None:
+    """알려진 한계: 같은 번호의 행은 체결이 많은 하나로 접혀, 종목이 달라도 모른다."""
+    await at.desk.give(replace(signal("limit", quantity=20.0), symbol=OTHER))
+    first = list(at.exchange.orders)[-1]
+    at.exchange.fill(20.0)
+    await at.poll()
+    await lose(at, *BUY, 10.0)
+    at.exchange.extra = [{**at.exchange.row_of(at.number), "odno": first}]
+    at.exchange.hidden = {at.number}
+    await _next_day(at)
+    assert said(at) == [("info", GONE)]
+    assert left(at) == [(at.order_id, True)]
+
+
 async def test_a_row_without_a_date_keeps_the_day_open(at: World) -> None:
     """받아들이는 대가: 날짜를 읽지 못한 행이 있는 날의 주문은 끝나지 않는다."""
     await lose(at, *BUY, None)
