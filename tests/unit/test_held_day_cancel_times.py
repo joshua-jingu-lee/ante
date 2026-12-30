@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -24,30 +24,44 @@ from tests.unit._cancel_times import (
     _orders,
     _watch,
 )
-from tests.unit._revised_rig import fresh
+from tests.unit._revised_rig import Revised, fresh
 from tests.unit._stop_limit_rig import ACCOUNT, BOT, Hands, _Answer, hands
 from tests.unit._unfit_rig import DAY, place
 from tests.unit.test_kis_order_outcome_unknown import _status
 
 __all__ = ["hands"]
 
+type Arrange = Callable[[Revised, Hands, int], Awaitable[None]]
+
 ORDERS = 6
 LAST = 2 * SLOT
 "여섯 건이 폴과 겹칠 때 가장 늦은 취소. 고치기 전과 같다."
 
 
+async def _held_days(at: Revised, hands: Hands, days: int) -> None:
+    """보류된 주문이 하나씩 있는 지난 날들."""
+    for symbol in ("000660", "000270", "035720")[:days]:
+        row = await place(at, "limit", symbol=symbol)
+        row.update(pdno="000100", tot_ccld_qty="4", tot_ccld_amt="3980")
+        await at.poll()
+        hands.clock.advance(DAY)
+    assert len(at.desk.tracker.held_fills(ACCOUNT)) == days
+
+
 async def _times(
-    path: Path, hands: Hands, how: str, days: int, wait: float, *, fail: bool
+    path: Path,
+    hands: Hands,
+    how: str,
+    days: int,
+    wait: float,
+    *,
+    fail: bool,
+    arrange: Arrange = _held_days,
 ) -> tuple[list[float], int]:
     """폴이 시작하고 ``wait`` 초 뒤의 정지에서 취소마다 나간 때와, 이력의 요청의 수."""
     async with fresh(path, hands) as at:
         desk = at.desk
-        for symbol in ("000660", "000270", "035720")[:days]:
-            row = await place(at, "limit", symbol=symbol)
-            row.update(pdno="000100", tot_ccld_qty="4", tot_ccld_amt="3980")
-            await at.poll()
-            hands.clock.advance(DAY)
-        assert len(desk.tracker.held_fills(ACCOUNT)) == days
+        await arrange(at, hands, days)
         _, ours = await _orders(at, 0, ORDERS, "ok", last=False)
         numbers = []
         for order_id in ours:

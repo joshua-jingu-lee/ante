@@ -7,9 +7,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import astuple, dataclass, replace
 from typing import TYPE_CHECKING, Any
+
+from ante.core.notice_interval import NoticeInterval
 
 if TYPE_CHECKING:
     from ante.core.database import Database
@@ -89,8 +91,9 @@ class _Sending:
 class OrderSubmissions:
     """제출 기록의 저장소. 이 표의 SQL은 이 파일에만 있다.
 
-    보내는 중인 주문은 메모리로 가른다. 행이 있고 메모리에 없으면 접수 여부를 모르는
-    주문이다.
+    보내는 중인 주문은 메모리로 가른다. 보내기를 마치고 남은 주문은 거울(``_left``)에
+    있다. 끝과 지움은 커밋의 뒤에만 옮기고, 새 주문은 저장이 실패해도 둔다. ``notices``
+    는 마지막으로 알린 때다.
     """
 
     def __init__(
@@ -99,10 +102,15 @@ class OrderSubmissions:
         self._db = db
         self._sleep = sleep
         self._sending: dict[str, _Sending] = {}
+        self._left: dict[str, Submission] = {}
+        self._apart: dict[tuple[str, str], Collection[str]] = {}
+        self.notices = NoticeInterval()
 
     async def initialize(self) -> None:
-        """표를 만든다."""
+        """표를 만들고 남은 행을 메모리로 읽는다."""
         await self._db.execute_script(ORDER_SUBMISSIONS_SCHEMA)
+        rows = await self._db.fetch_all("SELECT * FROM order_submissions")
+        self._left = {row["order_id"]: Submission(**row) for row in rows}
 
     async def record(self, submission: Submission) -> bool:
         """적고 커밋했으면 참이다. 기한을 넘긴 쓰기는 끊지 않고 거짓을 준다.
@@ -145,8 +153,9 @@ class OrderSubmissions:
             )
 
     def tracked(self, order_id: str) -> None:
-        """**post-commit 전용** 추적 기록이 생긴 주문을 보내는 중에서 뺀다."""
+        """**post-commit 전용** 추적 기록이 생긴 주문을 메모리에서 뺀다."""
         self._sending.pop(order_id, None)
+        self._left.pop(order_id, None)
 
     async def close(self, order_id: str, *, alive: bool, number: str | None) -> None:
         """보내기를 마친 제출을 끝낸다. 추적 기록이 생긴 주문이면 할 일이 없다.
@@ -162,15 +171,21 @@ class OrderSubmissions:
         await self._sweep()
 
     async def _keep(self, sending: _Sending, number: str | None) -> None:
-        """행을 남긴다. 더 적을 것이 있을 때만 저장한다."""
+        """행과 거울을 남긴다. 더 적을 것이 있을 때만 저장한다."""
         order_id = sending.submission.order_id
         await self._landed(order_id)
+        left = replace(sending.submission, broker_order_id=number)
         if number is not None or not sending.written:
-            left = replace(sending.submission, broker_order_id=number)
             await self._tried(
                 "증권사에 있을 수 있는 주문을 적지 못함", self._save(left), [order_id]
             )
-        self._sending.pop(order_id, None)
+        if self._sending.pop(order_id, None) is not None:
+            self._left[order_id] = left
+
+    def told(self, order_id: str) -> None:
+        """끝을 모르게 된 그 주문을 방금 알렸다. 폴의 알림의 간격을 여기부터 센다."""
+        with self.notices.claim((order_id,)):
+            pass
 
     async def _sweep(self) -> None:
         """끝난 주문의 행을 지운다. 실패하면 메모리에 남긴다."""
@@ -198,12 +213,52 @@ class OrderSubmissions:
             return False
         return True
 
-    async def unknown(self) -> list[Submission]:
-        """접수 여부를 모르는 주문. 보내는 중인 것과 ``absent_at`` 이 있는 것은 뺀다."""
-        sending = set(self._sending)
-        rows = await self._db.fetch_all(
-            "SELECT * FROM order_submissions WHERE absent_at IS NULL"
-            " ORDER BY submitted_at, order_id"
-        )
-        sending |= self._sending.keys()
-        return [Submission(**row) for row in rows if row["order_id"] not in sending]
+    async def end(
+        self, ended: Collection[str], at: str, dropped: Collection[str] = ()
+    ) -> None:
+        """찾지 못해 끝냈다고 적고, ``dropped`` 의 행은 지운다. 커밋 하나다."""
+        if not ended and not dropped:
+            return
+        async with self._db.transaction():
+            await self._db.execute(
+                """UPDATE order_submissions SET absent_at = ?
+                    WHERE absent_at IS NULL
+                      AND order_id IN (SELECT value FROM json_each(?))""",
+                (at, json.dumps([*ended])),
+            )
+            await self._db.execute(
+                """DELETE FROM order_submissions
+                    WHERE order_id IN (SELECT value FROM json_each(?))""",
+                (json.dumps([*dropped]),),
+            )
+        for order_id in self._left.keys() & set(ended):
+            old = self._left[order_id]
+            self._left[order_id] = replace(old, absent_at=old.absent_at or at)
+        for order_id in dropped:
+            self._left.pop(order_id, None)
+
+    def left(self, account_id: str) -> list[Submission]:
+        """그 계좌의 보내기를 마치고 남은 주문. 보낸 차례다. 끝낸 것도 든다."""
+        found = [s for s in self._left.values() if s.account_id == account_id]
+        return sorted(found, key=lambda s: (s.submitted_at, s.order_id))
+
+    def unknown(self, account_id: str) -> list[Submission]:
+        """그 계좌의 접수 여부를 모르는 주문. ``absent_at`` 이 있는 것은 뺀다."""
+        return [s for s in self.left(account_id) if s.absent_at is None]
+
+    def sending(self, account_id: str) -> list[Submission]:
+        """그 계좌의 보내는 중인 주문. 끝나고 지움만 남은 것은 뺀다."""
+        found = [s.submission for s in self._sending.values() if not s.over]
+        return [s for s in found if s.account_id == account_id]
+
+    def saw_nameless_apart(
+        self, account_id: str, day: str, symbols: Collection[str], *, whole: bool
+    ) -> None:
+        """따로 물은 그 날의 번호 없는 체결의 종목. 끊긴 목록이면 앞의 것에 더한다."""
+        before = () if whole else self._apart.get((account_id, day), ())
+        self._apart[account_id, day] = {*before, *symbols}
+
+    def nameless(self, account_id: str) -> set[str]:
+        """모르는 주문이 남은 날들의 번호 없는 체결의 종목."""
+        days = {(account_id, s.submitted_date) for s in self.unknown(account_id)}
+        return {name for day in days for name in self._apart.get(day, ())}

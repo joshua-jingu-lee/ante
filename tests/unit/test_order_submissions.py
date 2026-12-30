@@ -28,7 +28,7 @@ from ante.broker.exceptions import (
 )
 from ante.core.fill_report import order_number_key
 from ante.eventbus.events import OrderFailedEvent, OrderSubmittedEvent
-from ante.trade.order_submissions import RECORD_LIMIT
+from ante.trade.order_submissions import RECORD_LIMIT, OrderSubmissions
 from tests.unit._async_test_utils import until
 from tests.unit._ending_rig import (
     ACCOUNT,
@@ -248,6 +248,20 @@ def _mistold(fault: Fault) -> str:
     return "" if unknown is (seen.submission is not None) else f"행과 끝 {codes}"
 
 
+def _silent(found: list[Fault]) -> list[str]:
+    """모르는 주문이 남았는데 알림이 나지도, 다음 폴이 내지도 않는 칸."""
+    left = [f for f in found if f.seen.submission]
+    heard = {UNKNOWN, UNTRACKED}
+    return [f.label for f in left if not heard & {*f.seen.titles, *f.seen.next}]
+
+
+def _again(found: list[Fault]) -> list[str]:
+    """이미 알렸는데 다음 폴이 같은 제목을 또 내는 칸. 표지를 세우다 끊긴 것뿐이다."""
+    return [
+        f.label for f in found if UNKNOWN in f.seen.titles and UNKNOWN in f.seen.next
+    ]
+
+
 def _broken(found: list[Fault]) -> list[str]:
     return [f"{why} — {f.label}" for f in found if (why := _wrong(f))]
 
@@ -264,6 +278,8 @@ async def test_a_cut_at_any_wait_keeps_what_may_be_at_the_broker(
     ]
     assert _broken(found) == []
     assert [f.label for f in found if _mistold(f)] == []
+    assert _silent(found) == []
+    assert _again(found) == []
     left = [f for f in found if f.seen.submission]
     gone = [f for f in found if not f.seen.submission]
     assert left and gone
@@ -282,6 +298,8 @@ async def test_a_fault_at_any_call_keeps_what_may_be_at_the_broker(
         for fault in await _calls(made, NEW, kind, side, name, error)
     ]
     assert _broken(found) == []
+    assert _silent(found) == []
+    assert all("_told_unanswered" in where for where in _again(found))
 
 
 @pytest.mark.parametrize(("kind", "side"), CELLS)
@@ -336,31 +354,10 @@ async def test_unknown_leaves_out_what_was_ended_as_absent(made: Ends) -> None:
     db, submissions = made.desk.db, made.desk.tracker.submissions
     made.desk.exchange.refusals = [TimeoutError] * 8
     await made.publish(NEW, made.approved("limit", "buy"))
-    assert [s.order_id for s in await submissions.unknown()] == [ORDER]
+    assert [s.order_id for s in submissions.unknown(ACCOUNT)] == [ORDER]
     await db.execute("UPDATE order_submissions SET absent_at = '2026-12-30'")
-    assert await submissions.unknown() == []
-
-
-async def test_unknown_leaves_out_an_order_that_began_while_it_read(
-    made: Ends,
-) -> None:
-    """읽기 앞에 없던 주문이 읽는 사이에 적혀도 모르는 주문으로 읽지 않는다."""
-    db, submissions = made.desk.db, made.desk.tracker.submissions
-    event = await made.ready(NEW)
-    read: Any = db.fetch_all
-
-    async def slow(*given: Any) -> Any:
-        assert submissions._sending == {}
-        assert await made.desk.tracker.record_submission(event)
-        return await read(*given)
-
-    db.fetch_all = slow  # type: ignore[method-assign]
-    try:
-        assert await submissions.unknown() == []
-    finally:
-        db.fetch_all = read  # type: ignore[method-assign]
-    assert len(committed(made.desk.path, "order_submissions")) == 1
-    await submissions.close(ORDER, alive=False, number=None)
+    await submissions.initialize()
+    assert submissions.unknown(ACCOUNT) == []
 
 
 @pytest.mark.parametrize("side", SIDES)
@@ -420,11 +417,11 @@ async def test_an_unanswered_order_is_found_after_a_restart(
     [order_id] = await desk.give(signal("limit"))
     assert UNKNOWN in desk.titles()
     assert desk.reserved() == {}
-    [before] = await desk.tracker.submissions.unknown()
+    [before] = desk.tracker.submissions.unknown(ACCOUNT)
 
     again = await hands.reboot()
 
-    [left] = await again.tracker.submissions.unknown()
+    [left] = again.tracker.submissions.unknown(ACCOUNT)
     assert left == before
     assert (left.order_id, left.broker_order_id) == (order_id, None)
 
@@ -435,7 +432,7 @@ async def test_an_order_being_sent_is_not_unknown(desk: Desk) -> None:
     desk.script.step.set()
     await until(lambda: desk.exchange.waiting, "증권사의 답을 기다림")
     assert len(committed(desk.path, "order_submissions")) == 1
-    assert await desk.tracker.submissions.unknown() == []
+    assert desk.tracker.submissions.unknown(ACCOUNT) == []
     desk.exchange.gate.set()
     await until(lambda: desk.seen[OrderSubmittedEvent], "접수")
 
@@ -749,11 +746,11 @@ async def test_a_row_that_could_not_be_dropped_is_dropped_at_the_next_end(
     assert seen.submission is not None
     assert "끝난 제출의 행을 지우지 못함" in caplog.text
     assert list(submissions._sending) == [ORDER]
-    assert await submissions.unknown() == []
+    assert submissions.unknown(ACCOUNT) == []
 
-    submissions._sending, kept = {}, submissions._sending
-    assert [s.order_id for s in await submissions.unknown()] == [ORDER]
-    submissions._sending = kept
+    again = OrderSubmissions(made.desk.db)
+    await again.initialize()
+    assert [s.order_id for s in again.unknown(ACCOUNT)] == [ORDER]
     await submissions.close("other", alive=False, number=None)
 
     assert submissions._sending == {}
