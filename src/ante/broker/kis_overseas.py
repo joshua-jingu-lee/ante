@@ -19,7 +19,8 @@ from ante.broker.exceptions import (
     ModifyNotAppliedError,
     OrderNotFoundError,
 )
-from ante.broker.kis import KISBaseAdapter
+from ante.broker.kis import KISBaseAdapter, _StopLimitCall
+from ante.broker.kis_overseas_end import cancel_ended
 from ante.broker.kis_overseas_listing import (
     US_EXCHANGES,
     US_ORDER_CODES,
@@ -458,6 +459,28 @@ class KISOverseasAdapter(KISBaseAdapter):
             raise mismatch
         return found
 
+    async def cancel_ends(self, since: str) -> list[dict[str, Any]] | None:
+        """``since`` 부터 계좌의 오늘까지의 주문마다 다섯 칸과 날짜와 ``cancelled``.
+
+        체결 내역을 한 번 읽는다. 실패를 차단기와 이어진 횟수에 적지 않고 다시 묻지
+        않는다. 끝까지 받지 못했거나 맞지 않는 주문이 있으면 ``IncompleteListError`` 다.
+        """
+        today = self._today().strftime("%Y%m%d")
+        with uncounted():
+            rows = await self._fills(since, today, call=_StopLimitCall(lambda _: True))
+            kept, mismatch = await self._matched(HISTORY_MISMATCH, rows, (since, today))
+        if mismatch is not None:
+            raise mismatch
+        found = _order_rows(rows)
+        return [
+            {
+                **_order(row),
+                "timestamp": row.order_date,
+                "cancelled": cancel_ended(row, found),
+            }
+            for row in kept
+        ]
+
     async def _open_orders(self) -> list[KISOverseasOrderRow]:
         """접은 미체결의 행. 온전하지 않으면 받은 행을 비운 오류다."""
         period = None
@@ -490,6 +513,7 @@ class KISOverseasAdapter(KISBaseAdapter):
         *,
         cb_exempt_timeout: bool = False,
         counted_as: str = "",
+        call: _StopLimitCall | None = None,
     ) -> list[dict[str, Any]]:
         """그 기간의 체결 내역의 원래 행. 모의투자는 종목과 거래소로 거를 수 없다."""
         params = {
@@ -513,6 +537,7 @@ class KISOverseasAdapter(KISBaseAdapter):
             "output",
             cb_exempt_timeout=cb_exempt_timeout,
             counted_as=counted_as,
+            call=call,
         )
 
     async def _matched(
@@ -524,8 +549,7 @@ class KISOverseasAdapter(KISBaseAdapter):
         whole: bool = True,
     ) -> tuple[list[KISOverseasOrderRow], IncompleteListError | None]:
         """맞는 주문의 접은 행과, 맞지 않는 주문이 있을 때의 오류. 셈도 여기서 한다."""
-        read = [KISOverseasOrderRow.from_row(row) for row in rows]
-        found = [row for row in read if row is not None]
+        found = _order_rows(rows)
         if period is not None:
             start, end = period
             outside = sum(not start <= row.order_date <= end for row in found)
@@ -649,6 +673,7 @@ class KISOverseasAdapter(KISBaseAdapter):
         *,
         cb_exempt_timeout: bool = False,
         counted_as: str = "",
+        call: _StopLimitCall | None = None,
     ) -> list[dict[str, Any]]:
         """표의 조회 하나를 끝까지 이어 받는다. 최대 건수가 없으면 보내지 않는다."""
         tr_id = self._tr_id(query)
@@ -666,6 +691,7 @@ class KISOverseasAdapter(KISBaseAdapter):
             cursor_suffix="200",
             object_row=True,
             counted_as=counted_as,
+            call=call,
         )
 
     async def _fetch(self, url: str) -> bytes:
@@ -688,6 +714,12 @@ def price_text(price: float) -> str:
     if text == "0":
         raise BrokerError(f"요청에 실을 수 없는 단가입니다: {price!r}")
     return text
+
+
+def _order_rows(rows: list[dict[str, Any]]) -> list[KISOverseasOrderRow]:
+    """빈 틀을 뺀 주문의 행. 접기 전이다."""
+    read = [KISOverseasOrderRow.from_row(row) for row in rows]
+    return [row for row in read if row is not None]
 
 
 def _row_flaw(row: KISOverseasOrderRow) -> str | None:

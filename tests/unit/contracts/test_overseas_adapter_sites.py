@@ -185,6 +185,7 @@ ANSWERS = {
     "get_order_history",
     "prepare_order",
     "disconnect",
+    "cancel_ends",
 }
 REFUSES = {"place_order", "cancel_order", "modify_order"}
 INHERITED = {
@@ -665,7 +666,7 @@ def test_the_models_read_only_the_fields_of_the_spec() -> None:
     source = _sources()[RESPONSE]
     assert len(_read_fields(source, "KISOverseasHolding")) == 14
     assert len(_read_fields(source, "KISOverseasBuyable")) == 4
-    assert len(_read_fields(source, "KISOverseasOrderRow")) == 16
+    assert len(_read_fields(source, "KISOverseasOrderRow")) == 18
     assert len(_read_fields(source, "KISOverseasPlace")) == 3
     assert _unknown_fields(source) == set()
     changed = _replaced(source, '"ovrs_ord_psbl_amt"', '"ovrs_ord_psbl_amt1"')
@@ -695,9 +696,9 @@ ONE_WAY = {
     "_ask_held": {"_find_place"},
     "_find_place": {"prepare_order"},
     "_merged": {"_holdings"},
-    "from_row": {"_merged", "_matched", "_read_held"},
+    "from_row": {"_merged", "_order_rows", "_read_held"},
     "KISOverseasHolding.from_row": {"_merged"},
-    "KISOverseasOrderRow.from_row": {"_matched"},
+    "KISOverseasOrderRow.from_row": {"_order_rows"},
     "merged": {"_merged"},
     "_holdings": {"get_account_balance", "get_positions", "get_account_positions"},
 }
@@ -736,15 +737,16 @@ def test_every_holding_goes_through_the_merge() -> None:
 ORDERS_ONE_WAY = {
     "FILLS": {"_fills"},
     "OPEN_ORDERS": {"_open_orders"},
-    "_fills": {"get_order_history", "_open_orders"},
-    "_matched": {"get_order_history", "_open_orders"},
+    "_fills": {"get_order_history", "_open_orders", "cancel_ends"},
+    "_matched": {"get_order_history", "_open_orders", "cancel_ends"},
+    "_order_rows": {"_matched", "cancel_ends"},
     "_sorted_out": {"_matched"},
     "_folded": {"_sorted_out"},
     "_row_flaw": {"_folded"},
     "_open_orders": {"get_order_status", "get_pending_orders"},
     "unfinished": {"_matched"},
     "finished": {"_matched"},
-    "HISTORY_MISMATCH": {"get_order_history"},
+    "HISTORY_MISMATCH": {"get_order_history", "cancel_ends"},
     "OPEN_ORDERS_MISMATCH": {"_open_orders"},
 }
 """두 조회의 행은 접고 가르는 한 함수를 지나서만 나가고, 셈도 거기서만 한다.

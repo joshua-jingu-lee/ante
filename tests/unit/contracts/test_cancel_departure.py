@@ -2,8 +2,8 @@
 
 - 어댑터의 ``cancel_order`` 를 부르는 자리는 게이트웨이의 하나다.
 - 그 앞에서 추적기의 ``is_past_day`` 를 묻고, 참이면 보내지 않고 오류로 끝난다.
-- 판정은 동기 호출이다. 기다리는 자리는 기록의 조회, 한도, 어댑터, 전송과, 번호를
-  모르는 주문에만 있는 번호의 물음(#3946)뿐이다.
+- 판정은 동기 호출이다. 기다리는 자리는 기록의 조회, 계좌 모드의 관문(#3965), 한도,
+  어댑터, 전송과, 번호를 모르는 주문에만 있는 번호의 물음(#3946)뿐이다.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ SEND = (GATEWAY, "APIGateway.cancel_order")
 HANDLER = (GATEWAY, "APIGateway._on_order_cancel")
 AWAITS = [
     "self._order_tracker.get(order_id)",
+    "self._skips_broker_submit(account_id)",
     "self._ask_number(record)",
     "rate_limiter.acquire()",
     "self._get_broker(account_id)",

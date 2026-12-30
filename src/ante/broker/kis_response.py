@@ -115,6 +115,11 @@ def _text_or_blank(value: object) -> str:
     return "" if value is None else _text(value)
 
 
+def _text_or_unread(value: object) -> str | None:
+    """앞뒤 공백을 걷은 글. 글이 아니면 모름(``None``)."""
+    return value.strip() if isinstance(value, str) else None
+
+
 def _amount_or_unread(value: Any) -> float | None:
     """유한한 수. 없거나 null·빈 글이거나 유한하지 않으면 모름, 그 밖은 해석 오류."""
     if value is None or value == "":
@@ -681,9 +686,10 @@ class KISOverseasOrderRow:
 
     ``order_date``는 현지 주문일이고 ``dollars``는 통화가 비었거나 ``USD``인지다.
     주문번호와 종목과 ``order_time``은 증권사의 원문이고 종목은 앞뒤 공백을 걷는다.
-    음수와 유한하지 않은 수도 값으로 읽는다. 행이 객체가 아니거나, 주문번호가
-    비었거나, 날짜가 없는 날이거나, 있어야 하는 칸이 없거나, 읽는 칸의 형이 다르면
-    해석 오류(``json.JSONDecodeError``)다.
+    ``status``와 ``reject_reason``은 글이 아니면, ``revises``는 구분이나 원주문번호의
+    칸이 없으면 모름(``None``)이다. 음수와 유한하지 않은 수도 값으로 읽는다. 행이
+    객체가 아니거나, 주문번호가 비었거나, 날짜가 없는 날이거나, 있어야 하는 칸이
+    없거나, 그 밖의 읽는 칸의 형이 다르면 해석 오류(``json.JSONDecodeError``)다.
     """
 
     order_id: str
@@ -695,6 +701,9 @@ class KISOverseasOrderRow:
     dollars: bool
     side_code: str
     cancels: bool
+    revises: bool | None
+    status: str | None
+    reject_reason: str | None
     quantity: float
     filled_quantity: float
     remaining_quantity: float
@@ -719,7 +728,9 @@ class KISOverseasOrderRow:
             return None
         _stamp(order_date, "000000")
         quantity, filled, remaining = map(_any_amount, counts)
-        kinds = (row.get("rvse_cncl_dvsn", ""), row.get("rvse_cncl_dvsn_cd", ""))
+        read = (row.get("rvse_cncl_dvsn", ""), row.get("rvse_cncl_dvsn_cd", ""))
+        kinds = [_text(kind).strip() for kind in read]
+        told = {"rvse_cncl_dvsn", "rvse_cncl_dvsn_cd"} & row.keys()
         return cls(
             order_id=order_id,
             order_date=order_date,
@@ -729,7 +740,10 @@ class KISOverseasOrderRow:
             exchange=_text(row.get("ovrs_excg_cd", "")).strip(),
             dollars=_text(row.get("tr_crcy_cd", "")).strip() in ("", "USD"),
             side_code=side_code,
-            cancels="02" in [_text(kind).strip() for kind in kinds],
+            cancels="02" in kinds,
+            revises="01" in kinds if told and "orgn_odno" in row else None,
+            status=_text_or_unread(row.get("prcs_stat_name")),
+            reject_reason=_text_or_unread(row.get("rjct_rson")),
             quantity=quantity,
             filled_quantity=filled,
             remaining_quantity=remaining,
