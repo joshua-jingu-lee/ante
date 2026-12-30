@@ -19,12 +19,13 @@ from contextlib import closing
 from dataclasses import dataclass, field, replace
 from datetime import UTC
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
-from ante.account.models import TradingMode
+from ante.account.models import TradingMode, commission_rates
 from ante.bot import BotConfig, BotManager
 from ante.bot.providers.virtual import VirtualExecutor
 from ante.broker.fill_scheduler import business_date_kst
@@ -32,7 +33,12 @@ from ante.core import Database, clock
 from ante.eventbus import EventBus
 from ante.eventbus.events import OrderRequestEvent, OrderValidatedEvent
 from ante.gateway import APIGateway
-from ante.main import Services, _is_refunded, _subscribe_order_tracker
+from ante.main import (
+    Services,
+    _account_fees,
+    _is_refunded,
+    _subscribe_order_tracker,
+)
 from ante.strategy import Signal, Strategy, StrategyContext, StrategyMeta
 from ante.trade.fill_applier import FillApplier
 from ante.trade.fill_outbox import FillOutbox, FillOutboxPublisher
@@ -55,6 +61,8 @@ SYMBOL = "005930"
 VIRTUAL = "virtual"
 LIVE = "live"
 ALLOCATED = 1_000_000.0
+BUY_RATE, SELL_RATE = 0.00015, 0.00245
+"계좌의 두 요율. 가상의 체결도 증권사를 거친 체결도 이 율로 셈한다."
 WAIT_SECONDS = 10.0
 
 
@@ -279,10 +287,14 @@ def signal(side: str, price: float, quantity: float = 1.0) -> Signal:
 
 
 class Stack:
-    """한 번의 기동: 같은 DB 파일에 새 서비스들을 올린다."""
+    """한 번의 기동: 같은 DB 파일에 새 서비스들을 올린다.
 
-    def __init__(self, path: Path, mode: str) -> None:
+    ``fees`` 가 거짓이면 증권사를 거친 체결의 수수료가 0이다.
+    """
+
+    def __init__(self, path: Path, mode: str, *, fees: bool = True) -> None:
         self.path = path
+        self.fees = fees
         self.mode = mode
         self.kind = "limit"
         self.desk = Desk()
@@ -307,8 +319,8 @@ class Stack:
         }
         account = replace(
             make_account(ACCOUNT, **kind),
-            buy_commission_rate=Decimal("0.00015"),
-            sell_commission_rate=Decimal("0.00245"),
+            buy_commission_rate=Decimal(str(BUY_RATE)),
+            sell_commission_rate=Decimal(str(SELL_RATE)),
         )
         ready = ready_registry(ACCOUNT, **kind)
         self.bus = EventBus()
@@ -319,6 +331,7 @@ class Stack:
             get_cached_broker=AsyncMock(return_value=None),
             get_sync=lambda _: account,
             peek_status=lambda _: account.status,
+            commission_rates=lambda _: commission_rates(account),
         )
         self.positions = PositionHistory(db)
         await self.positions.initialize()
@@ -341,6 +354,7 @@ class Stack:
             eventbus=self.bus,
             outbox=self.outbox,
             publisher=self.publisher,
+            fees=partial(_account_fees, accounts) if self.fees else None,
         )
         _subscribe_order_tracker(self.bus, self.tracker)
         self.treasuries = TreasuryManager(

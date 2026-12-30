@@ -442,11 +442,15 @@ async def _filled(at: Desk, side: str, pair: tuple[float, float]) -> None:
 
 
 async def run_rules(path: Path, kind: str, pair: tuple[float, float]) -> list[bool]:
-    """한도를 실제의 값의 앞뒤로 옮기며 받은 판정. 참이면 통과다."""
+    """한도를 실제의 값의 앞뒤로 옮기며 받은 판정. 참이면 통과다.
+
+    보는 것은 단가이고 견주는 표가 수수료를 적기 전의 것이라 ``fees`` 를 끈다(#3962).
+    """
     from ante.rule.global_rules import DailyLossLimitRule
     from ante.rule.strategy_rules import UnrealizedLossLimitRule
 
     hands = Hands(path)
+    hands.fees = False
     with clock.use_clock(hands.clock):
         try:
             desk = await hands.boot()

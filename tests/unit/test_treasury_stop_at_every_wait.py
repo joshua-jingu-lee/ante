@@ -29,6 +29,7 @@ from tests.unit._budget_overlap_rig import (
     ACCOUNT,
     ALLOCATED,
     BOT,
+    BUY_RATE,
     LIVE,
     RECORDING,
     SETTLING,
@@ -38,7 +39,6 @@ from tests.unit._budget_overlap_rig import (
     within,
 )
 from tests.unit.test_treasury_stop_before_settlement import (
-    SPENT,
     released,
     unsettled,
 )
@@ -46,7 +46,7 @@ from tests.unit.test_virtual_fill_overlap import assert_passes
 
 ORDER = "o1"
 PRICE = 50_000.0
-COST = PRICE * 1.00015
+COST = PRICE * (1 + BUY_RATE)
 
 
 async def _refuse(**_: Any) -> str:
@@ -145,7 +145,7 @@ async def _settle_pass(folder: Path, mode: str, at: int) -> tuple[Probe, list[st
     stack = await Stack(folder / "ledger.db", mode).open(fund=True)
     seen: set[float] = set()
     reclaims: list[asyncio.Task[None]] = []
-    settled = ALLOCATED - SPENT[mode]
+    settled = ALLOCATED - COST
 
     def look() -> None:
         seen.add(round(stack.treasury.get_available(BOT), 4))
@@ -174,7 +174,7 @@ async def _settle_pass(folder: Path, mode: str, at: int) -> tuple[Probe, list[st
             for available in sorted(seen - {ALLOCATED - COST, settled})
         ]
         found += [f"회수가 푼 것 {row}" for row in released(stack)]
-        if (available := stack.treasury.get_available(BOT)) != settled:
+        if (available := round(stack.treasury.get_available(BOT), 4)) != settled:
             found.append(f"끝의 가용 {available} != {settled}")
         if held := stack.treasury.get_reservations(BOT):
             found.append(f"끝의 예약 {held}")
@@ -203,7 +203,7 @@ async def test_a_reclaim_at_any_wait_of_the_settlement_adds_up(
 
 LOT = 10.0
 FILLS = (4.0, LOT)
-COSTS = (FILLS[0] * PRICE, (LOT - FILLS[0]) * PRICE)
+COSTS = (FILLS[0] * COST, (LOT - FILLS[0]) * COST)
 RESERVED = round(LOT * COST, 4)
 
 
@@ -225,7 +225,7 @@ class Between:
         """체결의 기록이 커밋된 바로 뒤, 다른 태스크가 끼지 못하는 자리."""
         budget = self.stack.treasury.get_budget(BOT)
         assert budget is not None
-        self.recorded = cumulative * PRICE
+        self.recorded = cumulative * COST
         left = self.stack.treasury.get_reservations(BOT).get(order_id, 0.0)
         waiting = self.recorded - budget.spent
         self.covered = max(self.covered, budget.spent + min(left, waiting))
@@ -251,8 +251,9 @@ class Between:
         self.look()
         await self.stack.publisher.catch_up_once()
         treasury = self.stack.treasury
-        if (available := treasury.get_available(BOT)) != ALLOCATED - self.recorded:
-            self.found.append(f"끝의 가용 {available} != {ALLOCATED - self.recorded}")
+        available, left = treasury.get_available(BOT), ALLOCATED - self.recorded
+        if abs(available - left) > 1e-6:
+            self.found.append(f"끝의 가용 {available} != {left}")
         if treasury.get_reservations(BOT) or treasury._released:
             self.found.append("끝에 예약이나 표지가 남았다")
         self.found += self.stack.problems()
@@ -294,9 +295,9 @@ async def _fills_pass(
 
         one.launch = cancel if by == "cancel" else reclaim
         sites = await one.run(fill_twice_and_settle())
-        assert one.recorded == sum(COSTS)
+        assert one.recorded == pytest.approx(sum(COSTS))
         if by == "reclaim":
-            assert one.covered == sum(COSTS)
+            assert one.covered == pytest.approx(sum(COSTS))
             one.found += [f"회수가 푼 것 {row}" for row in released(stack)]
         return sites, [f"{at}: {problem}" for problem in one.found]
     finally:

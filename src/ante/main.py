@@ -20,9 +20,11 @@ from ante.account.readiness import (
     RuntimeReadinessRegistry,
     is_flag_exempt,
 )
+from ante.account.service import AccountService
 from ante.account.timezone import day_zone
 from ante.bot.desired_store import DesiredStore
 from ante.bot.manager import require_budget_target
+from ante.broker.models import CommissionInfo
 from ante.config import Config, DynamicConfigService
 from ante.core import Database, clock
 from ante.core.time import duration_text, kst_clock_texts
@@ -610,6 +612,12 @@ def _subscribe_order_tracker(eventbus: Any, order_tracker: Any) -> None:
     eventbus.subscribe(OrderFailedEvent, _on_terminal, priority=5)
 
 
+def _account_fees(accounts: AccountService, account_id: str) -> CommissionInfo | None:
+    """그 계좌의 두 요율의 수수료의 셈. 요율을 쓸 수 없으면 ``None``."""
+    rates = accounts.commission_rates(account_id)
+    return None if rates is None else CommissionInfo(*rates)
+
+
 async def _init_trading(s: Services) -> None:
     """Strategy, Trade, TreasuryManager, RuleEngineManager, BotManager."""
     assert s.db is not None
@@ -671,6 +679,7 @@ async def _init_trading(s: Services) -> None:
         outbox=s.fill_outbox,
         publisher=s.fill_outbox_publisher,
         market=s.account_service.market,
+        fees=partial(_account_fees, s.account_service),
     )
     _subscribe_order_tracker(s.eventbus, s.order_tracker)
     logger.info("OrderTracker / FillApplier / FillOutbox 초기화 완료")

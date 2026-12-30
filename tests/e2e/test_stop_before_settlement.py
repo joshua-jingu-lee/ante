@@ -12,8 +12,8 @@
 
 기대의 근거는 스펙 treasury 03의 「취소/실패」다: 봇 정지의 회수는 정산의 발행을
 기다리는 매수의 예약을, 취소의 반영은 정산을 기다리는 체결분의 예약을 남긴다. 예약은
-주문 금액에 계좌의 매수 수수료율을 더한 값이다. 가상 체결은 그대로 쓰고, 증권사를 거친
-체결은 수수료 없이 주문 금액만 쓴다.
+주문 금액에 계좌의 매수 수수료율을 더한 값이고, 가상 체결도 증권사를 거친 체결도 그
+체결분의 값을 그대로 쓴다.
 
 붙든 채 서버까지 멈추는 칸은 가상만 있고 「재시작 뒤의 예약」을 본다: 예약은 DB에 남고
 다음 기동의 재전달이 지출로 옮긴다. 멈춘 DB에 공통 판정의 등식을 바로 물어, 정산을
@@ -108,7 +108,7 @@ LOT_COST = round(LOT_AMOUNT * (1 + BUY_RATE), 6)
 PARTIAL = Cell(
     "livepart",
     True,
-    LOT_AMOUNT / 2,
+    round(LOT_AMOUNT / 2 * (1 + BUY_RATE), 6),
     (1, 1),
     0.0,
     bot_id="e2e-settle-part",
@@ -118,7 +118,7 @@ PARTIAL = Cell(
 LIVE = Cell(
     "livesettle",
     True,
-    PRICE,
+    COST,
     (1, 1),
     DEFAULT_POLL_INTERVAL + 60.0,
     beside=PARTIAL,

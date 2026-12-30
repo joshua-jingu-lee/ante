@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from tests.unit._budget_overlap_rig import BUY_RATE, SELL_RATE
 from tests.unit._revised_rig import fresh
 from tests.unit._stop_limit_rig import Hands, hands
 from tests.unit._unfit_rig import (
@@ -77,15 +78,18 @@ def expected(state: str, side: str, name: str, given: str) -> dict[str, Any]:
     if given in (APPLIED, TELLS):
         trades.append([FILLED - filled, price])
     value = sum(quantity * at for quantity, at in trades)
+    cost = value * (1 + BUY_RATE)
     count = sum(quantity for quantity, _ in trades)
     alive = state in ALIVE
     if side == "sell":
-        spent = 10_000.0
-        money = {"available": CASH - spent + value, "reserved": 0.0}
+        money = {
+            "available": CASH - RESERVED + value * (1 - SELL_RATE),
+            "reserved": 0.0,
+        }
     elif alive:
-        money = {"available": CASH - RESERVED, "reserved": RESERVED - value}
+        money = {"available": CASH - RESERVED, "reserved": RESERVED - cost}
     else:
-        money = {"available": CASH - value, "reserved": 0.0}
+        money = {"available": CASH - cost, "reserved": 0.0}
     held = HELD_QTY - count if side == "sell" else count
     return {"trades": trades, "holding": held, **money}
 

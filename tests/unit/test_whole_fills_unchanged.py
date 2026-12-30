@@ -101,7 +101,7 @@ def simulated() -> Simulated:
 async def faked(path: Path, hands: Hands, broker: Any) -> AsyncIterator[Revised]:
     """가짜 증권사 위의 칸 하나."""
     cell = Hands(path)
-    cell.clock, cell.broker = hands.clock, broker
+    cell.clock, cell.broker, cell.fees = hands.clock, broker, hands.fees
     await broker.connect()
     exchange = cell.exchange = RevisingExchange()
     try:
@@ -158,6 +158,7 @@ async def _fakes(tmp_path: Path, hands: Hands) -> dict[str, list[str]]:
 
 
 async def test_whole_fills_match_the_table(tmp_path: Path, hands: Hands) -> None:
+    hands.fees = False
     seen = await _domestic(tmp_path, hands) | await _fakes(tmp_path, hands)
     if os.environ.get("ANTE_WRITE_WHOLE"):
         TABLE.write_text(json.dumps(seen, ensure_ascii=False, indent=1) + "\n")

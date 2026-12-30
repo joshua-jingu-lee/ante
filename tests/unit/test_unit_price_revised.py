@@ -90,7 +90,7 @@ async def test_two_numbers_at_different_prices(two: Any) -> None:
         await order.poll()
         assert await order.fills() == [(1.0, 900.0), (1.0, 1000.0), (1.0, 1100.0)]
         assert await order.average() == 1000.0
-        assert at.desk.treasury.get_budget("bot-a").spent == 3000.0
+        assert at.desk.treasury.get_budget("bot-a").spent == 3000.45
 
 
 async def test_both_numbers_seen_in_one_poll(two: Any) -> None:
@@ -185,7 +185,7 @@ async def test_an_ordered_part_adds_only_what_grew(two: Any) -> None:
         order.show(NEW, 5, 4750)
         await order.poll()
         assert (await order.fills())[-1] == (1.0, 4750.0 - 3880.0)
-        assert at.desk.treasury.get_budget("bot-a").spent == pytest.approx(6660)
+        assert at.desk.treasury.get_budget("bot-a").spent == pytest.approx(6660.999)
 
 
 @pytest.mark.parametrize("grows", [True, False])

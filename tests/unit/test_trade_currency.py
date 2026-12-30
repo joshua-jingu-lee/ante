@@ -14,6 +14,7 @@ import json
 import logging
 from collections import Counter
 from collections.abc import AsyncIterator
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -591,7 +592,8 @@ PAYLOAD = set(
     "account_id order_id broker_order_id bot_id strategy_id symbol side quantity price "
     "order_type fill_dedup_key exchange".split()
 )
-"발행 대기의 내용의 열쇠. 가상 체결의 것에는 ``commission`` 이 더 있다."
+"""발행 대기의 내용의 열쇠. ``commission`` 은 가상 체결의 것에 늘 있고, 증권사를 거친
+체결의 것에는 0이 아닐 때만 있다."""
 
 
 async def test_partial_fills_and_a_second_look_keep_their_rows_and_events(
@@ -619,6 +621,22 @@ async def test_partial_fills_and_a_second_look_keep_their_rows_and_events(
     keys = [set(payload) for payload in got["waiting"]]
     assert keys == [PAYLOAD, PAYLOAD, PAYLOAD | {"commission"}]
     assert "currency" not in {f.name for f in dataclasses.fields(OrderFilledEvent)}
+
+
+async def test_a_rated_account_adds_its_fee_to_the_waiting_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """제품의 조립이 계좌의 요율을 반영에 준다. 매수 4주를 100달러에 0.25%다 (#3962)."""
+    given = stored_account("mock-usd")
+    with clock.use_clock(ManualClock(NOW)):
+        async with daemon(tmp_path / "a.db", monkeypatch, given) as made:
+            read = made.services.account_service.get_sync("mock-usd")
+            read.buy_commission_rate = Decimal("0.0025")
+            assert await broker_fill(made, "mock-usd", "US") == 4.0
+            [payload] = (await applied(made, "mock-usd"))["waiting"]
+            [row] = await made.services.db.fetch_all("SELECT commission FROM trades")
+    assert payload.keys() == PAYLOAD | {"commission"}
+    assert payload["commission"] == row["commission"] == 1.0
 
 
 # ── 이미 저장된 행 ──

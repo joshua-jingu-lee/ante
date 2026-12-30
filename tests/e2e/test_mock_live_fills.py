@@ -129,7 +129,7 @@ class LiveCase:
 
     @property
     def reserved(self) -> float:
-        """수수료까지 더한 매수의 예약."""
+        """수수료까지 더한 매수의 예약. 전량 체결되면 그대로 지출이다."""
         return self.order_amount * (1 + BUY_RATE)
 
 
@@ -396,7 +396,7 @@ def test_mock_live_fill_modes(daemon: DaemonHarness) -> None:
     assert fills["total"] == 1, fills
     budget = _budget(daemon, IMMEDIATE)
     assert budget["reserved"] == 0, budget
-    assert budget["spent"] == pytest.approx(IMMEDIATE.order_amount), budget
+    assert budget["spent"] == pytest.approx(IMMEDIATE.reserved), budget
     trades = _trades(daemon, IMMEDIATE)
     assert [(t["status"], t["quantity"], t["price"]) for t in trades] == [
         ("filled", float(IMMEDIATE.quantity), float(PRICE))
@@ -411,7 +411,7 @@ def test_mock_live_fill_modes(daemon: DaemonHarness) -> None:
     assert _position_quantity(daemon, DELAYED) == 0
 
     half = PARTIAL.quantity / 2
-    left = PARTIAL.reserved - half * PRICE
+    left = PARTIAL.reserved / 2
     fills = wait_until(
         lambda: _fills(daemon, PARTIAL),
         lambda f: f["total"] >= 1,
@@ -420,7 +420,7 @@ def test_mock_live_fill_modes(daemon: DaemonHarness) -> None:
     assert fills["total"] == 1, fills
     budget = _budget(daemon, PARTIAL)
     assert budget["reserved"] == pytest.approx(left), budget
-    assert budget["spent"] == pytest.approx(half * PRICE), budget
+    assert budget["spent"] == pytest.approx(PARTIAL.reserved - left), budget
     trades_partial = _trades(daemon, PARTIAL)
     assert [(t["status"], t["quantity"]) for t in trades_partial] == [
         ("filled", half)
@@ -440,7 +440,7 @@ def test_mock_live_fill_modes(daemon: DaemonHarness) -> None:
     assert fills["total"] == 1, fills
     budget = _budget(daemon, DELAYED)
     assert budget["reserved"] == 0, budget
-    assert budget["spent"] == pytest.approx(DELAYED.order_amount), budget
+    assert budget["spent"] == pytest.approx(DELAYED.reserved), budget
     trades = _trades(daemon, DELAYED)
     assert [(t["status"], t["quantity"], t["price"]) for t in trades] == [
         ("filled", float(DELAYED.quantity), float(PRICE))

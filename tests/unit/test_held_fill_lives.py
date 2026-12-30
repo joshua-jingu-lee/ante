@@ -19,6 +19,7 @@ from ante.broker.exceptions import IncompleteListError
 from ante.broker.fill_scheduler import business_date_kst
 from ante.core import clock
 from ante.eventbus.events import NotificationEvent
+from tests.unit._budget_overlap_rig import BUY_RATE
 from tests.unit._revised_rig import Revised, fresh, revised
 from tests.unit._stop_limit_rig import (
     ACCOUNT,
@@ -734,7 +735,7 @@ async def test_the_refund_takes_the_larger_of_the_cost_and_the_reservation(
     before = at.desk.treasury.unallocated
     await _delete(at)
     freed = at.desk.treasury.unallocated - before
-    assert freed == pytest.approx(CASH - 12_000.0)
+    assert freed == pytest.approx(CASH - 12_000.0 * (1 + BUY_RATE))
 
 
 async def test_a_failed_fill_of_one_number_keeps_the_hold_of_the_other(

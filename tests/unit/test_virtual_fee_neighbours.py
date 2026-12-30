@@ -1,7 +1,7 @@
 """가상 체결의 요율을 바꿔도 그대로여야 하는 것 (#3918).
 
-실전 모드의 예약과 정산과 기록과 일일 손실, 국내 가상 계좌의 매수, 백테스트의 비용.
-숫자는 바꾸기 전의 코드에서 잰 값이다.
+실전 모드의 예약, 국내 가상 계좌의 매수, 백테스트의 비용. 숫자는 바꾸기 전의 코드에서
+잰 값이다. 실전 모드의 정산과 기록과 일일 손실에는 계좌의 요율의 수수료가 든다(#3962).
 """
 
 from __future__ import annotations
@@ -95,7 +95,7 @@ async def test_a_live_buy_reserves_with_the_account_rate(
 
 
 @pytest.mark.parametrize("acct", LIVE.values(), ids=LIVE)
-async def test_a_live_round_trip_records_no_commission(
+async def test_a_live_round_trip_records_the_commission(
     db: Database, acct: Account
 ) -> None:
     book = await Book(db, acct).open(1_000_000.0)
@@ -103,28 +103,30 @@ async def test_a_live_round_trip_records_no_commission(
     await book.broker_fill("buy", 10.0, 70_000.0)
     await book.broker_fill("sell", 10.0, 69_000.0)
 
-    assert [event.commission for event in book.of(OrderFilledEvent)] == [0.0, 0.0]
-    assert await book.commissions() == [0.0, 0.0]
-    assert book.funds["spent"] == 700_000.0
-    assert book.funds["returned"] == 690_000.0
+    fees = pytest.approx([210.0, 1_380.0])
+    assert [event.commission for event in book.of(OrderFilledEvent)] == fees
+    assert await book.commissions() == fees
+    assert book.funds["spent"] == pytest.approx(700_210.0)
+    assert book.funds["returned"] == pytest.approx(688_620.0)
     assert book.funds["reserved"] == pytest.approx(0.0, abs=1e-6)
-    assert book.funds["available"] == pytest.approx(990_000.0, abs=1e-6)
-    assert await book.realized() == -10_000.0
+    assert book.funds["available"] == pytest.approx(988_410.0, abs=1e-6)
+    assert await book.realized() == pytest.approx(-11_380.0)
 
 
 @pytest.mark.parametrize("acct", LIVE.values(), ids=LIVE)
 @pytest.mark.parametrize(
-    ("price", "refused"), [(65_001.0, False), (65_000.0, False), (64_999.0, True)]
+    ("price", "refused"), [(65_132.0, False), (65_131.0, False), (65_130.0, True)]
 )
-async def test_the_live_daily_loss_counts_no_commission(
+async def test_the_live_daily_loss_counts_the_commission_of_the_sell(
     db: Database, acct: Account, price: float, refused: bool
 ) -> None:
-    """10주의 손실이 정확히 전일 자산의 5%가 되는 가격의 양옆."""
+    """10주의 손실과 매도의 수수료가 전일 자산의 5%가 되는 가격의 양옆."""
     book = await Book(db, acct).open(1_000_000.0)
     await book.broker_fill("buy", 10.0, 70_000.0)
     await book.broker_fill("sell", 10.0, price)
 
-    assert await book.realized() == (price - 70_000.0) * 10.0
+    pnl = (price - 70_000.0) * 10.0 - price * 10.0 * 0.002
+    assert await book.realized() == pytest.approx(pnl)
     assert rejects_buy(await book.realized()) is refused
 
 
