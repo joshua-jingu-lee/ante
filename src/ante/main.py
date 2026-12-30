@@ -998,6 +998,10 @@ async def _register_fill_scheduler_for_account(s: Services, account: Any) -> boo
         else True
     )
 
+    sync_interval = (
+        s.config.get("treasury.sync_interval_seconds", 300) if s.config else 0.0
+    )
+
     try:
         broker = await s.account_service.get_broker(account_id)
     except Exception:
@@ -1026,6 +1030,8 @@ async def _register_fill_scheduler_for_account(s: Services, account: Any) -> boo
         eventbus=s.eventbus,
         fallback_enabled=fallback_enabled,
         instrument_service=s.instrument_service,
+        sync_interval=sync_interval,
+        previous=existing,
     )
     result = await scheduler.catch_up_once()
     if not result.succeeded:
@@ -2246,6 +2252,7 @@ async def _shutdown(s: Services) -> None:
 
     if s.api_gateway:
         s.api_gateway.stop()
+        await s.api_gateway.close()
         logger.info("APIGateway 종료")
 
     if s.ipc_server:
@@ -2299,6 +2306,8 @@ async def _close_db_on_exit(s: Services) -> None:
         await s.fill_outbox_publisher.stop()
     if s.bot_manager:
         await s.bot_manager.close_hooks()
+    if s.api_gateway:
+        await s.api_gateway.close()
     await _stop_retention_cleanups(s)
     try:
         await s.db.close()

@@ -170,6 +170,11 @@ async def flow(made: Daemon, manual: Any) -> list[str]:
         if is_live:
             tape.say("폴", await made.poll())
 
+    async def polled_meanwhile() -> None:
+        """시계를 건너뛰는 동안에도 폴은 돌았다. 적지 않는다."""
+        if is_live:
+            await made.scheduler()._poll_and_apply()
+
     async def modify(order_id: str, side: str) -> None:
         tape.say(f"── 정정 {side}")
         await made.bus.publish(
@@ -215,6 +220,7 @@ async def flow(made: Daemon, manual: Any) -> list[str]:
     await order(4, "buy", qty=1e9)
     # 한국 시각으로 19시. 거래 시간의 밖이다
     at(manual, utc("2026-07-15T10:00"))
+    await polled_meanwhile()
     await order(5, "buy")
     await order(6, "sell", qty=1.0)
     # 한국의 자정의 앞과 뒤. 뒤에서는 앞의 날의 주문이 만료되고 취소는 가지 않는다
@@ -227,6 +233,7 @@ async def flow(made: Daemon, manual: Any) -> list[str]:
         await cancel(resting.order_id)
         await poll()
     at(manual, utc("2026-07-16T02:00"))
+    await polled_meanwhile()
     await order(7, "buy", qty=1.0)
     await made.services.trade_service.correct_position(
         BOT, "000001", 9.0, account_id=ACCT, reason="reconciliation"

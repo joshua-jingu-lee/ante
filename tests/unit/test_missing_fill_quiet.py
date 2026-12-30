@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from ante.broker.mock import FillMode
+from ante.core import clock
 from ante.eventbus.events import OrderRejectedEvent, OrderSubmittedEvent
 from ante.rule.engine import RuleEngine
 from ante.rule.global_rules import DailyLossLimitRule, TotalExposureLimitRule
@@ -85,6 +86,7 @@ async def test_an_ordinary_day_of_a_fake_broker_is_never_stopped(
             await polled(at)
         await bought("market")
         hands.clock.advance(DAY)
+        await polled(at)
         await bought("limit")
         for boot in range(2):
             at.desk = await _again(at, hands)
@@ -111,7 +113,8 @@ async def _again(at: Any, hands: Hands) -> Any:
 
 
 async def test_a_virtual_account_has_no_doubt(tmp_path: Path) -> None:
-    """가상의 체결은 추적을 거치지 않아 까닭이 없다. 매수와 매도가 모두 지나간다."""
+    """가상의 체결은 추적을 거치지 않고 폴러도 없어 까닭이 없다. 매수와 매도가 모두
+    지나가고, 시간이 지나도 읽기의 기한이 서지 않는다."""
     async with virtual_ends(tmp_path / "virtual.db") as made:
         stack = made.stack
         engine = RuleEngine(
@@ -126,8 +129,10 @@ async def test_a_virtual_account_has_no_doubt(tmp_path: Path) -> None:
             runtime_readiness=ready_registry(ACCOUNT, broker_type="test"),
         )
         engine.add_account_rule(DailyLossLimitRule("a", {}))
+        hand: Any = clock._current
         for side in ("buy", "sell"):
             await made.publish(made.ready("limit", side))
+            hand.advance(DAY)
             assert stack.tracker.doubts(ACCOUNT) == []
             desk: Any = SimpleNamespace(engine=engine)
             for order in (SYMBOL_APART, SELL):

@@ -54,6 +54,7 @@ class Ending:
         self._kinds = ENDS[kind]
         self._left = False
         self._settled = False
+        self._entrusted = False
         self.told: Event | None = None
         self.symbol = ""
         self.side = ""
@@ -63,6 +64,11 @@ class Ending:
     def over(self) -> bool:
         """끝을 냈거나 끝이 정해졌거나 돌려줬으면 참이다."""
         return self._left or self._settled or self.told is not None
+
+    @property
+    def released(self) -> bool:
+        """처리기가 낼 끝이 없으면 참이다. 끝났거나 남에게 맡겼다."""
+        return self.over or self._entrusted
 
     async def tell(self, end: Event) -> bool:
         """끝을 적고 발행한다. 이미 끝났으면 내지 않고 거짓이다.
@@ -93,6 +99,10 @@ class Ending:
     def settled(self) -> None:
         """기록된 체결이 끝임을 적는다. 그 발행은 기록의 발행자가 맡는다."""
         self._settled = True
+
+    def entrust(self) -> None:
+        """끝을 남에게 맡긴다. 맡은 쪽이 ``tell`` 로 한 번 낸다."""
+        self._entrusted = True
 
     def leave(self) -> None:
         """제 것이 아님을 확인한 요청을 끝 없이 돌려준다. 다음 처리기가 맡는다."""
@@ -126,8 +136,9 @@ def always_ends[S: _Publishes, R: Event](
 ]:
     """처리기가 맡은 ``request`` 를 끝 하나로 끝낸다.
 
-    처리기가 끝 없이 예외나 취소로 나가거나 그냥 돌아오면 ``refuse`` 가 끝낸다. 예외는
-    여기서 끝나고 취소는 다시 올린다. 남이 이미 맡은 요청은 처리기를 부르지 않는다.
+    처리기가 끝 없이 예외나 취소로 나가거나 그냥 돌아오면 ``refuse`` 가 끝낸다. 끝을
+    맡겼으면 부르지 않는다. 예외는 여기서 끝나고 취소는 다시 올린다. 남이 이미 맡은
+    요청은 처리기를 부르지 않는다.
     """
 
     def decorate(
@@ -142,7 +153,7 @@ def always_ends[S: _Publishes, R: Event](
             ending = Ending(self._eventbus, event, request)
             try:
                 await handler(self, event, ending)
-                if ending.over:
+                if ending.released:
                     return
                 raise RuntimeError("처리가 끝을 내지 않고 돌아왔습니다")
             except Exception as error:
@@ -152,10 +163,10 @@ def always_ends[S: _Publishes, R: Event](
                     event.event_id,
                     type(ending.told).__name__ if ending.told else "없음",
                 )
-                if not ending.over:
+                if not ending.released:
                     await _close(refuse(self, event, ending, error), event, ending)
             except asyncio.CancelledError as cut:
-                if not ending.over:
+                if not ending.released:
                     logger.warning(
                         "요청의 처리가 도중에 끊김 — 끝을 내고 다시 올린다: %s "
                         "(event_id=%s)",

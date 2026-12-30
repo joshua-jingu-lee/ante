@@ -247,6 +247,7 @@ async def test_a_symbol_bought_while_the_holdings_do_not_come(
             )
         )
         hands.clock.advance(300)
+        await desk.poll()
         assert await _sync(desk) is not None
     assert seen == [(True, True, 0), (False, True, 0), *[(False, True, 1)] * 3]
     assert {event.reason for event in desk.seen[OrderRejectedEvent]} == {

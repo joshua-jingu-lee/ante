@@ -171,6 +171,8 @@ async def test_limit_a_nameless_fill_of_a_past_order_outlives_the_day(
         assert (await ready.book())[0] == HELD
         hands.clock.advance(DAY)
     await ready.desk.tracker.mark_terminal(odno, "expired")
+    hands.clock.advance(DAY)
+    await ready.poll()
     hands.clock.advance(2 * DAY)
     await ready.poll()
     await ready.reconcile(WHOLE)

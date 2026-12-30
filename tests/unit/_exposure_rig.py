@@ -325,6 +325,7 @@ async def opened(
     """실전투자 계좌와 봇 하나. 끝에 봇과 DB를 닫는다.
 
     견주는 표들이 수수료를 적기 전의 코드로 뜬 것이라 ``fees`` 를 끈다(#3962).
+    여기서 재는 것은 잔고의 기한이라, 체결 내역은 ``hold`` 의 폴로 읽은 것이 이어진다.
     """
     hands = Hands(path)
     hands.fees = fees
@@ -340,6 +341,7 @@ async def opened(
     with clock.use_clock(hands.clock):
         try:
             desk = await hands.boot()
+            desk.poller._read_interval = 10**9
             await desk.hold()
             exchange.holding = None
             desk.hand = hands.clock  # type: ignore[attr-defined]

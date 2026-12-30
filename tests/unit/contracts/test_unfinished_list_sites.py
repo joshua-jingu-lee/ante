@@ -35,6 +35,7 @@ OVERSEAS_HISTORY = (OVERSEAS, "KISOverseasAdapter.get_order_history")
 OVERSEAS_HELD = (OVERSEAS, "KISOverseasAdapter._read_held")
 OVERSEAS_OPEN = (OVERSEAS, "KISOverseasAdapter._open_orders")
 POLL = (POLLER, "FillReconcileScheduler._poll")
+COUNTED = (POLLER, "FillReconcileScheduler._poll_and_apply")
 ASK = (POLLER, "FillReconcileScheduler._ask")
 CATCH_UP = (POLLER, "FillReconcileScheduler.catch_up_once")
 SYNC = ("treasury/treasury.py", "Treasury._do_sync")
@@ -157,6 +158,7 @@ def test_the_received_rows_are_read_in_eight_places_and_never_returned() -> None
             LOOP,
             ASK,
             POLL,
+            COUNTED,
             SYNC,
             RECONCILE,
         ]
@@ -403,7 +405,8 @@ WRITERS = {
 "온전함과 끊긴 목록을 적는 함수와, 폴이 그것을 부르는 수."
 FACTS = {
     "_history_since": {"asking_history", "_may_fill", "fill_doubt", "doubts"},
-    "_history_seen": {"history_applied", "fill_doubt", "doubts"},
+    "_history_seen": {"history_applied", "fill_doubt"},
+    "_read_at": {"expiry_done", "doubts"},
     "_nameless": {
         "history_applied",
         "saw_nameless",

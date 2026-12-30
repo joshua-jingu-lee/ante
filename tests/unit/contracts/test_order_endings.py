@@ -13,6 +13,8 @@
 원인이 없음을 본 자리뿐이다. 원인은 기록의 호출을 감싼 처리 하나만 읽는다. 기록의
 호출에서 ``run_to_end`` 앞에 기다림이 없어, 올라온 취소는 기록을 마친 뒤의 것이다.
 
+**맡기기**: 끝을 남에게 맡기는 자리는 취소의 처리기 하나다.
+
 **장치**: ``tell`` 은 적은 뒤에 발행하고, 맡기는 첫 기다림의 앞이며, 받는 예외는
 ``Exception`` 과 ``CancelledError`` 뿐이다. ``refuse`` 의 첫 기다림은 ``tell`` 이다.
 
@@ -293,6 +295,18 @@ def device_faults(source: str) -> list[str]:
     return found
 
 
+def entrust_sites(sources: dict[str, str]) -> list[tuple[str, str]]:
+    """끝을 남에게 맡기는 (파일, 함수)."""
+    return [
+        (path, owner)
+        for path, source in sources.items()
+        if "entrust" in source
+        for node, owner in _walk(ast.parse(source))
+        if (isinstance(node, ast.Attribute) and node.attr == "entrust")
+        or (isinstance(node, ast.Constant) and node.value == "entrust")
+    ]
+
+
 def handed_sites(sources: dict[str, str]) -> list[tuple[str, str]]:
     """「증권사에 넘겼다」의 표지를 쓰는 (파일, 함수)."""
     return [
@@ -391,6 +405,11 @@ def test_a_refusal_waits_first_for_the_end() -> None:
 
 def test_an_order_is_handed_over_in_one_place() -> None:
     assert handed_sites(_sources()) == [(_GATEWAY, "APIGateway._place")]
+
+
+def test_only_the_cancel_entrusts_its_end() -> None:
+    """그 갈래의 꼴은 ``test_cancel_confirm_sites`` 가 본다."""
+    assert entrust_sites(_sources()) == [(_GATEWAY, "APIGateway._on_order_cancel")]
 
 
 def test_the_executor_runs_before_the_gateway() -> None:
@@ -506,7 +525,7 @@ def test_control_an_end_put_straight_on_the_bus_is_caught() -> None:
 
 
 def test_control_another_leave_is_caught() -> None:
-    line = '        exch = "KRX"\n'
+    line = '        exch, record = "KRX", None\n'
     source = _edited(_GATEWAY, line, f"        ending.leave()\n{line}")
     assert leaves(source) != LEAVES
 
@@ -554,6 +573,14 @@ def test_control_a_refusal_that_looks_something_up_is_caught() -> None:
         _GATEWAY, line, f"        await self._order_tracker.get('o')\n{line}"
     )
     assert first_waits(source) != FIRST_WAITS
+
+
+@pytest.mark.parametrize("way", ["ending.entrust()", "getattr(ending, 'entrust')()"])
+def test_control_another_entrust_is_caught(way: str) -> None:
+    line = "                submit.answered = True\n"
+    changed = _changed(_GATEWAY, line, f"{line}                {way}\n")
+    at = (_GATEWAY, "APIGateway._on_order_approved")
+    assert at in entrust_sites(changed)
 
 
 def test_control_another_mark_of_the_handover_is_caught() -> None:

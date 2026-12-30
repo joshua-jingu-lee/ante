@@ -644,10 +644,13 @@ async def test_scheduler_poll_first_then_expires_stale_no_more_poll(
     assert broker.history_calls == 2
 
     # 감시 창(종결 날짜가 오늘·어제)이 지나면 더는 폴 안 됨 (무한 폴 없음).
-    manual_clock.advance(2 * 86400)
+    manual_clock.advance(86400)
+    await sched.catch_up_once()
+    asked = broker.history_calls
+    manual_clock.advance(86400)
     await sched.catch_up_once()
     await sched.catch_up_once()
-    assert broker.history_calls == 2
+    assert broker.history_calls == asked == 3
 
 
 async def test_prior_day_downtime_fill_recovered_before_expire_no_misclass(
