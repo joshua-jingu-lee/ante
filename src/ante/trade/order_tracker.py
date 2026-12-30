@@ -1437,11 +1437,12 @@ class OrderTracker:
         return found.record if found else None
 
     async def open_through(
-        self, account_id: str, bot_id: str, last: str
+        self, account_id: str, bot_id: str, last: str, sent: Collection[str] = ()
     ) -> frozenset[str]:
-        """``last`` 까지 적힌 그 봇의 열린 주문의 ID. 견주는 것은 적힌 차례다.
+        """``last`` 까지 적힌 그 봇의 열린 주문과 ``sent`` 의 ID. 적힌 차례로 견준다.
 
-        그 뒤에 적힌 그 봇의 주문(끝난 것도)이 있거나 ``last`` 를 모르면 없다.
+        그 뒤에 적힌 그 봇의 다른 주문(끝난 것도)이 있으면 없다. ``last`` 를 모르면
+        모두 그 뒤에 적힌 것이다. ``sent`` 는 뒤에 적혔거나 아직 적히지 않아도 센다.
         """
         rows = await self._db.fetch_all(
             """SELECT order_id, status, rowid <=
@@ -1449,9 +1450,10 @@ class OrderTracker:
                  FROM order_tracker WHERE account_id = ? AND bot_id = ?""",
             (last, account_id, bot_id),
         )
-        if not all(row["through"] for row in rows):
+        if not all(row["through"] or row["order_id"] in sent for row in rows):
             return frozenset()
-        return frozenset(r["order_id"] for r in rows if r["status"] in OPEN_STATUSES)
+        opened = {r["order_id"] for r in rows if r["status"] in OPEN_STATUSES}
+        return frozenset(opened.union(sent))
 
     async def awaiting_settlement(self) -> frozenset[str]:
         """체결 이벤트의 발행이 끝나지 않았거나 체결의 통보가 보류된 주문.
