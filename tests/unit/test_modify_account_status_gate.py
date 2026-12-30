@@ -16,7 +16,7 @@ import pytest
 
 from ante.account import AccountService
 from ante.account.gate import build_not_ready_notification
-from ante.account.models import Account, AccountStatus
+from ante.account.models import Account, AccountStatus, TradingMode
 from ante.bot import BotConfig, BotManager
 from ante.core import Database
 from ante.eventbus import EventBus
@@ -117,8 +117,14 @@ class _Rig:
                 name="정정 확인",
                 exchange="KRX",
                 currency="KRW",
-                broker_type="test",
-                credentials={"app_key": "k", "app_secret": "s"},
+                broker_type="kis-domestic",
+                trading_mode=TradingMode.LIVE,
+                broker_config={"is_paper": False},
+                credentials={
+                    "app_key": "k",
+                    "app_secret": "s",
+                    "account_no": "00000000-01",
+                },
             )
         )
         self.svc.get_broker = AsyncMock(return_value=self.broker)  # type: ignore[method-assign]

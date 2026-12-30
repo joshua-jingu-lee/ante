@@ -604,11 +604,17 @@ async def test_a_waiting_modify_of_a_deleted_bot_is_not_sent(rig: GateRig) -> No
     rig.approved.close()
     rig.spawn(rig.ask_modify())
     await until(lambda: rig.approved.seen, seconds=WAIT)
-    rig.lookup.close()
+    rig.connect.close()
     rig.approved.open()
+    await until(lambda: rig.connect.seen, seconds=WAIT)
+    rig.lookup.close()
+    rig.connect.open()
     await until(lambda: rig.lookup.seen, seconds=WAIT)
-    await rig.deleted()
-    rig.lookup.open()
+    held, rig.lookup = rig.lookup, Hold()
+    try:
+        await rig.deleted()
+    finally:
+        held.open()
     await rig.drain()
     assert rig.broker.modified == []
     (event,) = rig.of(OrderModifyRejectedEvent)

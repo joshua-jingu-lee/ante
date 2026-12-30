@@ -730,6 +730,15 @@ class APIGateway:
                 "",
             )
 
+        if await self._skips_broker_submit(account_id):
+            logger.warning(
+                "실전이 아닌 계좌의 취소를 증권사에 보내지 않음 "
+                "(order_id=%s, account=%s)",
+                order_id,
+                account_id,
+            )
+            return False
+
         alive = ""
         if self._unsure(record):
             record, alive = await self._ask_number(record)
@@ -772,11 +781,11 @@ class APIGateway:
             return now, alive.get(record.order_id, "")
         return record, ""
 
-    async def _skips_broker_submit(self, event: OrderApprovedEvent) -> bool:
-        """실전이 아닌 것으로 확인된 계좌의 주문이면 참이다."""
+    async def _skips_broker_submit(self, account_id: str) -> bool:
+        """실전이 아닌 것으로 확인된 계좌면 참이다. 새 주문과 취소와 정정이 묻는다."""
         from ante.account.models import TradingMode
 
-        account, _ = await self._get_account(event.account_id)
+        account, _ = await self._get_account(account_id)
         trading_mode = getattr(account, "trading_mode", None)
         return (
             isinstance(trading_mode, TradingMode) and trading_mode != TradingMode.LIVE
@@ -905,7 +914,7 @@ class APIGateway:
             return
         if event.side == "buy" and self._bot_gate is not None:
             submit.run = self._bot_gate.running(event.bot_id)
-        if await self._skips_broker_submit(event):
+        if await self._skips_broker_submit(event.account_id):
             logger.warning(
                 "가상 실행기가 받지 않은 가상 계좌의 주문을 내지 않음: %s "
                 "(account=%s, bot=%s)",
@@ -1238,6 +1247,17 @@ class APIGateway:
                     event, ending, "modify_budget_increase_unsupported"
                 )
                 return
+
+        if await self._skips_broker_submit(account_id):
+            logger.warning(
+                "주문 정정 거부(실전이 아닌 계좌): %s (account=%s)",
+                event.order_id,
+                account_id,
+            )
+            await self._fail_modify(
+                event, ending, "modify_partial_or_terminal_unsupported"
+            )
+            return
 
         if record.number_unknown and not self._order_tracker.is_past_day(record):
             record, _ = await self._ask_number(record)

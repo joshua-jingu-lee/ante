@@ -17,7 +17,7 @@ from typing import Any
 from hypothesis import given
 from hypothesis import strategies as st
 
-from ante.account.models import Account
+from ante.account.models import Account, TradingMode
 from ante.eventbus.bus import EventBus
 from ante.eventbus.events import OrderModifyEvent, OrderModifyRejectedEvent
 from ante.gateway.gateway import APIGateway
@@ -34,7 +34,13 @@ from tests.unit._number_fakes import tells_numbers
 
 ACCT = "acct"
 ACCOUNT = Account(
-    account_id=ACCT, name="계좌", exchange="KRX", currency="KRW", broker_type="test"
+    account_id=ACCT,
+    name="계좌",
+    exchange="KRX",
+    currency="KRW",
+    broker_type="kis-domestic",
+    trading_mode=TradingMode.LIVE,
+    broker_config={"is_paper": False},
 )
 GATE = 50
 ALL = frozenset(range(7))

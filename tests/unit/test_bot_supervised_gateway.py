@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -20,6 +21,7 @@ from ante.account.errors import (
     AccountSuspendAllFailedError,
     AccountSuspendNotPersistedError,
 )
+from ante.account.models import TradingMode
 from ante.account.service import AccountService
 from ante.bot import BotStatus
 from ante.bot.exceptions import BotStateConflict
@@ -144,7 +146,12 @@ class GatewayRig(AccountRig):
         return self.broker
 
     async def _active_account(self, account_id: str) -> Any:
-        return _account(account_id)
+        return replace(
+            _account(account_id),
+            broker_type="kis-domestic",
+            trading_mode=TradingMode.LIVE,
+            broker_config={"is_paper": False},
+        )
 
     async def _cancel(self, event: OrderCancelEvent) -> None:
         self.cancel_seen.append(event.order_id)

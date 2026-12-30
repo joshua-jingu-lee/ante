@@ -29,6 +29,8 @@ from ante.account.errors import AccountImmutableFieldError, InvalidBrokerTypeErr
 from ante.account.models import TradingMode
 from ante.account.presets import VIRTUAL_ONLY_BROKER_TYPES
 from ante.account.service import AccountService
+from ante.broker.exceptions import BrokerError
+from ante.broker.kis_overseas import KISOverseasAdapter
 from ante.core import clock
 from ante.core.database import Database
 from ante.eventbus.bus import EventBus
@@ -44,6 +46,7 @@ from ante.eventbus.events import (
     OrderRejectedEvent,
     OrderSubmittedEvent,
 )
+from ante.gateway.gateway import APIGateway
 from tests.conftest import ManualClock
 from tests.unit._budget_overlap_rig import within
 from tests.unit._us_account import BOT, STRATEGY, US, Server, server, us_account
@@ -516,10 +519,7 @@ async def test_a_virtual_account_sends_no_order(
     known: bool,
     named: dict[str, Any],
 ) -> None:
-    """가상 실행기가 모르는 봇의 주문과, 추적에 남은 주문의 취소와 정정까지 본다.
-
-    취소가 어댑터에 닿아도 나가는 것은 토큰의 발급뿐이다.
-    """
+    """가상 실행기가 모르는 봇의 주문과, 추적에 남은 주문의 취소와 정정까지 본다."""
     given = us_account(broker_config={"is_paper": False, **named})
     with clock.use_clock(ManualClock(NOON)):
         async with server(tmp_path / "a.db", monkeypatch, given) as made:
@@ -531,3 +531,41 @@ async def test_a_virtual_account_sends_no_order(
             assert bool([e for e in ends if isinstance(e, OrderFilledEvent)]) is known
             assert made.net.orders == []
             assert set(made.net.queries) <= {"token"}
+
+
+@pytest.mark.parametrize("gated", [True, False])
+async def test_control_the_gate_keeps_the_cancel_and_modify_from_the_adapter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gated: bool
+) -> None:
+    """게이트웨이의 관문이 추적에 남은 주문의 취소와 정정을 막는다는 것의 대조.
+
+    봇의 관문은 뗀다. 이 틀의 봇은 관리자의 목록에 없어 정정이 거기서도 막힌다.
+    """
+    asked: list[str] = []
+
+    def noted(name: str) -> Any:
+        async def refuse(*_: Any, **__: Any) -> Any:
+            asked.append(name)
+            raise BrokerError("시험")
+
+        return refuse
+
+    async def open_gate(*_: Any) -> bool:
+        return False
+
+    for name in ("cancel_order", "modify_order"):
+        monkeypatch.setattr(KISOverseasAdapter, name, noted(name))
+    if not gated:
+        monkeypatch.setattr(APIGateway, "_skips_broker_submit", open_gate)
+    monkeypatch.setattr(APIGateway, "_ask_bot_gate", lambda *_: None)
+    with clock.use_clock(ManualClock(NOON)):
+        async with server(tmp_path / "a.db", monkeypatch, us_account()) as made:
+            await made.fund()
+            ends = await within(_pour(made))
+    assert asked == ([] if gated else ["modify_order", "cancel_order"] * 2)
+    refused = [
+        type(e)
+        for e in ends
+        if isinstance(e, OrderCancelFailedEvent | OrderModifyRejectedEvent)
+    ]
+    assert refused == [OrderModifyRejectedEvent, OrderCancelFailedEvent] * 2
