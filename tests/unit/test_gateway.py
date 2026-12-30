@@ -12,7 +12,6 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-import ante.gateway.rate_limiter as rate_limiter_module
 from ante.core import clock
 from ante.eventbus import EventBus
 from ante.eventbus.events import (
@@ -113,7 +112,7 @@ class TestRateLimiterRecheck:
             fake_clock.value += delay - 0.3 if delay > 0.3 else delay
             await original_sleep(0)
 
-        monkeypatch.setattr(rate_limiter_module.asyncio, "sleep", _early_sleep)
+        monkeypatch.setattr(asyncio, "sleep", _early_sleep)
         limiter = RateLimiter(RateLimitConfig(max_requests=3, window_seconds=1))
 
         sends = await self._acquire_times(limiter, 7)
@@ -136,9 +135,7 @@ class TestRateLimiterRecheck:
                 fake_clock.value += delay
             await original_sleep(0)
 
-        monkeypatch.setattr(
-            rate_limiter_module.asyncio, "sleep", _stalled_then_exact_sleep
-        )
+        monkeypatch.setattr(asyncio, "sleep", _stalled_then_exact_sleep)
         limiter = RateLimiter(RateLimitConfig(max_requests=3, window_seconds=1))
 
         sends = await self._acquire_times(limiter, 4)
@@ -156,7 +153,7 @@ class TestRateLimiterRecheck:
         async def _record_sleep(delay: float, *args: Any, **kwargs: Any) -> None:
             slept.append(delay)
 
-        monkeypatch.setattr(rate_limiter_module.asyncio, "sleep", _record_sleep)
+        monkeypatch.setattr(asyncio, "sleep", _record_sleep)
         limiter = RateLimiter(RateLimitConfig(max_requests=3, window_seconds=1))
         sends = await self._acquire_times(limiter, 3)
         fake_clock.value += 1.0
