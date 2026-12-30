@@ -34,6 +34,7 @@ CANCEL = (KIS, "KISDomesticAdapter.cancel_order")
 CANCEL_ONCE = (KIS, "KISDomesticAdapter._cancel_once")
 "멈춘 봇의 남은 주문의 취소: 유형과 관계없이 한 번만 보내고 실패를 적지 않는다."
 PLACE = (KIS, "KISDomesticAdapter.place_order")
+"새 주문: 다른 유형도 표지를 넘기지만(#3945) 거부 규칙은 스톱지정가만 켠다."
 MODIFY = (KIS, "KISDomesticAdapter.modify_order")
 "정정: 접수 여부를 모르는 실패를 다시 보내지 않는다(#3946). 거부 규칙은 켜지 않는다."
 PAGES = (KIS, "KISBaseAdapter._request_paginated")
@@ -160,13 +161,12 @@ def test_a_third_condition_price_is_found() -> None:
 
 
 def test_a_wider_refusal_rule_is_found() -> None:
-    old = 'await self._request("POST", url, tr_id, json_data=order_data)'
-    changed = _changed(KIS, old, old[:-1] + ", stop_limit=None)")
+    changed = _changed(KIS, PLAIN_CANCEL, PLAIN_CANCEL[:-1] + ", stop_limit=None)")
     assert refusal_keyword_sites(changed) != refusal_keyword_sites(_sources())
 
 
 PLAIN_CANCEL = 'await self._request("POST", url, tr_id, json_data=cancel_data)'
-NEW_ORDER = "stop_limit=_StopLimitCall(_clearly_refused),"
+NEW_ORDER = "_StopLimitCall(_clearly_refused)"
 
 
 @pytest.mark.parametrize(
@@ -177,8 +177,8 @@ NEW_ORDER = "stop_limit=_StopLimitCall(_clearly_refused),"
             PLAIN_CANCEL[:-1]
             + ", stop_limit=_StopLimitCall(_cancel_refused, past_breaker=True))",
         ),
-        (NEW_ORDER, "stop_limit=_StopLimitCall(_clearly_refused, 0, True),"),
-        (NEW_ORDER, "stop_limit=_StopLimitCall(_clearly_refused, **more),"),
+        (NEW_ORDER, "_StopLimitCall(_clearly_refused, 0, True)"),
+        (NEW_ORDER, "_StopLimitCall(_clearly_refused, **more)"),
         (
             "        if not call.past_breaker:\n",
             "        call.past_breaker = True\n        if not call.past_breaker:\n",
