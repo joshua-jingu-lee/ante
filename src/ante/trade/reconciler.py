@@ -465,10 +465,10 @@ class PositionReconciler:
         tracker = self._order_tracker
         return tracker.rests(account_id) if tracker is not None else []
 
-    def only_rested(self, account_id: str) -> bool:
-        """까닭이 모두 끝나 이 대사가 미룬 종목만 남았는가. 대사를 앞당길 때다."""
+    def only_rested(self, account_id: str) -> float | None:
+        """까닭이 모두 끝나 이 대사가 미룬 종목만 남았으면 마지막 읽은 폴의 시작."""
         tracker = self._order_tracker
-        return tracker is not None and tracker.only_rested(account_id)
+        return tracker.only_rested(account_id) if tracker is not None else None
 
     def _log_self_submitted(
         self, bot_id: str, symbol: str, i_qty: float, b_qty: float

@@ -1314,11 +1314,12 @@ class OrderTracker:
             if marks.get(mark.symbol) is mark and sent_symbol(mark.symbol) not in stay:
                 del marks[mark.symbol]
 
-    def only_rested(self, account_id: str) -> bool:
-        """읽은 폴이 있고 까닭이 모두 끝나 미룬 종목만 남았는가. 메모리만 읽는다."""
+    def only_rested(self, account_id: str) -> float | None:
+        """까닭이 모두 끝나 미룬 종목만 남았으면 마지막 읽은 폴의 시작. 아니면 없다."""
         kinds = {doubt.kind for doubt in self.doubts(account_id, Stage)}
-        read = account_id in self._read_at and account_id not in self._unread
-        return read and kinds == {FillDoubt.RESTED}
+        if account_id in self._unread or kinds != {FillDoubt.RESTED}:
+            return None
+        return self._read_at.get(account_id, (None,))[0]
 
     def doubts(
         self, account_id: str, stages: Collection[Stage] = (Stage.UNKNOWN,)

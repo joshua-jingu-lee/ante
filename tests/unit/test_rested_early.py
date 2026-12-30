@@ -8,13 +8,18 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from itertools import count, pairwise, product
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 import ante.bot.reconcile_scheduler as module
+from ante.core import clock
 from ante.core.fill_report import UnfitFill
+from ante.rule.strategy_rules import PositionSizeRule
+from tests.unit._fill_verdicts import SAME, judged
 from tests.unit._received_rows_table import HELD, NEW, Bench, bench
 from tests.unit._stop_limit_rig import BOT, SYMBOL, Hands, hands
 from tests.unit._unanswered_readers import _written
@@ -38,14 +43,23 @@ async def rounds(
     *,
     interval: float = 1800.0,
     then: Then | None = None,
+    read: bool = True,
 ) -> list[float]:
-    """그 시각까지 루프를 돌려, 대사가 돈 시각을 준다. 보유의 조회의 수와 같다."""
+    """그 시각까지 루프를 돌려, 대사가 돈 시각을 준다. 보유의 조회의 수와 같다.
+
+    ``read`` 면 확인의 사이마다 물을 주문이 없는 읽은 폴이 하나씩 끝난다."""
     now, ran, events = 0.0, [], dict(then or {})
+    polls = count(STEP / 2, STEP) if read else iter([float("inf")])
+    polled = next(polls)
+    start = clock.monotonic()
 
     async def sleep(seconds: float) -> None:
-        nonlocal now
+        nonlocal now, polled
         assert seconds > 0
         now += seconds
+        while polled <= now:
+            ready.desk.tracker.expiry_done(ACCOUNT, start + polled, 1e9)
+            polled = next(polls)
         for at in sorted(at for at in events if at <= now):
             made = events.pop(at)()
             if isinstance(made, Awaitable):
@@ -91,10 +105,10 @@ def _clear(ready: Bench) -> None:
 async def test_the_round_comes_forward_once_the_reasons_are_gone(
     ready: Bench, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """까닭이 끝난 뒤의 첫 확인에서 돌고, 표지가 내려가면 그 뒤는 온 주기다."""
+    """까닭이 끝난 것을 본 뒤 읽은 폴이 하나 더 끝나면 돌고, 그 뒤는 온 주기다."""
     then: Then = {500.0: lambda: _clear(ready)}
     ran = await rounds(ready, monkeypatch, 5000.0, then=then)
-    first = 9 * STEP
+    first = 10 * STEP
     assert ran == [first, first + 1800, first + 3600]
     assert (await ready.book())[0] == HELD + 3
     assert ready.desk.tracker.rests(ACCOUNT) == []
@@ -109,9 +123,28 @@ async def test_a_mark_that_stays_brings_at_most_one_more_round_a_period(
     await ready.order("buy")
     ready.heard.clear()
     ran = await rounds(ready, monkeypatch, 5000.0)
-    assert ran == [STEP, STEP + 1800, 2 * STEP + 1800, 2 * STEP + 3600, 3 * STEP + 3600]
+    assert ran == [120.0, 1920.0, 2040.0, 3840.0, 3960.0]
     titles = [getattr(event, "title", "") for event in ready.heard]
     assert titles.count("포지션 동기화 지연") == len(ran)
+
+
+async def test_reasons_that_come_and_go_bring_at_most_one_more_round_a_period(
+    ready: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """표지가 내려가지 않고 까닭이 되풀이돼도 앞당긴 회가 이어서 둘이 되지 않는다.
+    보유의 조회는 주기마다 많아야 하나 는다."""
+    _clear(ready)
+    await ready.order("buy")
+    then: Then = {}
+    for k in range(60):
+        then[300.0 * k + 1] = lambda: _doubt(ready)
+        then[300.0 * k + 90] = lambda: _clear(ready)
+    ran = await rounds(ready, monkeypatch, 9000.0, then=then)
+    gaps = [later - at for at, later in pairwise([0.0, *ran])]
+    assert any(gap < 1800 for gap in gaps)
+    assert all(max(pair) >= 1800 for pair in pairwise(gaps))
+    assert len(ran) <= 2 * (9000 // 1800)
+    assert len(ready.desk.tracker.rests(ACCOUNT)) == 1
 
 
 async def _sending(ready: Bench) -> None:
@@ -161,7 +194,16 @@ async def test_the_round_does_not_come_forward(
     표지가 없으면 온 주기를 기다린다."""
     _clear(ready)
     await beside(ready)
-    assert await rounds(ready, monkeypatch, 3700.0) == [1800.0, 3600.0]
+    read = beside is not _never_read
+    assert await rounds(ready, monkeypatch, 3700.0, read=read) == [1800.0, 3600.0]
+
+
+async def test_the_round_waits_for_a_poll_that_began_after_the_reasons_ended(
+    ready: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """읽은 폴이 새로 끝나지 않으면 확인을 되풀이해도 앞당기지 않는다."""
+    _clear(ready)
+    assert await rounds(ready, monkeypatch, 1900.0, read=False) == [1800.0]
 
 
 @pytest.mark.parametrize("fails", ["또 쉼", "보유를 읽지 못함"])
@@ -181,39 +223,78 @@ async def test_an_early_round_that_judges_nothing_waits_the_whole_period(
         return await real()
 
     monkeypatch.setattr(broker, "get_account_positions", once)
-    then: Then = {2 * STEP: lambda: _clear(ready)}
-    ran = await rounds(ready, monkeypatch, STEP + 1900.0, then=then)
-    assert ran == [STEP, STEP + 1800]
+    then: Then = {3 * STEP: lambda: _clear(ready)}
+    ran = await rounds(ready, monkeypatch, 2 * STEP + 1900.0, then=then)
+    assert ran == [2 * STEP, 2 * STEP + 1800]
     assert ready.desk.tracker.rests(ACCOUNT) == []
 
 
-@pytest.mark.parametrize("applied_first", [False, True])
-async def test_an_early_round_before_the_fill_is_applied_waits_the_whole_period(
-    ready: Bench, monkeypatch: pytest.MonkeyPatch, applied_first: bool
-) -> None:
-    """앞당긴 회가 그 체결의 반영보다 먼저 돌면 차이가 열린 자기 주문으로 설명돼
-    표지가 남고, 다음 주기의 대사가 내린다."""
-    _clear(ready)
-    odno = await ready.order("buy")
-    ready.exchange.fill(3.0, odno=odno)
-    polled = STEP / 2 if applied_first else STEP * 1.5
-    then: Then = {polled: ready.poll}
-    ran = await rounds(ready, monkeypatch, STEP + 1900.0, then=then)
-    assert ran == [STEP, STEP + 1800]
-    assert (await ready.book())[0] == HELD + 3
-    assert ready.desk.tracker.rests(ACCOUNT) == []
+ANSWERED = (5.0, 30.0, 55.0)
+PHASES = (1.0, 20.0, 40.0, 58.0)
+"답이 온 때와 폴의 자리(초). 폴은 그 자리부터 확인과 같은 간격으로 돈다."
 
 
-async def test_the_mark_stays_between_the_early_round_and_the_next(
-    ready: Bench, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("why", ["보내는 중", "그 봇의 모름", "지운 봇의 모름"])
+async def test_the_early_round_comes_after_the_fill_is_applied(
+    tmp_path: Path, why: str
 ) -> None:
-    _clear(ready)
-    odno = await ready.order("buy")
-    ready.exchange.fill(3.0, odno=odno)
-    then: Then = {STEP * 1.5: ready.poll}
-    ran = await rounds(ready, monkeypatch, STEP + 1700.0, then=then)
-    assert (ran, (await ready.book())[0]) == ([STEP], HELD + 3)
-    assert len(ready.desk.tracker.rests(ACCOUNT)) == 1
+    """까닭이 끝난 때와 폴의 자리가 어떻든 앞당긴 회 하나가 푼다. 표지가 있는 동안
+    매수는 막히고, 표지는 장부가 증권사와 같아진 뒤에만 내려간다."""
+    for i, (answered, phase) in enumerate(product(ANSWERED, PHASES)):
+        made = Hands(tmp_path / f"{i}.db")
+        with clock.use_clock(made.clock), pytest.MonkeyPatch.context() as patch:
+            try:
+                found = await _walked(made, patch, why, answered, phase)
+            finally:
+                for desk in made.opened:
+                    await desk.shut()
+        assert found == ([2 * STEP], 2 * STEP), (answered, phase)
+
+
+async def _walked(
+    made: Hands, patch: pytest.MonkeyPatch, why: str, answered: float, phase: float
+) -> tuple[list[float], float]:
+    """대사가 돈 때와, 표지가 내려간 것을 본 때."""
+    ready = await bench(made)
+    engine = ready.desk.engine
+    engine._allow_unrecovered_buy_overlap_default = True
+    ready.desk.treasury.get_synced_price = lambda _: (1000.0, None)  # type: ignore[method-assign]
+    engine.add_account_rule(PositionSizeRule("r", {"max_position_amount": 1e9}))
+    store, tracker = ready.desk.tracker.submissions, ready.desk.tracker
+    at: Any = SimpleNamespace(desk=ready.desk, order_id="")
+    owner = "gone" if why == "지운 봇의 모름" else BOT
+    await _written(at, owner, sent=why != "보내는 중")
+    ready.exchange.positions = {SYMBOL: HELD + 3}
+    await ready.reconcile()
+    cleared: list[float] = []
+
+    async def end() -> None:
+        if why != "보내는 중":
+            await store.end([at.order_id], "2026-12-29T01:00:00")
+            return
+        await store.close(at.order_id, alive=False, number=None)
+        ready.exchange.fill(3.0, odno=await ready.order("buy"))
+
+    async def poll() -> None:
+        made.clock.advance(STEP)
+        await ready.poll()
+
+    def look(now: float) -> Callable[[], Awaitable[None]]:
+        async def looked() -> None:
+            marked = bool(tracker.rests(ACCOUNT))
+            passed = await judged(ready.desk, SAME) == ""
+            assert passed is not marked, now
+            if not marked:
+                assert (await ready.book())[0] == HELD + 3
+                cleared.append(now)
+
+        return looked
+
+    then: Then = {answered: end}
+    then |= {phase + STEP * k: poll for k in range(6)}
+    then |= {STEP * k + 0.5: look(STEP * k) for k in range(1, 6)}
+    ran = await rounds(ready, patch, 5 * STEP, then=then, read=False)
+    return ran, cleared[0]
 
 
 @pytest.mark.parametrize("interval", [0.05, 30.0, STEP])

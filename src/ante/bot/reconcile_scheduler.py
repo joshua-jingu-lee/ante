@@ -226,11 +226,13 @@ class ReconcileScheduler:
         """interval 간격으로 run_once()를 부른다. 미룬 종목만 남으면 한 번 앞당긴다."""
         early = False
         while True:
-            left, once, early = self._interval, early, False
+            left, once, early, first = self._interval, early, False, None
             while left > EARLY_CHECK_SECONDS and not (once or early):
                 await asyncio.sleep(EARLY_CHECK_SECONDS)
                 left -= EARLY_CHECK_SECONDS
-                early = self._reconciler.only_rested(self._broker_account_id)
+                read = self._reconciler.only_rested(self._broker_account_id)
+                first = read if read is None or first is None else first
+                early = first is not None and read is not None and read > first
             if not early:
                 await asyncio.sleep(left)
             try:
