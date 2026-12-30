@@ -429,7 +429,7 @@ surface별 enforcement·에러코드·구현 동작·정렬은 아래 후속 이
 13. RuleEngineManager 초기화               # 계좌별 RuleEngine 생성 (AccountService + Treasury + Trade 주입)
 14. BotManager 초기화                      # EventBus + StrategySnapshot, 컨텍스트 팩토리는 15단계에서 주입
 15. APIGateway 초기화                      # 브로커 연결, 컨텍스트 팩토리 주입, 잔고 동기화 시작, 체결 복구·대사 스케줄러
-16. BotManager.restore_bots()              # 삭제되지 않은 봇을 created로 복원 (시작하지 않음)
+16. BotManager.restore_bots()              # 삭제되지 않은 봇을 created로 복원 (시작하지 않음), 이어서 대사가 쉴 까닭이 있는 계좌만 대사 한 번(trade/03-07)
 17. 피드 초기화                            # 데이터 디렉터리 생성, Data Pipeline(6단계의 ParquetStore, APIGateway가 있을 때 DataCollector), BacktestService, ReportStore
 18. 승인 서비스 초기화                     # ApprovalService + 만료 스케줄러
 19. Telegram 명령 수신기 시작              # 승인 서비스 초기화 뒤, 필요한 서비스 주입

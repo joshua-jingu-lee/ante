@@ -78,7 +78,7 @@ class Model:
             return
         if kind == NO_KEYS and hidden:
             return
-        looks = kind == LOOK or bots == STOPPED
+        looks = kind == LOOK or (bots == STOPPED and not self.doubts)
         gap = actual - self.book
         if gap == 0:
             self.mark = self.mark if self.doubts else cleared

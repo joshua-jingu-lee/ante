@@ -693,6 +693,7 @@ def _make_reconcile_svc(
     bot_manager.list_bots = MagicMock(return_value=bots)
 
     reconciler = AsyncMock()
+    reconciler.rests = MagicMock(return_value=[])
     reconciler.reconcile = AsyncMock(return_value=[])
     reconciler.detect_account_level = AsyncMock(return_value=[])
     reconciler.compute_account_diff = AsyncMock(return_value=[])

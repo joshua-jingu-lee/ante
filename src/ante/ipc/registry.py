@@ -1244,6 +1244,11 @@ async def _handle_broker_reconcile(
             dry_run=not fix,
             began=began,
         )
+        unfixed = [
+            {"symbol": mark.symbol, "reason": mark.reason}
+            for mark in svc.reconciler.rests(account_id)
+            if fix
+        ]
         if fix and adjustments:
             await svc.audit_logger.log(
                 member_id=actor,
@@ -1253,7 +1258,7 @@ async def _handle_broker_reconcile(
         mismatches = await svc.reconciler.compute_account_diff(
             broker_positions, account_id=account_id
         )
-        return _broker_reconcile_envelope(
+        answer = _broker_reconcile_envelope(
             account_id=account_id,
             fix=fix,
             fix_applied=fix,
@@ -1261,6 +1266,7 @@ async def _handle_broker_reconcile(
             adjustments=adjustments,
             mismatches=mismatches,
         )
+        return {**answer, "unfixed": unfixed} if unfixed else answer
 
     mismatches = await svc.reconciler.detect_account_level(
         broker_positions, account_id=account_id, began=began

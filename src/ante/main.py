@@ -37,6 +37,7 @@ from ante.treasury.treasury import BOT_DELETING_STATUS
 logger = logging.getLogger(__name__)
 
 _LEGACY_PID_FALLBACK = Path("db/ante.pid")
+RESTART_RECONCILE_SECONDS = 30.0
 
 
 def _write_own_pid_nofollow(path: Path) -> None:
@@ -1643,6 +1644,16 @@ async def _restore_bots(s: Services) -> None:
     s.bot_manager.start_leftover_orders()
 
 
+async def _rest_restored(s: Services) -> None:
+    """까닭이 있는 계좌만 한 번 더 대사해, 봇을 시작하기 앞에 미룬 종목을 적는다."""
+    for account_id, scheduler in list(s.reconcile_schedulers.items()):
+        if s.order_tracker.may_rest(account_id):
+            try:
+                await asyncio.wait_for(scheduler.run_once(), RESTART_RECONCILE_SECONDS)
+            except (TimeoutError, LookupError, TypeError, AttributeError):
+                logger.warning("기동의 대사 미완: %s", account_id, exc_info=True)
+
+
 async def _init_feed(s: Services) -> None:
     """Data Pipeline, BacktestService, ReportStore 초기화."""
     assert s.db is not None
@@ -2349,6 +2360,7 @@ async def main() -> None:
                 await _init_trading(s)
                 await _init_gateway(s)
                 await _restore_bots(s)
+                await _rest_restored(s)
                 await _init_feed(s)
                 await _init_approval(s)
                 await _init_telegram_receiver(s)

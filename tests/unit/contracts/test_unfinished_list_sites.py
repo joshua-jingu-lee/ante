@@ -276,7 +276,7 @@ JUDGED = [
 def test_the_reconcile_hands_the_received_rows_over_as_received() -> None:
     assert judged_as_received(_sources()) == JUDGED
     path = RECONCILE[0]
-    call = "dry_run=not is_running,\n"
+    call = "rest_stopped=not is_running,\n"
     flag = "                    received_only=received_only,\n"
     for old, new in (
         ("received_only = exc.received, True", "received_only = exc.received, False"),
@@ -404,9 +404,21 @@ WRITERS = {
 }
 "온전함과 끊긴 목록을 적는 함수와, 폴이 그것을 부르는 수."
 FACTS = {
-    "_history_since": {"asking_history", "_may_fill", "fill_doubt", "doubts"},
-    "_history_seen": {"history_applied", "fill_doubt"},
-    "_unread": {"asking_history", "others_applied", "fill_doubt", "only_rested"},
+    "_history_since": {
+        "asking_history",
+        "_may_fill",
+        "fill_doubt",
+        "may_rest",
+        "doubts",
+    },
+    "_history_seen": {"history_applied", "fill_doubt", "may_rest"},
+    "_unread": {
+        "asking_history",
+        "others_applied",
+        "fill_doubt",
+        "may_rest",
+        "only_rested",
+    },
     "_read_at": {"expiry_done", "doubts", "only_rested"},
     "_nameless": {
         "history_applied",

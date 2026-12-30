@@ -63,7 +63,7 @@ count)** 와 **correction 실행 범위(running 봇)** 를 분리해 분기한�
 | 계좌 봇 수(status 무관) | 봇 상태 | 동작 |
 |---|---|---|
 | 1봇 | `running` | `reconcile(dry_run=False)` — self-check/skip_external_buy/external-buy 분류 그대로 보정(#1946/#1950). 단, **미귀속 보유(internal_qty==0 && capacity==0)는 detect-only** 로 보정 제외([../trade/03-07-position-reconciler.md](../trade/03-07-position-reconciler.md), #2352). |
-| 1봇 | `stopped`/`error`(미-running) | `reconcile(dry_run=True)` detect-only — scheduler 가 비활성 봇을 자동 보정하지 않는다(lifecycle 범위 보존, #2118 v4). |
+| 1봇 | `stopped`/`error`(미-running) | `reconcile(dry_run=True)` detect-only — scheduler 가 비활성 봇을 자동 보정하지 않는다(lifecycle 범위 보존, #2118 v4). 까닭의 [표지](../trade/03-07-position-reconciler.md#대사가-미룬-종목의-표지-4000)는 세운다. |
 | 2+봇 | (무관) | `detect_account_level` — `correct_position` 미호출. 계좌 총합 vs 전 봇 합산 비교로 #2118/#2120 false external-buy 제거. bot-scoped `PositionMismatchEvent`/`ReconcileEvent` 대신 account-scoped `NotificationEvent` 만 발행. |
 
 ambiguity 판정 count 는 **status 무관**이다. 즉 `stopped`/`error` 봇도 count 에
@@ -78,7 +78,7 @@ ambiguity 판정 count 는 **status 무관**이다. 즉 `stopped`/`error` 봇도
 
 | 시점 | 트리거 | 목적 |
 |------|--------|------|
-| 봇 시작 시 | `BotManager.start_bot()` | 시스템 재시작 후 누락 체결 복구 |
+| 다시 띄운 뒤, 봇을 시작하기 앞. 대사가 쉴 까닭이 있는 계좌만 | `src/ante/main.py`의 `_rest_restored` | [미룬 종목의 표지](../trade/03-07-position-reconciler.md#대사가-미룬-종목의-표지-4000)를 다시 세움 |
 | 주기적 (30분. 미룬 종목만 남으면 [한 번 앞당긴다](../trade/03-07-position-reconciler.md#대사가-미룬-종목의-표지-4000)) | `ReconcileScheduler` | 운영 중 데이터 드리프트 감지 |
 | 수동 요청 | CLI `ante broker reconcile --account <id> [--fix]` | 사용자가 의심 시 즉시 확인 |
 

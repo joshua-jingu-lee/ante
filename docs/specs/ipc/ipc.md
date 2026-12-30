@@ -127,7 +127,11 @@ maintenance/test 스펙 없이는 제공하지 않는다.
 ([15-reconciliation.md](../broker-adapter/15-reconciliation.md)) `false`다.
 `corrections`는 실제 보정 건수(`adjustments`의 길이)다. `ante broker reconcile --fix`의
 사람용 출력은 `fix_applied`가 `false`이면 보정 건수 대신 자동 보정을 하지 않았다는 한
-줄을 낸다(#2632).
+줄을 낸다(#2632). `--fix`의 뒤에 고치지 않아 표지가 선 종목이 있으면
+([trade/03-07](../trade/03-07-position-reconciler.md#대사가-미룬-종목의-표지-4000)) 응답의
+`unfixed`에 종목마다 `symbol`과 `reason`(미룬 때의 사유)을 싣고, 사람용 출력에 종목마다 한 줄을 낸다.
+앞서 선 표지가 남은 종목도 든다.
+그런 종목이 없으면 `unfixed` 키가 없다. `fix_applied`의 뜻은 그대로다(#3945).
 
 #### Signal
 
