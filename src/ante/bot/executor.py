@@ -83,6 +83,8 @@ SAVE_DEADLINE_SECONDS = 5.0
 "바라는 상태의 저장을 기다리는 기한. 넘긴 쓰기는 끊지 않고 쥔다."
 CONFIRM_SECONDS = 15.0
 "삭제가 보낸 취소의 확인을 기다리는 상한."
+COUNT_SECONDS = 1.0
+"기다린 뒤 셈을 읽고 단계의 기한 앞에 돌아올 여유."
 DELETE_SAVE_FAILED = "봇 삭제 기록 실패 — 직접 확인 필요"
 
 
@@ -482,9 +484,13 @@ class BotEffects:
         ordered = sorted(mine, key=lambda r: r.number_unknown)
         await in_lanes(ordered, lambda r: cancels_past_breaker(r.order_type), lane)
         if wait and sent and (confirmed := self._ports.confirmed) is not None:
-            left = STEP_DEADLINE_SECONDS - (clock.monotonic() - began)
+            spent = clock.monotonic() - began + COUNT_SECONDS
             del ends["sent"]
-            ends.update(await confirmed(sent, min(CONFIRM_SECONDS, left)))
+            ends.update(
+                await confirmed(
+                    sent, min(CONFIRM_SECONDS, STEP_DEADLINE_SECONDS - spent)
+                )
+            )
         return Tally(
             cancelled=ends["cancelled"],
             failed=ends["failed"],

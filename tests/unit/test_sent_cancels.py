@@ -206,52 +206,140 @@ async def test_a_delete_waits_no_longer_than_its_limit(tmp_path: Path) -> None:
     assert set(seen.requests.values()) == {1}
 
 
-@pytest.mark.deadline_fact("step", "기다림이 단계의 기한에서 끝난다")
-async def test_a_delete_waits_no_longer_than_its_step(tmp_path: Path) -> None:
-    """앞의 취소들이 단계의 기한을 먼저 썼으면 남은 만큼만 기다린다."""
-    orders = [("L", "refused", 0)] * 3 + limits(1)
+STEP_ROWS = {
+    0: (55.0, 1, "실패 0, 미완 0, 기다림 1"),
+    1: (62.4, 2, "실패 1, 미완 0, 기다림 1"),
+    2: (69.0, 3, "실패 2, 미완 0, 기다림 1"),
+    3: (69.0, 4, "실패 3, 미완 0, 기다림 1"),
+    4: (69.7, 5, "실패 4, 미완 0, 기다림 1"),
+}
+"""앞에서 거부된 취소의 수마다 (삭제가 돌아온 때, 고치기 전의 실패의 수, 알림의 셈).
+
+삭제는 40초에 시작하고 단계의 기한은 70초다. 거부 하나가 7.4초를 쓴다. 고치기 전의
+미완은 모두 0이다. 넷이면 남은 기한이 셈의 여유보다 짧아 기다리지 않는다."""
+
+
+def counted(seen: Sent) -> tuple[int, int, int, int]:
+    """마지막 「봇 정리 미완」의 (취소, 실패, 미완, 확인을 기다림)."""
+    message = told(seen, UNFINISHED)[-1][1]
+    found = []
+    for word in ("주문 취소: ", "실패 ", "미완 ", "확인을 기다림 "):
+        _, _, rest = message.partition(word)
+        found.append(int(rest.split("건")[0]) if rest else 0)
+    return found[0], found[1], found[2], found[3]
+
+
+async def late_delete(
+    path: Path, refused: int, *, sent: int = 1, read: float = 0.0, ends: bool = False
+) -> tuple[Sent, list[int]]:
+    """확인이 묻지 못하는 삭제. ``read`` 는 기다린 뒤 추적을 한 번 읽는 데 드는 때다.
+
+    ``ends`` 면 기다리는 동안 보낸 것의 첫째가 다른 길로 취소된다.
+    """
     left: list[int] = []
 
     def arrange(cell: SentCell) -> None:
-        _busy_later(cell, left)
+        tracker, play = cell.desk.tracker, cell._one
+        get = tracker.get
+
+        async def slow(order_id: str) -> Any:
+            if read and 69.0 <= cell.now() < 70.9:
+                await cell.sleeps.sleep(read)
+            return await get(order_id)
+
+        async def watch() -> None:
+            await cell._until(40.0)
+            busy(cell)
+            tracker.get = slow  # type: ignore[method-assign]
+            if ends:
+                await cell._until(66.0)
+                await tracker.mark_terminal(cell.ids[refused], "cancelled")
+            await cell._until(71.0)
+            manager = cell.desk.manager
+            assert manager is not None
+            left.append(len(manager._executors[cell.bots[0].bot_id].orphans))
+
+        async def one(at: float, how: str, number: int) -> None:
+            if how == DELETE:
+                await asyncio.gather(watch(), play(at, how, number))
+                return
+            await play(at, how, number)
+
+        cell._one = one  # type: ignore[method-assign]
 
     seen = await sent_cell(
-        tmp_path / "a.db",
+        path,
         [(0.0, STOP, 0), (40.0, DELETE, 0)],
-        orders,
+        [("L", "refused", 0)] * refused + limits(sent),
         sure=False,
         answer=UNOPENED,
         horizon=80.0,
         back=1000.0,
         arrange=arrange,
     )
-    sent = seen.times[-1][-1]
-    assert 55.1 < sent < 70.0
-    assert seen.returned["delete 0"] == pytest.approx(70.0, abs=0.1)
-    assert len(told(seen, UNFINISHED)) == 2
+    return seen, left
+
+
+@pytest.mark.parametrize("refused", STEP_ROWS)
+async def test_a_delete_waits_no_longer_than_its_step(
+    tmp_path: Path, refused: int
+) -> None:
+    """앞의 취소들이 단계의 기한을 먼저 썼으면 남은 만큼만 기다리고, 셈은 남는다."""
+    back, before, shown = STEP_ROWS[refused]
+    seen, left = await late_delete(tmp_path / "a.db", refused)
+    cancelled, failed, incomplete, waiting = counted(seen)
+    assert f"실패 {failed}, 미완 {incomplete}, 기다림 {waiting}" == shown
+    assert (cancelled, failed + waiting) == (0, before)
+    assert seen.returned["delete 0"] == pytest.approx(back, abs=0.25)
+    assert "삭제가 멈춤 — 다시 삭제하세요" in told(seen, UNFINISHED)[-1][1]
     assert left == [0]
 
 
-def _busy_later(cell: SentCell, left: list[int]) -> None:
-    """삭제가 시작된 뒤에만 확인이 묻지 못한다. 기한 바로 뒤에 남은 태스크를 센다."""
+async def test_what_ended_during_the_wait_is_counted_as_it_ended(
+    tmp_path: Path,
+) -> None:
+    seen, _ = await late_delete(tmp_path / "a.db", 3, sent=2, ends=True)
+    assert counted(seen) == (1, 3, 0, 1)
 
-    async def hold() -> None:
-        await cell._until(41.0)
-        busy(cell)
-        await cell._until(71.0)
-        manager = cell.desk.manager
-        assert manager is not None
-        left.append(len(manager._executors[cell.bots[0].bot_id].orphans))
 
-    play = cell._one
+@pytest.mark.parametrize("read", [0.4, 0.9])
+async def test_a_slow_read_after_the_wait_keeps_the_count(
+    tmp_path: Path, read: float
+) -> None:
+    seen, left = await late_delete(tmp_path / "a.db", 3, read=read)
+    assert counted(seen) == (0, 3, 0, 1)
+    assert left == [0]
 
-    async def one(at: float, how: str, number: int) -> None:
-        if how == DELETE:
-            await asyncio.gather(hold(), play(at, how, number))
-            return
-        await play(at, how, number)
 
-    cell._one = one  # type: ignore[method-assign]
+@pytest.mark.deadline_fact("step", "셈을 읽는 데 여유보다 오래 걸리면 미완이다")
+async def test_a_read_longer_than_its_margin_is_unfinished(tmp_path: Path) -> None:
+    seen, _ = await late_delete(tmp_path / "a.db", 3, read=1.5)
+    assert counted(seen) == (0, 0, 1, 0)
+
+
+async def test_a_handed_cancel_stays_when_the_first_is_waiting(
+    tmp_path: Path,
+) -> None:
+    """나가 있던 다시 취소가 「보냄」으로 끝나면 계좌의 정지가 맡긴 취소를 내지 않는다.
+
+    확인하지 못해도 「주문 취소 실패」는 처음의 정지의 것뿐이고 뒤의 회차가 알린다.
+    """
+    seen = await sent_cell(
+        tmp_path / "a.db",
+        [(0.0, STOP, 0), (120.05, SUSPEND, 0)],
+        [("L", "refused", 0)],
+        sure=False,
+        answer=OPEN,
+        horizon=290.0,
+        back=50.0,
+    )
+    [(_, swept)] = told(seen, "계좌 정지 — 주문 정리 결과")
+    assert "취소하지 않고 남긴 열린 주문: 1건" in swept
+    assert [t for t in seen.times[0] if 100.0 < t < 200.0] == [120.0]
+    assert [at < 10.0 for at, _ in told(seen, "주문 취소 실패")] == [True]
+    [(at, _)] = told(seen, WAITING_TITLE)
+    assert 180.0 <= at < 242.0
+    assert seen.repeated == []
 
 
 @pytest.mark.parametrize("other", [STOP, SUSPEND, KILL, STRATEGY, DELETE])
