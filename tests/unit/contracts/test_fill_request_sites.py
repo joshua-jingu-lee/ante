@@ -100,6 +100,9 @@ def test_every_request_of_the_poll_is_listed() -> None:
 def test_the_failures_are_recorded_in_one_place() -> None:
     sources = _sources()
     assert callers(sources, "record_failure") == [
+        ("broker/kis.py", "KISBaseAdapter._count_failure")
+    ]
+    assert callers(sources, "_count_failure") == [
         ("broker/kis.py", "KISBaseAdapter._request_with_cont")
     ]
     assert callers(sources, "unrecorded") == [
