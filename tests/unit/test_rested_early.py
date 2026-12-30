@@ -206,6 +206,19 @@ async def test_the_round_waits_for_a_poll_that_began_after_the_reasons_ended(
     assert await rounds(ready, monkeypatch, 1900.0, read=False) == [1800.0]
 
 
+async def test_a_reason_that_comes_back_starts_the_wait_over(
+    ready: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """까닭이 다시 섰다가 끝나면, 다시 끝난 것을 본 뒤의 읽은 폴을 새로 기다린다."""
+    then: Then = {
+        1.0: lambda: _clear(ready),
+        STEP + 1: lambda: _doubt(ready),
+        2 * STEP + 1: lambda: _clear(ready),
+    }
+    ran = await rounds(ready, monkeypatch, 5 * STEP, then=then)
+    assert ran == [4 * STEP]
+
+
 @pytest.mark.parametrize("fails", ["또 쉼", "보유를 읽지 못함"])
 async def test_an_early_round_that_judges_nothing_waits_the_whole_period(
     ready: Bench, monkeypatch: pytest.MonkeyPatch, fails: str
