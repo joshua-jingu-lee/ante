@@ -17,6 +17,11 @@ from tests.unit._dead_broker import (
     AGES,
     ALIVE,
     BEFORE,
+    EDGE_ORDERS,
+    EDGE_WAYS,
+    EDGES,
+    GONE_FIRST,
+    HURRIED,
     ORDERS,
     SHIFTED,
     STATES,
@@ -25,7 +30,7 @@ from tests.unit._dead_broker import (
     measured,
     named,
 )
-from tests.unit._halt_lanes import CLOSED, REFUSED, WAYS
+from tests.unit._halt_lanes import CLOSED, REFUSED, STRATEGY, WAYS
 
 SLOT = 1.15 + 0.1
 "요청 창의 한 자리와 반올림."
@@ -41,6 +46,12 @@ DEADLINE_LATE = {"delete | 42 | 서른, 답 없음"}
 하나의 기다림을 더하면 기한을 넘는다."""
 LATER = {"stop": 5, "delete": 16, "account": 14, "kill": 14, "strategy": 3}
 "취소가 하나라도 전보다 늦게 받아들여진 칸의 수. 늦음은 많아야 다시 취소의 한 회차다."
+OPENED = "Circuit breaker OPEN"
+REFUSING = (*GONE_FIRST, "하나 거부", "여섯 거부")
+REFUSED_AGES = (0.0, 40.0, 55.0)
+REFUSED_LATE = {"delete | 40 | 끝난 서른 뒤의 산 주문"}
+"거부만 받는 줄에서 기한을 새로 넘긴 칸. 살아 있는 주문은 그 앞에 거둔다."
+EDGE_WIDTH = {"stop": WAIT, "delete": WAIT + 3}
 LATE = pytest.mark.deadline_fact("step", "기한을 넘긴 취소의 단계가 뒤에서 이어진다")
 type Row = tuple[float, int, int, list[float | None]]
 
@@ -115,19 +126,74 @@ async def test_a_silent_broker_makes_a_stop_as_late_as_one_request(
 
 @LATE
 @pytest.mark.parametrize("how", WAYS)
-async def test_refused_cancels_end_as_with_a_closed_breaker(
+async def test_refused_cancels_keep_no_living_order_waiting(
     tmp_path: Path, how: str
 ) -> None:
-    """지나간 취소가 거부만 받으면 닫힌 차단기에서처럼 되풀이한다. 더하지는 않는다."""
+    """이미 끝난 주문의 취소가 앞에 많아도 살아 있는 주문의 취소가 전보다 늦지 않다.
+
+    지나간 취소는 거부를 받으면 끝나 되풀이가 줄을 늦추지 않는다. 앞에서 막히던 것이
+    나가는 만큼 단계가 늦어져 회복을 만나는 칸 하나만 기한을 새로 넘긴다.
+    """
     before = _before()
-    for orders in STUCK:
-        if orders in DEAD:
-            continue
-        closed = before[named(how, CLOSED, orders)]
-        for age in AGES:
+    overran = set()
+    for orders in REFUSING:
+        for age in REFUSED_AGES:
             cell = named(how, age, orders)
-            ended, sent, overran, done = await _now(tmp_path, cell)
-            assert [ended, sent, overran, done] == closed, cell
+            ended, _, over, done = await _now(tmp_path, cell)
+            was = before[cell]
+            assert _lateness(was[3], done) <= SLOT, cell
+            assert over >= was[2], cell
+            if over > was[2]:
+                overran.add(cell)
+            if age == 0.0:
+                # 회복을 만나지 않는 정지는 창의 자리만큼만 길어진다
+                assert ended <= was[0] + 3 * SLOT, cell
+    assert overran == {c for c in REFUSED_LATE if c.startswith(f"{how} ")}
+
+
+@pytest.mark.parametrize("how", WAYS)
+async def test_a_cancel_refused_once_is_left_to_the_next_round(
+    tmp_path: Path, how: str
+) -> None:
+    """지나간 취소는 일시의 거부 하나에도 끝나고, 그 실패가 뒤의 취소를 막는다.
+
+    정지의 것은 두 회차 안에 다시 취소가 거둔다. 전략의 것은 통보 하나로 끝나고 다시
+    나가지 않는다. 어느 것도 차단기가 막던 때보다 늦지 않다.
+    """
+    before = _before()
+    for orders in HURRIED:
+        for age in (0.0, 30.0, 55.0):
+            cell = named(how, age, orders)
+            seen = await measured(tmp_path, cell)
+            assert _lateness(before[cell][3], seen.done) <= SLOT, cell
+            if how == STRATEGY:
+                assert seen.done == [None] * len(seen.done), cell
+                [[first], *others] = seen.told
+                assert not first.startswith(OPENED), cell
+                assert all(told[0].startswith(OPENED) for told in others), cell
+                assert {len(told) for told in seen.told} == {1}, cell
+                continue
+            last = seen.ended + 2 * INTERVAL_SECONDS + SLOT * len(seen.done)
+            assert all(d is not None and d <= last for d in seen.done), cell
+
+
+@LATE
+@pytest.mark.parametrize("how", EDGE_WAYS)
+async def test_the_deadline_is_met_by_a_little_more_of_the_ages(
+    tmp_path: Path, how: str
+) -> None:
+    """기한을 넘기 시작하는 나이가 앞당겨지는 폭. 삭제는 단계가 이어져 조금 더 넓다."""
+    before = _before()
+    first: list[dict[int, float]] = [{}, {}]
+    for age in EDGES:
+        cell = named(how, age, EDGE_ORDERS)
+        overs = (before[cell][2], (await _now(tmp_path, cell))[2])
+        for found, over in zip(first, overs, strict=True):
+            for count in range(1, over + 1):
+                found.setdefault(count, age)
+    was, now = first
+    assert was.keys() == now.keys()
+    assert max(was[count] - now[count] for count in was) == EDGE_WIDTH[how]
 
 
 @LATE

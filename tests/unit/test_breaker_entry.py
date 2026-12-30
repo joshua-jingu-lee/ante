@@ -32,11 +32,11 @@ from tests.unit._breaker_entry import (
     LIMITED,
     NEXT,
     OK,
-    ONCE,
     OPENED,
     PASSING,
     PRIORS,
     RECOVERY,
+    SELL,
     SELL_STOP,
     TOKEN,
     TOKEN_LATER,
@@ -60,11 +60,11 @@ def _before_the_cell(cell: Cell) -> Told:
 
 
 def _sends(kind: str, answer: str) -> int:
-    """지나간 요청이 나가는 수. 답이 없으면 한 번이고, 다시 보낼 거부는 상한까지다."""
+    """지나간 요청이 나가는 수. 취소는 한 번이고, 매도는 다시 보낼 거부면 상한까지다."""
     if answer in (TOKEN, TOKEN_LATER):
         return 0
-    again = answer in (BUSY, LIMITED) or (answer == GONE and kind != SELL_STOP)
-    return 4 if again and kind != ONCE else 1
+    again = answer in (BUSY, LIMITED) or (answer == GONE and kind == SELL)
+    return 4 if again and kind in (SELL, SELL_STOP) else 1
 
 
 async def test_only_the_sells_and_cancels_that_pass_differ_from_before() -> None:

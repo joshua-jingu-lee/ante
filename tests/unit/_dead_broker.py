@@ -80,6 +80,10 @@ STUCK = (
 SHIFTED = sorted({age + late for age in AGES for late in (0.0, WAIT)})
 "고치기 전에는 저마다의 나이와, 요청 하나의 기다림만큼 늦게 시작한 나이를 잰다."
 
+EDGE_WAYS, EDGE_ORDERS = ("stop", "delete"), "서른, 답 없음"
+EDGES = tuple(float(age) for age in range(36, 60))
+"기한을 처음 넘기는 나이를 찾는 1초의 격자."
+
 
 def named(how: str, breaker: float | None, orders: str) -> str:
     return f"{how} | {'닫힘' if breaker is None else f'{breaker:g}'} | {orders}"
@@ -91,6 +95,7 @@ CELLS = list(
         for cell in (
             *product(WAYS, (*STATES, 30.0, 55.0), ORDERS),
             *product(WAYS, SHIFTED, STUCK),
+            *product(EDGE_WAYS, EDGES, (EDGE_ORDERS,)),
         )
     )
 )
