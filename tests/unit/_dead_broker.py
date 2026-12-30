@@ -17,6 +17,7 @@ from itertools import product
 from pathlib import Path
 
 from tests.unit._halt_lanes import (
+    BUSY,
     CLOSED,
     CUT,
     HALF,
@@ -47,6 +48,22 @@ ORDERS: dict[str, list[Order]] = {
 }
 ALIVE = tuple(name for name in ORDERS if name.endswith("성공"))
 STATES = (0.0, 40.0, CLOSED)
+GONE_FIRST: dict[str, list[Order]] = {
+    f"끝난 {name} 뒤의 산 주문": [*gone, ("L", OK, 0)]
+    for name, gone in (
+        ("여덟", [("L", REFUSED, 0)] * 8),
+        ("서른", [("L", REFUSED, 0)] * 30),
+        ("섞인 여덟", [("L", REFUSED, 0), ("S", REFUSED, 0)] * 4),
+        ("두 봇의 스물", [("L", REFUSED, 0)] * 10 + [("L", REFUSED, 1)] * 10),
+    )
+}
+"거부될 취소가 앞에 많고 받아들여질 취소가 맨 뒤인 줄."
+HURRIED: dict[str, list[Order]] = {
+    "일시의 거부 하나": [("L", BUSY, 0)],
+    "일시의 거부 셋과 산 주문": [("L", BUSY, 0)] * 3 + [("L", OK, 0)],
+}
+"첫 요청만 일시의 코드로 거부되는 취소."
+ORDERS |= GONE_FIRST | HURRIED
 WAIT = 10.0
 "답 없는 요청 하나의 기다림."
 AGES = (0.0, 20.0, 31.0, 35.0, 38.0, 42.0, 45.0, 48.0, 49.5, 52.0, 55.0, 58.0, 59.5)
@@ -72,7 +89,7 @@ CELLS = list(
     dict.fromkeys(
         named(*cell)
         for cell in (
-            *product(WAYS, STATES, ORDERS),
+            *product(WAYS, (*STATES, 30.0, 55.0), ORDERS),
             *product(WAYS, SHIFTED, STUCK),
         )
     )

@@ -55,6 +55,8 @@ OK, REFUSED, COLD, CUT, SILENT = "ok", "refused", "cold", "cut", "silent"
 붙은 것이다. 답이 없으면 10초가 간다."""
 LOST = "lost"
 "9초 뒤에 끊기는 답. 차단기는 세지 않는다."
+BUSY = "busy"
+"첫 요청은 일시의 코드로 거부하고 그 뒤는 받는다."
 UNREACHED = (CUT, SILENT)
 CLOSED, HALF, NEARLY = None, "half", 58.0
 "차단기의 처음. 수를 주면 그 초만큼 앞에 열렸다."
@@ -187,6 +189,7 @@ class _Cell:
         self.seen = Seen([None] * len(orders), [None] * len(orders))
         self.seen.told = [[] for _ in orders]
         self.retried: set[str] = set()
+        self.hurried: set[int] = set()
 
     async def arrange(
         self, breaker: float | str | None, back: float, by_orders: bool = False
@@ -273,6 +276,12 @@ class _Cell:
             answer = OK if self.now() >= self.back else self.orders[index][1]
             if answer == SILENT:
                 return _Slow(self.sleeps, TimeoutError, 10.0)
+            if answer == BUSY:
+                again = index in self.hurried
+                self.hurried.add(index)
+                answer = OK if again else BUSY
+            if answer == BUSY:
+                return _Slow(self.sleeps, refused("EGW00201"), 0.1)
             if answer == LOST:
                 return _Slow(self.sleeps, aiohttp.ServerDisconnectedError, 9.0)
             if answer == CUT:
