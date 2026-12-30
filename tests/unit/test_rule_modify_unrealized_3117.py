@@ -40,6 +40,8 @@ from tests.unit.test_rule_engine_holdings_price_3102 import (
 )
 
 UL_REASON = "Unrealized loss"
+GATED = "modify_partial_or_terminal_unsupported"
+"가상 계좌의 정정을 규칙의 승인 뒤에 막는 게이트웨이의 관문의 사유(#3965)."
 
 
 class _M(_H):
@@ -78,6 +80,7 @@ class _M(_H):
             order_tracker=self.tracker,
         )
         self.executed: list[OrderModifyExecutedEvent] = []
+        self.asked: list[OrderModifyEvent] = []
 
     async def start(self, budget: float | None = 1_000_000.0) -> None:
         await super().start(budget)
@@ -104,19 +107,32 @@ class _M(_H):
         )
 
     async def modify(self, order_id: str, price: float, quantity: float = 0.0) -> None:
-        await self.bus.publish(
-            OrderModifyEvent(
-                account_id=ACCT,
-                order_id=order_id,
-                bot_id=BOT,
-                strategy_id="s1",
-                quantity=quantity,
-                price=price,
-            )
+        event = OrderModifyEvent(
+            account_id=ACCT,
+            order_id=order_id,
+            bot_id=BOT,
+            strategy_id="s1",
+            quantity=quantity,
+            price=price,
         )
+        self.asked.append(event)
+        await self.bus.publish(event)
 
     def modify_reasons(self) -> list[str]:
         return [e.reason for e in self.modify_rejected]
+
+    def assert_approved_then_gated(self, count: int) -> None:
+        """규칙은 모두 승인했고, 막은 것은 그 뒤의 계좌 모드의 관문이다.
+
+        게이트웨이는 받은 승인만 거짓으로 바꾼다. 규칙이 거부한 정정에는 그 표지가 없다.
+        """
+        assert not self.live
+        used = [getattr(event, "_approved", None) for event in self.asked]
+        assert used == [False] * count
+        assert len(self.rec.contexts) == count
+        assert self.modify_reasons() == [GATED] * count
+        assert self.broker.modify_order.await_count == 0
+        assert self.executed == []
 
 
 @pytest.fixture
@@ -155,6 +171,9 @@ async def test_t1_no_loss_bot_lowers_buy_price(m: _M, account: bool) -> None:
 
     await m.modify("o-a", 50_000.0)
 
+    if not m.live:
+        m.assert_approved_then_gated(1)
+        return
     assert m.modify_reasons() == []
     assert m.broker.modify_order.await_count == 1
     assert len(m.executed) == 1
@@ -172,6 +191,9 @@ async def test_t2_loss_bot_judges_held_and_unheld_alike(m: _M, account: bool) ->
     await m.modify("o-a", 45_000.0)
     await m.modify("o-c", 45_000.0)
 
+    if not m.live:
+        m.assert_approved_then_gated(2)
+        return
     assert m.modify_reasons() == []
     assert m.broker.modify_order.await_count == 2
 
@@ -228,6 +250,10 @@ async def test_t5_sell_modify_unchanged(m: _M) -> None:
 
     await m.modify("o-s", 51_000.0)
 
+    if not m.live:
+        m.assert_approved_then_gated(1)
+        assert m.rec.contexts[-1].side == "sell"
+        return
     assert m.modify_reasons() == []
     assert m.broker.modify_order.await_count == 1
     assert m.rec.contexts[-1].side == "sell"
@@ -260,6 +286,11 @@ async def test_t6b_lowered_buy_raised_back_up_to_original_price_only(
     await m.modify("o-a", 45_000.0)
     await m.modify("o-a", 55_000.0)
 
+    if not m.live:
+        m.assert_approved_then_gated(2)
+        await m.modify("o-a", 56_000.0)
+        assert m.modify_reasons()[2:] == ["modify_budget_increase_unsupported"]
+        return
     assert m.modify_reasons() == []
     assert m.broker.modify_order.await_count == 2
 
