@@ -191,6 +191,7 @@ SHORT = {
     "unowned_fill": "N",
     "unanswered_order": "A",
     "history_overdue": "R",
+    "reconcile_pending": "M",
 }
 "판정의 글자. 통과는 o다."
 
@@ -227,6 +228,7 @@ async def _look(at: World, when: str) -> dict[str, Any]:
         "reasons": [[e.symbol, e.reason] for e in events],
         "critical": sum(n.level == "critical" for n in at.told),
         "reserved": len(desk.treasury.get_reservations(BOT)),
+        "rested": "RESTED" in {d.kind.name for d in desk.tracker.doubts(ACCOUNT)},
     }
     events.clear()
     at.told.clear()

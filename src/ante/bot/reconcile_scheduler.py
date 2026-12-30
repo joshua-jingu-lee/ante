@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 DEFAULT_INTERVAL_SECONDS = 1800
+EARLY_CHECK_SECONDS = 60.0
 
 
 class ReconcileScheduler:
@@ -219,9 +220,16 @@ class ReconcileScheduler:
         return all_corrections
 
     async def _loop(self) -> None:
-        """interval 간격으로 run_once()를 반복 호출한다."""
+        """interval 간격으로 run_once()를 부른다. 미룬 종목만 남으면 한 번 앞당긴다."""
+        early = False
         while True:
-            await asyncio.sleep(self._interval)
+            left, once, early = self._interval, early, False
+            while left > EARLY_CHECK_SECONDS and not (once or early):
+                await asyncio.sleep(EARLY_CHECK_SECONDS)
+                left -= EARLY_CHECK_SECONDS
+                early = self._reconciler.only_rested(self._broker_account_id)
+            if not early:
+                await asyncio.sleep(left)
             try:
                 await self.run_once()
             except asyncio.CancelledError:

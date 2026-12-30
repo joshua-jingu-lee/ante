@@ -36,8 +36,6 @@ ORDERS: dict[str, tuple[str, float]] = {
     "사흘 전에 끝남": ("cancelled", 3.0),
 }
 "주문의 끝(빈 글이면 열려 있다)과, 그 뒤 다시 띄울 때까지의 날."
-ASKED = ("열림, 오늘", "열림, 지난 날", "막 취소됨", "막 만료됨")
-"혼자 있어도 폴이 묻는 주문. 물을 주문이 없는 폴은 고장을 만나지 않아 읽은 폴이다."
 OLDER = {"혼자": False, "더 앞의 다른 종목의 열린 주문과": True}
 FAILED, CUT = "요청의 실패", "끊긴 목록"
 READ_BEFORE = {
@@ -63,16 +61,18 @@ ONLY_GATE = (
         "없음 / 더 앞의 다른 종목의 열린 주문과 / 끊긴 목록: unseen_day",
     }
     | {
-        f"{order} / {older} / {step}: history_overdue"
-        for order in ORDERS
+        f"없음 / {older} / {step}: history_overdue"
         for older in OLDER
         for step in READ_BEFORE
-        if step.endswith("뒤") and (OLDER[older] or order in ASKED)
+        if step.endswith("뒤") and OLDER[older]
     }
 )
 """대사는 고치는데 관문은 막는 칸. 이력을 묻기 전부터 끝난 주문을 의심하고, 번호 없는
-체결과 기동 뒤 읽지 못한 이력과 기한을 넘긴 읽기는 종목을 가리지 않는다."""
+체결과 기동 뒤 읽지 못한 이력과 기한을 넘긴 읽기는 종목을 가리지 않는다. 기한을 넘긴
+읽기에서 대사가 고치는 것은 체결이 더 올 주문이 없는 종목뿐이다."""
 DETAILS = ("", "held_fill", "unseen_day", "unowned_fill", "history_overdue")
+PENDING = "reconcile_pending"
+"대사가 기한의 앞에 마지막 이력으로 쉰 종목은 대사의 표지가 막는다."
 RULES: dict[str, Any] = {
     "계좌": DailyLossLimitRule,
     "봇": UnrealizedLossLimitRule,
@@ -117,6 +117,10 @@ async def _answers(
             if step not in ("묻지 않음", "온전함"):
                 await ready.poll(cut=NO_KEYS)
         doubt = await ready.desk.tracker.fill_doubt(ACCOUNT, SYMBOL)
+        if doubt is FillDoubt.UNREAD:
+            ready.exchange.positions = {SYMBOL: 100.0, NEW: 0.0}
+            await ready.reconcile()
+            assert [r.symbol for r in ready.desk.tracker.rests(ACCOUNT)] == [SYMBOL]
         engine, told = ready.desk.engine, {}
         engine._allow_unrecovered_buy_overlap_default = True
         ready.desk.treasury.get_synced_price = lambda _: (1000.0, None)
@@ -145,7 +149,8 @@ async def test_no_buy_passes_where_the_reconcile_rests(
             tmp_path / f"{i}.db", hands.clock, side, order, older, step, after
         )
         for rule, detail in told.items():
-            assert detail in DETAILS, detail
+            pending = doubt == "UNREAD" and step.endswith("앞")
+            assert detail in (PENDING,) if pending else DETAILS, detail
             cell = f"{order} / {older} / {step} / {after} / {rule}"
             if doubt and not detail:
                 passing.append(f"{cell}: {doubt}")

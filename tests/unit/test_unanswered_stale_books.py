@@ -16,8 +16,8 @@ from ante.bot.providers.live import LivePortfolioView
 from ante.core import clock
 from ante.core.fill_report import UnfitFill
 from ante.trade.reconciler import REASON_UNATTRIBUTED_HOLDING
-from tests.unit._fill_verdicts import BOT_APART, LOSS, judged, use
-from tests.unit._stop_limit_rig import ACCOUNT, BOT, SYMBOL, Hands, signal
+from tests.unit._fill_verdicts import BOT_APART, LOSS, SAME, SIZE, judged, use
+from tests.unit._stop_limit_rig import ACCOUNT, BOT, SYMBOL, Hands, signal, within
 from tests.unit._unanswered_readers import _row, _written, opened
 from tests.unit._unanswered_rig import World, lose
 from tests.unit.test_unanswered_books import book, reconcile
@@ -161,7 +161,16 @@ async def test_a_sell_is_booked_at_the_cost_the_reconcile_did_not_correct(
 
 async def test_a_buy_left_open_after_the_rest_keeps_the_difference(at: World) -> None:
     """보내는 중에 대사와 겹친 매수가 열린 채 남으면, 다음 대사가 그 차이를 그 주문의
-    것으로 보고 건너뛴다. 그 주문이 끝난 뒤의 대사가 고친다."""
+    것으로 보고 건너뛴다. 그 주문이 끝난 뒤의 대사가 고친다. 그동안 그 보유를 읽는
+    규칙의 매수는 막힌다."""
+    desk = at.desk
+    desk.engine.set_unrecovered_buy_overlap(BOT, True)
+
+    async def bought(limit: float) -> str:
+        await within(desk.treasury._do_sync(desk.broker, desk.positions))
+        use(desk, SIZE, limit)
+        return await judged(desk, SAME)
+
     tracker = at.desk.tracker
     await _written(at, BOT, sent=False)
     _outside(at, "buy")
@@ -181,10 +190,14 @@ async def test_a_buy_left_open_after_the_rest_keeps_the_difference(at: World) ->
         submitted_at=clock.now(None).isoformat(),
         order_price=1000.0,
     )
-    assert tracker.doubts(ACCOUNT) == []
     for _ in range(2):
         await reconcile(at)
         assert await book(at) == before != _held(at)
+        for limit in (12000.0, 90000.0):
+            assert await bought(limit) == "fills_unsettled: reconcile_pending"
     await tracker.mark_terminal(at.order_id, "cancelled")
     await reconcile(at)
     assert await book(at) == _held(at)
+    assert tracker.doubts(ACCOUNT) == []
+    assert "exceed" in await bought(12000.0)
+    assert await bought(90000.0) == ""

@@ -231,11 +231,37 @@ async def test_a_history_that_never_comes_keeps_the_symbol_resting_and_is_told(
     assert NOTICE in ready.desk.titles()
 
 
-async def test_a_cut_list_after_a_whole_poll_is_not_this_rest(hands: Hands) -> None:
+@pytest.mark.parametrize("failed", [False, True])
+async def test_a_list_not_applied_after_a_whole_poll_rests_too(
+    hands: Hands, failed: bool
+) -> None:
+    """한 번 읽은 뒤에도 마지막 이력을 다 반영하지 못했으면 그 종목은 쉰다 (#4000)."""
+    ready = await bench(hands)
+    tracker = ready.desk.tracker
+    assert await tracker.fill_doubt(ACCOUNT, SYMBOL) is None
+    await ready.order("buy")
+    assert await tracker.fill_doubt(ACCOUNT, SYMBOL) is None
+    await ready.poll(cut="" if failed else NO_KEYS, failed=failed)
+    assert await tracker.fill_doubt(ACCOUNT, SYMBOL) is FillDoubt.UNREAD
+    assert await tracker.fill_doubt(ACCOUNT, NEW) is None
+    hands.clock.advance(61)
+    await ready.poll()
+    assert await tracker.fill_doubt(ACCOUNT, SYMBOL) is None
+
+
+async def test_a_list_with_only_a_nameless_fill_left_rests_that_symbol_only(
+    hands: Hands,
+) -> None:
+    """번호 없는 체결만 있는 목록은 반영한 것이라 다른 종목까지 쉬지 않는다 (#4000)."""
     ready = await bench(hands)
     await ready.order("buy")
-    await ready.poll(cut=NO_KEYS)
-    assert await ready.desk.tracker.fill_doubt(ACCOUNT, SYMBOL) is None
+    odno = await ready.order("buy", symbol=NEW)
+    row = ready.exchange.orders[odno].row
+    row.update(odno="", tot_ccld_qty="4", tot_ccld_amt="4000")
+    await ready.poll()
+    tracker = ready.desk.tracker
+    assert await tracker.fill_doubt(ACCOUNT, NEW) is FillDoubt.NAMELESS
+    assert await tracker.fill_doubt(ACCOUNT, SYMBOL) is None
 
 
 async def test_an_account_without_a_poller_does_not_rest(hands: Hands) -> None:

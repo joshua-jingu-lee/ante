@@ -186,20 +186,22 @@ class Model:
         orders = self._open(symbol, side, old=old)
         if orders and abs(actual - held) <= sum(o.left for o in orders):
             return held
-        if side == "sell" and received and not old and self.waits(symbol):
+        if side == "sell" and received and not old and self.waits(symbol, "sell"):
             return held
-        if not old and any(o.symbol == symbol for o in self.unread):
+        late = any(o.symbol == symbol for o in self.unread) or self.waits(symbol, "")
+        if not old and late:
             self.rested.add(symbol)
             return held
         if side == "buy" and held == 0 and not orders:
             return held
         return actual
 
-    def waits(self, symbol: str) -> bool:
-        """체결이 더 올 수 있는 매도가 있고 마지막 이력이 온전하지 않다."""
+    def waits(self, symbol: str, side: str) -> bool:
+        """체결이 더 올 수 있는 그 방향의(빈 글이면 모든) 주문이 있고 마지막 이력이
+        온전하지 않다."""
         return not self.whole and any(
             o.symbol == symbol
-            and o.side == "sell"
+            and side in ("", o.side)
             and o.left > 0
             and o.day >= self.since
             for o in self.orders
@@ -211,7 +213,7 @@ class Model:
             self.untouched[symbol] = self.book[symbol]
             self.old[symbol] = self._judged(symbol, old=True, received=False)
             now = self._judged(symbol, old=False, received=kind == CUT)
-            if kind == CUT and self.waits(symbol):
+            if kind == CUT and self.waits(symbol, "sell"):
                 assert now >= self.book[symbol]
             self.book[symbol] = now
             self.late.discard(symbol)
@@ -222,7 +224,7 @@ class Model:
     def check(self) -> bool:
         """적게 센 종목은 늦게 든 체결의 것뿐이고, 고치지 않은 것보다 적지 않다.
 
-        못 읽은 날의 주문이 있어 쉰 종목은 고친 것이 없어 두 번 센 것도 없다. 밖의
+        이력을 다 반영하지 못해 쉰 종목은 고친 것이 없어 두 번 센 것도 없다. 밖의
         거래가 다음 대사까지 늦을 뿐이다."""
         short = False
         for symbol, old in self.old.items():

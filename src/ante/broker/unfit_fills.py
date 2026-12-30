@@ -18,7 +18,7 @@ from ante.eventbus.events import NotificationEvent, OrderRequestEvent
 if TYPE_CHECKING:
     from ante.eventbus.bus import EventBus
     from ante.trade.order_submissions import Submission
-    from ante.trade.order_tracker import Doubt, HeldFill, OrderTrackerRecord
+    from ante.trade.order_tracker import Doubt, HeldFill, OrderTrackerRecord, Rested
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +67,7 @@ class MissingFill(NamedTuple):
     """매수를 막는 상태의 상세와 그 주문. ``held`` 면 봇을 지워 끝낼 수 있다."""
 
     detail: str
-    record: OrderTrackerRecord | Submission | None
+    record: OrderTrackerRecord | Submission | Rested | None
     held: bool
 
 
@@ -77,6 +77,7 @@ _DETAILS = {
     "NAMELESS": "unowned_fill",
     "UNANSWERED": "unanswered_order",
     "UNREAD": "history_overdue",
+    "RESTED": "reconcile_pending",
 }
 "``FillDoubt`` 마다 거부의 사유에 적는 상세. 겹치면 앞의 것을 적는다."
 
@@ -100,7 +101,7 @@ def missing_fill(
 
 
 def _least_scope(
-    record: OrderTrackerRecord | Submission | None, bot_id: str, symbol: str
+    record: OrderTrackerRecord | Submission | Rested | None, bot_id: str, symbol: str
 ) -> FillScope:
     """그 주문의 체결이 빠지면 이 매수에 닿는 가장 좁은 범위. 주인을 모르면 모두다."""
     if record is not None and record.bot_id != bot_id:
@@ -129,7 +130,13 @@ def missing_notice(event: OrderRequestEvent, missing: MissingFill) -> Notificati
             "내역으로 끝나면 풀립니다. 더 기다리지 않으려면 앱에서 이 주문과 보유를 "
             f"정리한 뒤 봇을 정지하고 지우세요: {_removal(record.bot_id)}"
         )
-    if record is not None:
+    if record is not None and hasattr(record, "order_ids"):
+        why = (
+            f"봇 `{record.bot_id}` · 종목 `{record.symbol}`\n대사가 이 종목의 보유를 "
+            "아직 맞추지 못했습니다. 다음 대사가 다시 판정하면 풀립니다. 바로 하려면 "
+            f"`ante broker reconcile --account {event.account_id} --fix`."
+        )
+    elif record is not None:
         end = _todo(record.bot_id) if missing.held else why
         why = f"봇 `{record.bot_id}` · 주문 `{record.order_id}`\n{end}"
     return NotificationEvent(

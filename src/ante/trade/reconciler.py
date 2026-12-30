@@ -115,6 +115,8 @@ class PositionReconciler:
         )
 
         account_id = require_account_id(account_id, context="reconciler.reconcile")
+        tracker = self._order_tracker
+        began = tracker.rests(account_id) if tracker is not None else []
 
         internal = await self._trade_service.get_positions(
             bot_id, account_id=account_id
@@ -139,12 +141,14 @@ class PositionReconciler:
         }
 
         corrections: list[dict[str, Any]] = []
-        tracker = self._order_tracker
         known = tracker.known_doubt if tracker is not None else lambda *_: None
+        rest = tracker.rest if tracker is not None else lambda *_: None
+        stay: set[str] = set()
 
-        for symbol in _compared(
+        compared = _compared(
             internal_map, broker_positions, received_only=received_only
-        ):
+        )
+        for symbol in compared:
             i_qty = internal_map.get(symbol, {}).get("quantity", 0.0)
             b_qty = broker_map.get(symbol, {}).get("quantity", 0.0)
             b_avg = broker_map.get(symbol, {}).get("avg_price", 0.0)
@@ -162,6 +166,7 @@ class PositionReconciler:
                     excess=i_qty - b_qty,
                     side="sell",
                 ):
+                    stay.add(sent_symbol(symbol))
                     self._log_self_submitted(bot_id, symbol, i_qty, b_qty)
                     await self._publish_self_submitted(
                         account_id=account_id,
@@ -188,6 +193,7 @@ class PositionReconciler:
                     excess=b_qty - i_qty,
                     side="buy",
                 ):
+                    stay.add(sent_symbol(symbol))
                     self._log_self_submitted(bot_id, symbol, i_qty, b_qty)
                     await self._publish_self_submitted(
                         account_id=account_id,
@@ -216,7 +222,13 @@ class PositionReconciler:
             if doubt is not None:
                 reason, is_external_buy = doubt.value, False
 
-            if is_external_buy and skip_external_buy:
+            delayed = is_external_buy and skip_external_buy
+            if dry_run and reason != REASON_UNATTRIBUTED_HOLDING:
+                stay.add(sent_symbol(symbol))
+            elif doubt is not None or delayed or reason == REASON_SELL_UNCONFIRMED:
+                rest(account_id, bot_id, symbol, reason)
+
+            if delayed:
                 logger.warning(
                     "포지션 불일치 [%s] %s: 내부=%.2f, 브로커=%.2f → %s "
                     "(fill 복구 미성공 — external-buy 분류 연기)",
@@ -302,8 +314,14 @@ class PositionReconciler:
             if correction:
                 corrections.append(correction)
             else:
+                rest(account_id, bot_id, symbol, known(account_id, symbol) or reason)
                 logger.warning("그 사이에 안 까닭으로 보정하지 않음: %s", symbol)
 
+        if tracker is not None:
+            if received_only:
+                seen = {sent_symbol(symbol) for symbol in compared}
+                stay |= {sent_symbol(mark.symbol) for mark in began} - seen
+            tracker.rejudged(account_id, began, stay)
         if corrections:
             logger.info(
                 "포지션 보정 완료 [%s]: %d건",
@@ -399,6 +417,8 @@ class PositionReconciler:
         account_id = require_account_id(
             account_id, context="reconciler.detect_account_level"
         )
+        tracker = self._order_tracker
+        began = tracker.rests(account_id) if tracker is not None else []
 
         mismatches = await self.compute_account_diff(
             broker_positions, account_id=account_id, received_only=received_only
@@ -430,6 +450,8 @@ class PositionReconciler:
                 )
             )
 
+        if tracker is not None and not received_only:
+            tracker.rejudged(account_id, began, set())
         if mismatches:
             logger.info(
                 "계좌 단위 대사 완료 [%s]: 불일치 %d건 (detect-only)",
@@ -437,6 +459,11 @@ class PositionReconciler:
                 len(mismatches),
             )
         return mismatches
+
+    def only_rested(self, account_id: str) -> bool:
+        """까닭이 모두 끝나 이 대사가 미룬 종목만 남았는가. 대사를 앞당길 때다."""
+        tracker = self._order_tracker
+        return tracker is not None and tracker.only_rested(account_id)
 
     def _log_self_submitted(
         self, bot_id: str, symbol: str, i_qty: float, b_qty: float

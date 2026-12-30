@@ -1,0 +1,453 @@
+"""대사가 미룬 종목의 표지를 세우고 남기고 내리는 때 (#4000 PR 3b의 W2).
+
+스펙 trade/03-07 「대사가 미룬 종목의 표지」의 두 표의 줄마다 하나다. 장부, 추적, 폴,
+대사, DB가 실제이고 봇의 목록과 증권사의 HTTP와 시계만 가짜다.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+from collections.abc import AsyncIterator
+from typing import Any
+from unittest.mock import AsyncMock
+
+import pytest
+
+from ante.broker.unfit_fills import FillScope, missing_fill, missing_notice
+from ante.core.fill_report import UnfitFill
+from ante.eventbus.events import (
+    NotificationEvent,
+    OrderRequestEvent,
+    PositionMismatchEvent,
+)
+from ante.rule.strategy_rules import PositionSizeRule
+from ante.trade.order_tracker import FillDoubt
+from ante.trade.reconciler import (
+    REASON_EXTERNAL_BUY,
+    REASON_SELL_UNCONFIRMED,
+    REASON_UNATTRIBUTED_HOLDING,
+)
+from tests.unit._async_test_utils import until
+from tests.unit._fill_verdicts import SAME, judged
+from tests.unit._received_rows_table import HELD, NEW, WHOLE, Bench, bench
+from tests.unit._stop_limit_rig import BOT, SYMBOL, Hands, hands
+from tests.unit._unfinished_rig import ACCOUNT, NO_KEYS
+from tests.unit.ipc.test_broker_commands import _Harness
+
+__all__ = ["hands"]
+
+PENDING = "fills_unsettled: reconcile_pending"
+DAY_ = "20261229"
+
+
+@pytest.fixture
+async def ready(hands: Hands) -> AsyncIterator[Bench]:
+    """한도를 넉넉히 켠 봇. 장부는 열 주이고 증권사가 세 주 많다."""
+    made = await bench(hands)
+    made.exchange.positions = {SYMBOL: HELD + 3}
+    engine = made.desk.engine
+    engine._allow_unrecovered_buy_overlap_default = True
+    made.desk.treasury.get_synced_price = lambda _: (1000.0, None)
+    engine.add_account_rule(PositionSizeRule("r", {"max_position_amount": 1e9}))
+    yield made
+
+
+def marks(ready: Bench) -> list[tuple[str, str, str]]:
+    return [(m.bot_id, m.symbol, m.reason) for m in ready.desk.tracker.rests(ACCOUNT)]
+
+
+def doubt(ready: Bench) -> None:
+    """그 종목의 주문번호 없는 체결."""
+    ready.desk.tracker.saw_nameless(ACCOUNT, DAY_, frozenset({SYMBOL}))
+
+
+def clear(ready: Bench) -> None:
+    ready.desk.tracker.drop_nameless(ACCOUNT, DAY_)
+
+
+async def rested(ready: Bench) -> Any:
+    """까닭으로 쉬어 표지가 서고, 까닭은 끝났다."""
+    doubt(ready)
+    await ready.reconcile()
+    clear(ready)
+    [mark] = ready.desk.tracker.rests(ACCOUNT)
+    assert await judged(ready.desk, SAME) == PENDING
+    return mark
+
+
+MARK = (BOT, SYMBOL, FillDoubt.NAMELESS.value)
+
+
+# ── 세운다 ──
+
+
+async def test_a_rest_carries_the_reason_and_the_order(ready: Bench) -> None:
+    """표지는 그 대사가 맞추던 봇, 사유, 메모리에서 아는 까닭의 주문을 든다."""
+    tracker = ready.desk.tracker
+    odno = await ready.order("sell", "failed")
+    [record] = [await tracker.get(odno)]
+    assert record is not None
+    tracker.hold_fill(record, UnfitFill("1", record.submitted_date, "까닭", False))
+    await ready.reconcile()
+    [mark] = tracker.rests(ACCOUNT)
+    assert (mark.bot_id, mark.symbol) == (BOT, SYMBOL)
+    assert (mark.reason, mark.order_ids) == (FillDoubt.HELD, {odno})
+
+
+async def test_the_exception_for_the_shrinking_rests(ready: Bench) -> None:
+    await ready.order("sell", "failed")
+    tracker = ready.desk.tracker
+    tracker._history_whole.clear()
+    ready.exchange.positions = {SYMBOL: 3.0}
+    await ready.reconcile(NO_KEYS)
+    assert marks(ready) == [(BOT, SYMBOL, REASON_SELL_UNCONFIRMED)]
+
+
+async def test_an_outside_buy_put_off_by_the_first_round_rests(ready: Bench) -> None:
+    await ready.reconcile(skip_external_buy=True)
+    assert marks(ready) == [(BOT, SYMBOL, REASON_EXTERNAL_BUY)]
+    await ready.reconcile()
+    assert (marks(ready), (await ready.book())[0]) == ([], HELD + 3)
+
+
+async def test_a_question_that_fails_rests_that_symbol_and_goes_on(
+    ready: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """까닭을 읽지 못한 종목만 쉬고 다음 종목으로 간다."""
+    tracker: Any = ready.desk.tracker
+    await ready.put(5.0, NEW)
+    ready.exchange.positions = {SYMBOL: HELD + 3, NEW: 6.0}
+    tracker.asking_history(ACCOUNT, DAY_)
+    real = tracker._may_fill
+
+    async def broken(account_id: str, symbol: str) -> Any:
+        if symbol == SYMBOL:
+            raise RuntimeError("fake")
+        return await real(account_id, symbol)
+
+    monkeypatch.setattr(tracker, "_may_fill", broken)
+    await ready.reconcile()
+    assert marks(ready) == [(BOT, SYMBOL, FillDoubt.UNREAD.value)]
+    assert (await ready.book(NEW))[0] == 6.0
+
+
+async def test_an_ordinary_correction_never_sets_a_mark(
+    ready: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """까닭이 없는 외부의 매매를 바로 고치는 회에는 표지가 서지 않는다."""
+    set_: list[Any] = []
+    monkeypatch.setattr(ready.desk.tracker, "rest", lambda *a: set_.append(a))
+    for actual in (HELD + 3, HELD - 3, 1.0):
+        ready.exchange.positions = {SYMBOL: actual}
+        for shape in (WHOLE, NO_KEYS):
+            await ready.reconcile(shape)
+            assert (await ready.book())[0] == actual
+    assert set_ == []
+
+
+# ── 새로 세우지 않고, 있으면 남긴다 ──
+
+
+async def test_a_difference_an_open_order_explains_keeps_the_mark(
+    ready: Bench,
+) -> None:
+    """받아들이는 대가: 표지가 있으면 그 주문이 끝난 뒤의 대사까지 막히고, 없으면
+    그 대사까지 판정대로다."""
+    odno = await ready.order("buy")
+    await ready.reconcile()
+    assert (marks(ready), await judged(ready.desk, SAME)) == ([], "")
+    await ready.desk.tracker.mark_terminal(odno, "cancelled")
+    await rested(ready)
+    again = await ready.order("buy")
+    for shape in (WHOLE, NO_KEYS, WHOLE):
+        await ready.reconcile(shape)
+        assert marks(ready) == [MARK]
+        assert await judged(ready.desk, SAME) == PENDING
+    await ready.desk.tracker.mark_terminal(again, "cancelled")
+    await ready.reconcile()
+    assert (marks(ready), await judged(ready.desk, SAME)) == ([], "")
+
+
+@pytest.mark.parametrize("how", ["멈춘 봇", "--fix 없는 대사"])
+@pytest.mark.parametrize("why", [False, True])
+async def test_a_round_that_only_looks_neither_sets_nor_clears(
+    ready: Bench, how: str, why: bool
+) -> None:
+    """받아들이는 대가: 멈춘 봇의 차이에는 까닭이 있어도 세우지 않는다."""
+
+    async def look() -> None:
+        if how == "멈춘 봇":
+            ready.bots = "stopped"
+            await ready.reconcile()
+            ready.bots = "running"
+        else:
+            answer = await manual(ready, fix=False)
+            assert answer["result"]["corrections"] == 0
+
+    if why:
+        doubt(ready)
+    await look()
+    assert marks(ready) == []
+    mark = await rested(ready)
+    if why:
+        doubt(ready)
+    await look()
+    assert ready.desk.tracker.rests(ACCOUNT) == [mark]
+    ready.exchange.positions = {SYMBOL: HELD}
+    await look()
+    assert marks(ready) == []
+
+
+# ── 내린다 ──
+
+
+@pytest.mark.parametrize("shape", [WHOLE, NO_KEYS])
+@pytest.mark.parametrize(
+    ("actual", "bots", "told"),
+    [
+        (HELD, "running", 0),
+        (HELD + 3, "running", 1),
+        (HELD - 3, "running", 1),
+        (HELD + 3, "two", 1),
+        (HELD, "two", 0),
+    ],
+)
+async def test_a_judged_symbol_loses_its_mark(
+    ready: Bench, actual: float, bots: str, told: int, shape: str
+) -> None:
+    """같음, 고침, 봇이 둘 이상이라 알리기만 함. 내린 회에 critical 알림이 난다(같으면
+    없다). 봇이 둘 이상이면 끊긴 보유의 회에는 남는다."""
+    await rested(ready)
+    ready.exchange.positions = {SYMBOL: actual}
+    ready.bots = bots
+    events = await ready.reconcile(shape)
+    critical = [e for e in events if getattr(e, "level", "") == "critical"]
+    assert len(critical) == told
+    kept = bots == "two" and shape == NO_KEYS
+    assert marks(ready) == [MARK] * kept
+    assert await judged(ready.desk, SAME) == (PENDING if kept else "")
+    if bots == "two":
+        assert (await ready.book())[0] == HELD
+
+
+async def test_a_holding_left_to_nobody_loses_its_mark(ready: Bench) -> None:
+    """받아들이는 대가: 쉬는 사이에 장부가 0이 되면 미귀속 보유로 정하고, 표지는
+    내려가고 장부는 다른 채다."""
+    await rested(ready)
+    await ready.put(0.0)
+    events = await ready.reconcile()
+    assert REASON_UNATTRIBUTED_HOLDING in str(events)
+    assert "critical" in [getattr(e, "level", "") for e in events]
+    assert marks(ready) == []
+
+
+async def test_a_symbol_on_neither_side_loses_its_mark(ready: Bench) -> None:
+    await rested(ready)
+    await ready.put(0.0)
+    ready.exchange.positions = {NEW: 1.0}
+    await ready.reconcile(NO_KEYS)
+    assert marks(ready) == [MARK]
+    await ready.reconcile()
+    assert marks(ready) == []
+
+
+async def test_a_round_of_an_account_with_no_bot_changes_nothing(ready: Bench) -> None:
+    """지운 봇의 표지는 새 봇의 첫 대사가 내린다. 그 앞은 계좌를 읽는 규칙만 막는다."""
+    await rested(ready)
+    listed, ready._listed = ready._listed, lambda: []  # type: ignore[method-assign]
+    await ready.reconcile()
+    assert marks(ready) == [MARK]
+    ready._listed = listed  # type: ignore[method-assign]
+    await ready.reconcile()
+    assert marks(ready) == []
+
+
+# ── 그대로 둔다 ──
+
+
+async def test_what_was_not_compared_keeps_its_mark(ready: Bench) -> None:
+    """끊긴 보유에 없는 종목, 읽지 못한 보유, 예외로 끝난 대사."""
+    mark = await rested(ready)
+    ready.exchange.hidden = {SYMBOL}
+    await ready.reconcile(NO_KEYS)
+    ready.exchange.hidden = set()
+    broker: Any = ready.desk.broker
+    trades: Any = ready.desk.trades
+
+    async def broken(*_: Any, **__: Any) -> Any:
+        raise RuntimeError("fake")
+
+    for owner, name in (
+        (broker, "get_account_positions"),
+        (trades, "get_positions"),
+        (trades, "correct_position"),
+    ):
+        real = getattr(owner, name)
+        setattr(owner, name, broken)
+        await ready.reconcile()
+        setattr(owner, name, real)
+    assert ready.desk.tracker.rests(ACCOUNT) == [mark]
+    assert await judged(ready.desk, SAME) == PENDING
+
+
+async def test_two_spellings_of_a_symbol_have_a_mark_each(ready: Bench) -> None:
+    """한 줄이 견줘지지 않은 회에는 둘 다 남고, 온전한 대사가 둘 다 내린다."""
+    await ready.put(2.0, "5930")
+    doubt(ready)
+    await ready.reconcile()
+    clear(ready)
+    both = {(BOT, SYMBOL, MARK[2]), (BOT, "5930", MARK[2])}
+    assert set(marks(ready)) == both
+    await ready.reconcile(NO_KEYS)
+    assert set(marks(ready)) == both
+    await ready.reconcile()
+    assert marks(ready) == []
+
+
+@pytest.mark.parametrize("name", [SYMBOL, "5930", " 5930 ", "", NEW])
+async def test_the_reconcile_does_not_read_its_own_mark(
+    ready: Bench, name: str
+) -> None:
+    """읽으면 영영 풀리지 않는다."""
+    await rested(ready)
+    tracker = ready.desk.tracker
+    assert [d.kind for d in tracker.doubts(ACCOUNT)] == [FillDoubt.RESTED]
+    assert tracker.known_doubt(ACCOUNT, name) is None
+    assert await tracker.fill_doubt(ACCOUNT, name) is None
+
+
+# ── 겹친 대사 ──
+
+
+@pytest.mark.parametrize("first", ["앞의 회", "뒤의 회"])
+async def test_a_round_clears_only_the_marks_it_began_with(
+    ready: Bench, monkeypatch: pytest.MonkeyPatch, first: str
+) -> None:
+    """앞의 회가 장부를 읽고 멈춘 사이에 뒤의 회가 표지를 세우거나 다시 세우면, 앞의
+    회가 어느 차례로 끝나든 그 표지를 내리지 않는다."""
+    await rested(ready)
+    trades: Any = ready.desk.trades
+    real, reached, go = trades.get_positions, asyncio.Event(), asyncio.Event()
+    calls: list[int] = []
+
+    async def held(*a: Any, **k: Any) -> Any:
+        found = await real(*a, **k)
+        calls.append(1)
+        if len(calls) == 1:
+            reached.set()
+            await go.wait()
+        return found
+
+    monkeypatch.setattr(trades, "get_positions", held)
+    ready.exchange.positions = {SYMBOL: HELD}
+    older = asyncio.ensure_future(ready.scheduler().run_once())
+    try:
+        await until(reached.is_set, "앞의 회가 장부를 읽음")
+        ready.exchange.positions = {SYMBOL: HELD + 3}
+        doubt(ready)
+        if first == "앞의 회":
+            entered, rest = asyncio.Event(), asyncio.Event()
+
+            async def slow(event: Any) -> None:
+                entered.set()
+                await rest.wait()
+
+            ready.desk.bus.subscribe(PositionMismatchEvent, slow)
+            newer = asyncio.ensure_future(ready.scheduler().run_once())
+            await until(entered.is_set, "뒤의 회가 쉼")
+            go.set()
+            await asyncio.wait_for(older, 10)
+            assert marks(ready) == [MARK]
+            rest.set()
+            await asyncio.wait_for(newer, 10)
+        else:
+            await ready.scheduler().run_once()
+            go.set()
+            await asyncio.wait_for(older, 10)
+    finally:
+        go.set()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.wait({older}, timeout=10)
+    assert marks(ready) == [MARK]
+    clear(ready)
+    assert await judged(ready.desk, SAME) == PENDING
+
+
+# ── 알림과 수동 대사 ──
+
+
+async def manual(ready: Bench, *, fix: bool) -> dict[str, Any]:
+    """서버의 ``ante broker reconcile``."""
+    harness = _Harness(
+        bots=[{"bot_id": BOT, "account_id": ACCOUNT}],
+        reconciler=ready.reconciler,  # type: ignore[arg-type]
+    )
+    harness.account.get_broker = AsyncMock(return_value=ready.desk.broker)
+    asked = {"account_id": ACCOUNT, "fix": fix}
+    return await harness.send("broker.reconcile", asked)
+
+
+async def test_the_refusal_tells_the_command_that_ends_it(ready: Bench) -> None:
+    """주기 대사를 껐어도 끝이 있다. 거부의 알림이 명령을 적고, 그 명령이 푼다."""
+    told: list[NotificationEvent] = []
+    doubt(ready)
+    await manual(ready, fix=True)
+    assert marks(ready) == [MARK]
+    clear(ready)
+    ready.desk.bus.subscribe(NotificationEvent, told.append)
+    for _ in range(3):
+        await ready.desk.engine._on_order_request(_buy())
+    [notice] = [n for n in told if "매수를 내지 않음" in n.title]
+    assert notice.level == "warning"
+    assert f"봇 `{BOT}` · 종목 `{SYMBOL}`" in notice.message
+    command = f"`ante broker reconcile --account {ACCOUNT} --fix`"
+    assert command in notice.message
+    answer = await manual(ready, fix=True)
+    assert answer["result"]["corrections"] == 1
+    assert (marks(ready), await judged(ready.desk, SAME)) == ([], "")
+
+
+def _buy() -> OrderRequestEvent:
+    return OrderRequestEvent(
+        account_id=ACCOUNT,
+        bot_id=BOT,
+        strategy_id="s1",
+        symbol=SYMBOL,
+        side="buy",
+        quantity=1.0,
+        price=1000.0,
+        order_type="limit",
+    )
+
+
+async def test_the_notice_of_an_order_is_unchanged(ready: Bench) -> None:
+    """까닭이 함께 서 있으면 앞의 까닭의 상세와 글이다."""
+    await rested(ready)
+    doubt(ready)
+    found = missing_fill(
+        ready.desk.tracker.doubts(ACCOUNT), FillScope.ACCOUNT, BOT, SYMBOL
+    )
+    assert found is not None and found.detail == "unowned_fill"
+    assert "주문번호가 없는 체결" in missing_notice(_buy(), found).message
+
+
+async def test_a_mark_does_not_survive_a_restart(ready: Bench, hands: Hands) -> None:
+    """받아들이는 대가: 표지는 메모리에 있다. 다시 띄우면 까닭이 남은 종목은 봇이
+    실행된 뒤의 첫 대사가 다시 세우고, 그 앞은 판정대로다."""
+    await rested(ready)
+    await ready.desk.shut()
+    again = Bench(await hands.boot(start=False), ready.exchange)
+    engine = again.desk.engine
+    engine._allow_unrecovered_buy_overlap_default = True
+    again.desk.treasury.get_synced_price = lambda _: (1000.0, None)
+    engine.add_account_rule(PositionSizeRule("r", {"max_position_amount": 1e9}))
+    await again.poll()
+    assert (marks(again), await judged(again.desk, SAME)) == ([], "")
+    again.bots = "stopped"
+    doubt(again)
+    await again.reconcile()
+    assert marks(again) == []
+    again.bots = "running"
+    await again.reconcile()
+    assert marks(again) == [MARK]

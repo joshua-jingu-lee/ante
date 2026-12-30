@@ -758,7 +758,7 @@ class TestLogsCarryAccount:
             bot_manager=bot_manager,
             eventbus=eventbus,
             broker_account_id=account_id,
-            interval_seconds=3600,
+            interval_seconds=60,
         )
 
     async def _run_loop_once(self, sched):

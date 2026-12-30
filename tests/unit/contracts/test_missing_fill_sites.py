@@ -191,7 +191,8 @@ def test_the_doubts_are_looked_at_twice_and_nothing_waits_before_the_judgment() 
     assert looks(sources, "_doubts") == sorted([HANDLER, GATE])
     assert looks(sources, "doubts") == [
         (ENGINE, "RuleEngine._doubts"),
-        (TRACKER, "OrderTracker.known_doubt"),
+        (TRACKER, "OrderTracker._doubts_on"),
+        (TRACKER, "OrderTracker.only_rested"),
     ]
     assert looks(sources, "_missing_fill") == [HANDLER]
     assert around_the_judgment(sources) == AROUND
