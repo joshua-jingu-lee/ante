@@ -801,19 +801,18 @@ class APIGateway:
             return
         logger.error("주문의 추적 기록이 없음: %s", submitted.order_id)
         with _logging_failure("추적 기록의 알림 발행 실패", submitted.order_id):
-            await self._tell_unanswered(
-                submitted.order_id,
+            await self._eventbus.publish(
                 NotificationEvent(
                     level="error",
                     title="주문의 추적 기록이 없음 — 직접 확인 필요",
                     message=_untracked_message(submitted),
                     category="trade",
-                ),
+                )
             )
+            self._told_unanswered(submitted.order_id)
 
-    async def _tell_unanswered(self, order_id: str, notice: NotificationEvent) -> None:
-        """끝을 모르게 된 주문을 알린다. 발행을 마쳐야 이미 알린 것으로 적는다."""
-        await self._eventbus.publish(notice)
+    def _told_unanswered(self, order_id: str) -> None:
+        """끝을 모르게 된 주문의 알림의 발행을 마쳤다. 폴이 6시간 뒤에 다시 알린다."""
         if self._order_tracker is not None:
             self._order_tracker.submissions.told(order_id)
 
@@ -873,15 +872,15 @@ class APIGateway:
         if not await ending.tell(failed):
             return
         if error_code == ORDER_OUTCOME_UNKNOWN:
-            await self._tell_unanswered(
-                event.order_id,
+            await self._eventbus.publish(
                 NotificationEvent(
                     level="error",
                     title="주문 접수 여부 미상",
                     message=_outcome_unknown_message(event, reason),
                     category="trade",
-                ),
+                )
             )
+            self._told_unanswered(event.order_id)
         if error_code == _BOT_DELETED_REASON:
             await self._eventbus.publish(
                 NotificationEvent(

@@ -263,6 +263,21 @@ def test_the_nameless_fills_of_a_day_asked_apart_have_one_reader() -> None:
     assert kept == [("src/ante/broker/unanswered_orders.py", "UnansweredOrders.settle")]
 
 
+def after_a_publish(source: str) -> list[str]:
+    """표지를 부르는 함수. 바로 앞의 문장이 알림의 발행이 아니면 빈 글이다."""
+    found = []
+    for node, owner in _walk(ast.parse(source)):
+        for body in (getattr(node, "body", []), getattr(node, "orelse", [])):
+            texts = [ast.unparse(s) for s in body] if isinstance(body, list) else []
+            for at, text in enumerate(texts):
+                if text.startswith("self._told_unanswered("):
+                    published = at and texts[at - 1].startswith(
+                        "await self._eventbus.publish(NotificationEvent("
+                    )
+                    found.append(owner.split(".")[-1] if published else "")
+    return found
+
+
 def test_an_order_is_marked_told_in_one_place_after_the_publish() -> None:
     sources = _sources()
     told = [
@@ -273,9 +288,14 @@ def test_an_order_is_marked_told_in_one_place_after_the_publish() -> None:
         and node.attr == "told"
         and "submissions" in ast.unparse(node.value)
     ]
-    assert told == [(_GATEWAY, "APIGateway._tell_unanswered")]
-    body = _function(sources[_GATEWAY], "APIGateway._tell_unanswered").body
-    assert ast.unparse(body[1]) == "await self._eventbus.publish(notice)"
+    assert told == [(_GATEWAY, "APIGateway._told_unanswered")]
+    assert after_a_publish(sources[_GATEWAY]) == ["_check_tracked", "_fail_order"]
+    line = "            self._told_unanswered(event.order_id)\n"
+    early = _changed(_GATEWAY, line, "")[_GATEWAY].replace(
+        "        if error_code == ORDER_OUTCOME_UNKNOWN:\n",
+        "        if error_code == ORDER_OUTCOME_UNKNOWN:\n" + line,
+    )
+    assert after_a_publish(early) == ["_check_tracked", ""]
     claims = [
         (path, owner)
         for path, source in sources.items()

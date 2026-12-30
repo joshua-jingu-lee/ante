@@ -256,7 +256,7 @@ def _silent(found: list[Fault]) -> list[str]:
 
 
 def _again(found: list[Fault]) -> list[str]:
-    """이미 알렸는데 다음 폴이 같은 제목을 또 내는 칸. 발행과 표지의 사이뿐이다."""
+    """이미 알렸는데 다음 폴이 같은 제목을 또 내는 칸. 표지를 세우다 끊긴 것뿐이다."""
     return [
         f.label for f in found if UNKNOWN in f.seen.titles and UNKNOWN in f.seen.next
     ]
@@ -299,7 +299,7 @@ async def test_a_fault_at_any_call_keeps_what_may_be_at_the_broker(
     ]
     assert _broken(found) == []
     assert _silent(found) == []
-    assert all("_tell_unanswered: " in where for where in _again(found))
+    assert all("_told_unanswered" in where for where in _again(found))
 
 
 @pytest.mark.parametrize(("kind", "side"), CELLS)
