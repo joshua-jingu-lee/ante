@@ -19,6 +19,7 @@ from tests.unit._sells_first import (
     CELLS,
     COUNTS,
     LIMIT,
+    NEARLY,
     PERMANENT,
     STOP_LIMIT,
     UNREGISTERED,
@@ -40,9 +41,10 @@ def _before() -> dict[str, Any]:
     return dict(json.loads(BEFORE.read_text(encoding="utf-8")))
 
 
-async def test_a_cancel_waits_for_the_refused_sells_no_longer_than_when_closed(
+async def test_a_cancel_waits_for_the_refused_sells_as_when_closed(
     tmp_path: Path,
 ) -> None:
+    """스톱지정가의 취소는 닫힌 차단기보다 늦지 않다. 매도마다 되풀이 하나까지다."""
     before = _before()
     assert before.keys() == CELLS.keys()
     late = set()
@@ -63,10 +65,36 @@ async def test_a_cancel_waits_for_the_refused_sells_no_longer_than_when_closed(
         assert stop - was <= count * REPEATS + SLOT, name
         if stop - was > SLOT:
             late.add((kind, code, count))
-    again = {
-        (k, code, n) for k, codes in KINDS.items() for code in codes for n in COUNTS
-    }
-    assert late == again
+    again = [(kind, code) for kind, codes in KINDS.items() for code in codes]
+    assert late == {(*pair, count) for pair in again for count in COUNTS}
+
+
+BLOCKED, LEFT = "막힘", "나감"
+COUNTED = {
+    (1, 0.0): (BLOCKED, BLOCKED, LEFT),
+    (1, 45.0): (BLOCKED, BLOCKED, LEFT),
+    (1, NEARLY): (BLOCKED, LEFT, LEFT),
+    (3, 0.0): (BLOCKED, LEFT, BLOCKED),
+    (3, 45.0): (BLOCKED, LEFT, BLOCKED),
+    (3, NEARLY): (LEFT, BLOCKED, BLOCKED),
+}
+"""표가 세는 거부를 받은 매도의 수와 차단기의 나이마다, 뒤의 지정가의 취소의 끝: 고치기
+전, 지금, 닫힌 차단기. 마지막 행이 전에는 나가던 것이 막히는 칸이다: 되풀이의 도중에
+회복된 차단기를 뒤의 매도가 다시 연다. 매도 셋의 앞의 두 행은 스톱지정가의 취소의 성공이
+때를 지워 나간다."""
+
+
+@pytest.mark.parametrize("kind", [LIMIT, STOP_LIMIT])
+@pytest.mark.parametrize(("count", "age"), COUNTED)
+async def test_the_other_cancels_after_a_counted_refusal(
+    tmp_path: Path, kind: str, count: int, age: float
+) -> None:
+    before = _before()
+    name = named(kind, BUSY, count, age)
+    now = await measured(tmp_path, name)
+    closed = before[named(kind, BUSY, count, CLOSED)]
+    ends = [row[2][1] is None for row in (before[name], now, closed)]
+    assert tuple(BLOCKED if end else LEFT for end in ends) == COUNTED[count, age]
 
 
 @pytest.mark.parametrize("kind", [LIMIT, STOP_LIMIT])

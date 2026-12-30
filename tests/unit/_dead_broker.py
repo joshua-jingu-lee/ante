@@ -65,6 +65,12 @@ GONE_FIRST["끝난 섞인 서른 뒤의 산 주문 둘"] = [
 ]
 GONE_AGES = (0.0, 40.0, 48.0, 50.0, 51.0, 52.0, 53.0, 55.0, 58.0)
 "회복을 만나지 않는 나이와, 줄이 도는 동안 회복을 만나는 나이."
+LAG = 6.0
+"거부될 취소 서른이 요청의 창의 자리를 써서 줄이 늦어지는 초의 상한."
+LAGGED = sorted(
+    {*GONE_AGES, 2.0, 4.0, 6.0, 42.0, 44.0, 46.0, *map(float, range(48, 65))}
+)
+"고치기 전에는 그만큼 늦게 시작한 나이도 잰다."
 HURRIED: dict[str, list[Order]] = {
     "일시의 거부 하나": [("L", BUSY, 0)],
     "일시의 거부 셋과 산 주문": [("L", BUSY, 0)] * 3 + [("L", OK, 0)],
@@ -103,7 +109,7 @@ CELLS = list(
             *product(WAYS, (*STATES, 30.0, 55.0), ORDERS),
             *product(WAYS, SHIFTED, STUCK),
             *product(EDGE_WAYS, EDGES, (EDGE_ORDERS,)),
-            *product(WAYS, GONE_AGES, GONE_FIRST),
+            *product(WAYS, LAGGED, GONE_FIRST),
         )
     )
 )

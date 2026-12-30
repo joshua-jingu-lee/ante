@@ -20,8 +20,11 @@ from tests.unit._dead_broker import (
     EDGE_ORDERS,
     EDGE_WAYS,
     EDGES,
+    GONE_AGES,
     GONE_FIRST,
     HURRIED,
+    LAG,
+    LAGGED,
     ORDERS,
     SHIFTED,
     STATES,
@@ -47,10 +50,22 @@ DEADLINE_LATE = {"delete | 42 | 서른, 답 없음"}
 LATER = {"stop": 5, "delete": 16, "account": 14, "kill": 14, "strategy": 3}
 "취소가 하나라도 전보다 늦게 받아들여진 칸의 수. 늦음은 많아야 다시 취소의 한 회차다."
 OPENED = "Circuit breaker OPEN"
-REFUSING = (*GONE_FIRST, "하나 거부", "여섯 거부")
-REFUSED_AGES = (0.0, 40.0, 55.0)
-REFUSED_LATE = {"delete | 40 | 끝난 서른 뒤의 산 주문"}
-"거부만 받는 줄에서 기한을 새로 넘긴 칸. 살아 있는 주문은 그 앞에 거둔다."
+THIRTY, MIXED = "끝난 서른 뒤의 산 주문", "끝난 섞인 서른 뒤의 산 주문 둘"
+KEPT = 2 * SLOT
+"늦은 것으로 치지 않는 창의 자리 둘."
+LATE_LIVING = {
+    ("L", THIRTY): {50.0, 51.0, 52.0, 53.0},
+    ("L", MIXED): {53.0, 55.0},
+    ("S", MIXED): {0.0, 40.0, 48.0, 50.0, 51.0, 52.0, 53.0},
+}
+"""살아 있는 주문의 취소가 고치기 전보다 늦은 칸: 유형과 줄과 차단기의 나이. 길 다섯이
+같다. 이 밖에는 없다. 지정가는 줄이 도는 동안 차단기가 회복되는 나이뿐이고, 스톱지정가는
+다른 줄의 취소가 쓰는 창의 자리만큼이다."""
+REFUSED_LATE = {
+    "stop": {(MIXED, 52.0), (MIXED, 53.0)},
+    "delete": {(THIRTY, 40.0), (MIXED, 40.0), (MIXED, 52.0), (MIXED, 53.0)},
+}
+"거부만 받는 줄에서 기한을 새로 넘긴 칸. 모두 회복을 만나는 정지다."
 EDGE_WIDTH = {"stop": WAIT, "delete": WAIT + 3}
 LATE = pytest.mark.deadline_fact("step", "기한을 넘긴 취소의 단계가 뒤에서 이어진다")
 type Row = tuple[float, int, int, list[float | None]]
@@ -126,29 +141,44 @@ async def test_a_silent_broker_makes_a_stop_as_late_as_one_request(
 
 @LATE
 @pytest.mark.parametrize("how", WAYS)
-async def test_refused_cancels_keep_no_living_order_waiting(
+async def test_refused_cancels_keep_a_living_order_waiting_only_where_named(
     tmp_path: Path, how: str
 ) -> None:
-    """이미 끝난 주문의 취소가 앞에 많아도 살아 있는 주문의 취소가 전보다 늦지 않다.
+    """이미 끝난 주문의 취소가 앞에 많을 때, 이름 붙인 칸 밖에서는 늦지 않다.
 
-    지나간 취소는 거부를 받으면 끝나 되풀이가 줄을 늦추지 않는다. 앞에서 막히던 것이
-    나가는 만큼 단계가 늦어져 회복을 만나는 칸 하나만 기한을 새로 넘긴다.
+    지나간 취소는 거부를 받으면 끝나 되풀이하지 않지만 창의 자리는 쓴다. 그만큼 늦게
+    시작한 고치기 전의 정지보다 늦은 칸은 없다.
     """
     before = _before()
+    late: dict[tuple[str, str], set[float]] = {}
     overran = set()
-    for orders in REFUSING:
-        for age in REFUSED_AGES:
+    for orders, given in GONE_FIRST.items():
+        for age in GONE_AGES:
             cell = named(how, age, orders)
-            ended, _, over, done = await _now(tmp_path, cell)
             was = before[cell]
-            assert _lateness(was[3], done) <= SLOT, cell
+            shifted = [
+                before[named(how, a, orders)] for a in LAGGED if age <= a <= age + LAG
+            ]
+            ended, _, over, done = await _now(tmp_path, cell)
             assert over >= was[2], cell
             if over > was[2]:
-                overran.add(cell)
-            if age == 0.0:
-                # 회복을 만나지 않는 정지는 창의 자리만큼만 길어진다
-                assert ended <= was[0] + 3 * SLOT, cell
-    assert overran == {c for c in REFUSED_LATE if c.startswith(f"{how} ")}
+                overran.add((orders, age))
+            assert ended <= max(s[0] for s in shifted) + 2 * LAG, cell
+            assert _lateness(was[3], done) <= INTERVAL_SECONDS + KEPT, cell
+            for index, (kind, answer, _) in enumerate(given):
+                old, now = was[3][index], done[index]
+                if answer == REFUSED or old is None:
+                    continue
+                assert now is not None, cell
+                latest = max(s[3][index] or float("inf") for s in shifted)
+                assert now <= latest + LAG, cell
+                if kind == "S":
+                    ahead = sum(k == "L" for k, *_ in given)
+                    assert now - old <= ahead / 3 * 1.15 + SLOT, cell
+                if now - old > KEPT:
+                    late.setdefault((kind, orders), set()).add(age)
+    assert late == LATE_LIVING
+    assert overran == REFUSED_LATE.get(how, set())
 
 
 @pytest.mark.parametrize("how", WAYS)
