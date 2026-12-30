@@ -4,7 +4,7 @@
   ``except Exception`` 의 앞이다. 그것을 올리는 제품의 자리는 아직 없다.
 - 끝을 맡기는 자리는 ``_hand_over`` 하나다. 맡긴 뒤의 문장은 확인에 넘기는 것 하나이고
   그 앞뒤에 기다림이 없다. 부르는 것은 그 갈래와, 번호를 받은 취소가 있는 주문의 분명한
-  거부의 갈래 둘이다.
+  거부의 갈래 둘이다. 거부인지는 어댑터에 묻고 그 자리도 하나다.
 - 맡은 끝을 내는 자리는 ``_end`` 하나이고, 맡은 것에서 뺀 것을 확인한 뒤 낸다.
 - 증권사에 묻는 자리는 ``_query`` 하나다. 한 회차에서만 띄우고, 그 회차는 나가 있는
   취소가 없는지 본 ``_calm`` 이 참일 때만 돌며 사이에 기다림이 없다.
@@ -86,7 +86,8 @@ def handover_faults(source: str) -> list[str]:
         found.append("모르는 답의 갈래")
     asks, choice = tried.handlers[1].body[:2]
     if ast.unparse(asks) != (
-        "asks = _cancel_refused(e) and self._confirm.numbered(event.order_id)"
+        "asks = self._confirm.numbered(event.order_id) and "
+        "(await self._get_broker(event.account_id)).refuses_cancel(e)"
     ):
         found.append("거부를 맡기는 까닭")
     if (
@@ -303,6 +304,11 @@ def test_the_error_is_caught_in_one_place_and_raised_nowhere_yet() -> None:
     assert raisers(_sources()) == []
 
 
+def test_only_the_cancel_handler_asks_whether_it_was_refused() -> None:
+    """정의는 어댑터의 것이고, 게이트웨이는 묻기만 한다."""
+    assert proof_sites(_sources(), "refuses_cancel") == [(_GATEWAY, HANDLER)]
+
+
 def test_the_handler_only_hands_it_over() -> None:
     assert handover_faults(_sources()[_GATEWAY]) == []
 
@@ -327,7 +333,7 @@ def test_both_exits_of_the_server_close_it_first() -> None:
             "    async def _hand_over(\n",
         ),
         (" or self._blind(record)", ""),
-        ("_cancel_refused(e) and self._confirm", "self._confirm"),
+        (").refuses_cancel(e)", ") is not None"),
         (
             "            self._confirm.took(event.order_id, sent.number)\n",
             "",

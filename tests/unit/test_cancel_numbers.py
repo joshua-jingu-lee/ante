@@ -18,16 +18,20 @@ from ante.broker.exceptions import (
     APIError,
     CircuitOpenError,
 )
+from ante.broker.registry import BROKER_REGISTRY
+from ante.core import clock
 from ante.eventbus.events import (
     OrderModifyEvent,
     OrderModifyExecutedEvent,
     OrderModifyRejectedEvent,
 )
 from ante.gateway.cancel_confirm import CancelConfirm
+from tests.conftest import ManualClock
 from tests.unit._async_test_utils import until
 from tests.unit._budget_overlap_rig import ACCOUNT, BOT, SYMBOL
 from tests.unit._confirm_rig import (
     LOT,
+    NOW,
     UNSURE,
     Confirms,
     confirm_tasks,
@@ -35,6 +39,8 @@ from tests.unit._confirm_rig import (
     nothing,
     rows,
 )
+from tests.unit.kis_overseas_orders import Orders, pages_of
+from tests.unit.kis_overseas_wire import Reply
 
 CANCELLED, FAILED = "cancelled", "failed"
 UNSUPPORTED = "modify_partial_or_terminal_unsupported"
@@ -46,8 +52,54 @@ async def desk(tmp_path: Path) -> AsyncIterator[Confirms]:
         yield made
 
 
-def refusal() -> APIError:
-    return APIError("이미 취소된 주문", error_code="40330000")
+def said(code: Any, status: int = 200, **cells: Any) -> Reply:
+    """결과 코드가 거부인 응답."""
+    body = {"rt_cd": "1", "msg_cd": code, "msg1": "사유", **cells}
+    return Reply.of(body, status=status)
+
+
+REFUSALS = {
+    "등록되지 않은 코드": said("40330000"),
+    "등록되지 않은 다른 코드": said("APBK9999"),
+    "등록된 코드": said("APBK0919"),
+    "코드가 빈 글": said(""),
+    "400과 코드": said("40330000", 400),
+}
+FAILURES = {
+    "한도": said("EGW00201"),
+    "429": Reply(status=429, chunks=(b"{}",)),
+    "일시의 코드": said("APBK0600"),
+    "토큰의 한도": said("EGW00133"),
+    "토큰의 만료": said("EGW00123"),
+    "직전 거래를 확인하라는 코드": said("EGW00301"),
+    "5xx와 코드": said("40330000", 500),
+    "5xx": Reply(status=503, chunks=(b"",)),
+    "3xx": said("40330000", 302),
+    "408": said("40330000", 408),
+    "코드가 없는 400": Reply(status=400, chunks=(b"{}",)),
+    "결과 코드가 없음": Reply.of({"msg_cd": "40330000"}),
+    "주문번호가 실림": said("40330000", output={"ODNO": "0000000009"}),
+    "읽지 못한 200": Reply(chunks=(b"<html>",)),
+    "객체가 아닌 200": Reply.of([1]),
+    "시간 초과": Reply(error=TimeoutError()),
+    "연결 오류": Reply(error=OSError("끊김")),
+}
+"응답의 꼴. 위는 증권사의 분명한 거부이고 아래는 거부로 읽지 않는 실패다."
+
+
+async def raised(reply: Reply) -> Exception:
+    """실제 해외 어댑터의 요청이 그 응답에서 올린 오류."""
+    orders = Orders(pages_of([]))
+    orders.failure = reply
+    with clock.use_clock(ManualClock(NOW)):
+        with pytest.raises(Exception) as caught:  # noqa: B017, PT011
+            await orders.adapter.cancel_ends("20261228")
+    return caught.value
+
+
+@pytest.fixture(scope="module")
+def refused() -> Exception:
+    return asyncio.run(raised(REFUSALS["등록되지 않은 코드"]))
 
 
 NUMBER, BLANK, ZEROS, SAME, REFUSED = "번호", "빈 글", "0뿐", "원주문과 같음", "거부"
@@ -62,20 +114,20 @@ KINDS = (NUMBER, BLANK, ZEROS, SAME, REFUSED, *UNCLEAR)
 GIVES_NUMBER = {NUMBER, SAME}
 
 
-def reply(kind: str, turn: int, number: str) -> str | Exception:
+def reply(kind: str, turn: int, number: str, refused: Exception) -> str | Exception:
     fixed: dict[str, str | Exception] = {
         NUMBER: f"90{turn}",
         BLANK: "",
         ZEROS: "000",
         SAME: number.lstrip("0"),
-        REFUSED: refusal(),
+        REFUSED: refused,
     }
     return UNCLEAR[kind] if kind in UNCLEAR else fixed[kind]
 
 
 @pytest.mark.parametrize("apart", [False, True], ids=["together", "apart"])
 async def test_every_pair_of_replies_ends_each_request_once(
-    desk: Confirms, apart: bool
+    desk: Confirms, refused: Exception, apart: bool
 ) -> None:
     """두 취소의 응답의 꼴과 목록의 근거의 곱. ``apart`` 면 앞의 확인이 끝난 뒤 낸다.
 
@@ -86,7 +138,10 @@ async def test_every_pair_of_replies_ends_each_request_once(
     for first, second, by in itertools.product(KINDS, KINDS, evidence):
         order_id, number = await desk.open()
         desk.ends.clear()
-        desk.street.replies = [reply(first, 0, number), reply(second, 1, number)]
+        desk.street.replies = [
+            reply(first, 0, number, refused),
+            reply(second, 1, number, refused),
+        ]
         shown = frozenset() if by is None else frozenset({by.lstrip("0")})
         listed = rows(number, cancelled_by=shown)
         desk.street.answers = [nothing, nothing] if apart else [listed] * 2
@@ -119,11 +174,56 @@ async def test_every_pair_of_replies_ends_each_request_once(
     assert confirm_tasks() == []
 
 
+async def test_only_a_clear_refusal_is_handed_over(desk: Confirms) -> None:
+    """응답의 꼴마다 실제 어댑터가 올린 오류다. 앞의 취소가 번호를 받았고 그 확인은
+    끝났다.
+
+    거부로 읽지 않는 실패는 맡기지 않는다: 곧바로 실패로 끝나고, 「보냄」으로 셀
+    것과 새 물음이 남지 않는다. 번호를 받지 못한 주문이면 거부도 그렇다.
+    """
+    for name, given in {**REFUSALS, **FAILURES}.items():
+        for numbered, listed in itertools.product((True, False), repeat=2):
+            order_id, number = await desk.open()
+            desk.street.answers = []
+            desk.street.replies = ["900" if numbered else ""]
+            await desk.cancel(order_id)
+            await desk.settle()
+            desk.ends.clear()
+            asked = len(desk.street.asked)
+            error = await raised(given)
+            assert desk.gateway._confirm.holds(order_id) is False
+            desk.street.replies = [error]
+            by = {"900"} if listed else set()
+            desk.street.answers = [rows(number, cancelled_by=by)] * 2
+            await desk.cancel(order_id)
+            handed = name in REFUSALS and numbered
+            cell = (name, numbered, listed)
+            assert desk.gateway._confirm.holds(order_id) is handed, cell
+            assert len(desk.ends) == (not handed), cell
+            await desk.settle()
+            kind = CANCELLED if handed and listed else FAILED
+            assert desk.ended() == {(order_id, kind): 1}, cell
+            assert (len(desk.street.asked) > asked) is handed, cell
+            assert await desk.status(order_id) == (
+                CANCELLED if kind == CANCELLED else "open"
+            ), cell
+
+
+async def test_only_the_adapter_that_uses_the_proofs_reads_a_refusal() -> None:
+    """목록을 쓰지 않는 타입은 어느 오류도 거부라 하지 않아 이 갈래에 닿지 않는다."""
+    errors = {n: await raised(r) for n, r in {**REFUSALS, **FAILURES}.items()}
+    for kind in BROKER_REGISTRY.values():
+        adapter = object.__new__(kind)
+        told = {name for name, e in errors.items() if adapter.refuses_cancel(e)}
+        uses = kind.history_proofs is not None
+        assert told == (set(REFUSALS) if uses else set())
+
+
 async def test_a_refusal_is_told_as_unconfirmed_and_leaves_no_error(
-    desk: Confirms, caplog: pytest.LogCaptureFixture
+    desk: Confirms, refused: Exception, caplog: pytest.LogCaptureFixture
 ) -> None:
     order_id, _ = await desk.open()
-    desk.street.replies = ["900", refusal()]
+    desk.street.replies = ["900", refused]
     await desk.cancel(order_id)
     await desk.cancel(order_id)
     await desk.settle()
@@ -132,9 +232,11 @@ async def test_a_refusal_is_told_as_unconfirmed_and_leaves_no_error(
     assert [r for r in caplog.records if r.levelname == "ERROR"] == []
 
 
-async def test_a_number_belongs_to_its_own_order(desk: Confirms) -> None:
+async def test_a_number_belongs_to_its_own_order(
+    desk: Confirms, refused: Exception
+) -> None:
     first, second = await desk.open(), await desk.open()
-    desk.street.replies = ["900", refusal(), "901"]
+    desk.street.replies = ["900", refused, "901"]
     await desk.cancel(first[0])
     await desk.cancel(second[0])
     assert desk.ended() == {(second[0], FAILED): 1}
@@ -144,7 +246,9 @@ async def test_a_number_belongs_to_its_own_order(desk: Confirms) -> None:
     assert desk.ended() == {(first[0], CANCELLED): 1, (second[0], FAILED): 2}
 
 
-async def test_the_numbers_are_gone_after_a_restart(desk: Confirms) -> None:
+async def test_the_numbers_are_gone_after_a_restart(
+    desk: Confirms, refused: Exception
+) -> None:
     """번호는 메모리에만 있다. 다시 띄운 뒤의 거부는 맡기지 않고 실패다."""
     order_id, _ = await desk.open()
     await desk.cancel(order_id)
@@ -152,7 +256,7 @@ async def test_the_numbers_are_gone_after_a_restart(desk: Confirms) -> None:
     again = CancelConfirm(desk.tracker, desk.gateway._get_broker)
     again._sleep = desk.naps.sleep
     desk.gateway._confirm = again
-    desk.street.replies = [refusal()]
+    desk.street.replies = [refused]
     await desk.cancel(order_id)
     assert desk.ended() == {(order_id, FAILED): 2}
     assert desk.task is None
@@ -161,7 +265,7 @@ async def test_the_numbers_are_gone_after_a_restart(desk: Confirms) -> None:
 
 @pytest.mark.parametrize("why", ["unknown_number", "closed"])
 async def test_a_refusal_that_cannot_be_handed_over_fails(
-    desk: Confirms, why: str
+    desk: Confirms, refused: Exception, why: str
 ) -> None:
     order_id, _ = await desk.open()
     await desk.cancel(order_id)
@@ -176,7 +280,7 @@ async def test_a_refusal_that_cannot_be_handed_over_fails(
         desk.street.ask_living_orders = silent
         await desk.tracker.begin_modify(order_id)
         desk.tracker.end_modify(order_id)
-    desk.street.replies = [refusal()]
+    desk.street.replies = [refused]
     await desk.cancel(order_id)
     assert desk.ended() == {(order_id, FAILED): 2}
     assert not desk.gateway._confirm.holds(order_id)

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from ante.broker.exceptions import CancelUnconfirmedError
+from ante.broker.kis_overseas import KISOverseasAdapter
 from ante.core import clock
 from ante.eventbus.events import (
     NotificationEvent,
@@ -89,6 +90,12 @@ class Street(FakeBroker):
         self.sure = False
         self.replies: list[str | Exception] = []
         self.history_proofs: Any = None
+        self.is_paper = False
+
+    def refuses_cancel(self, error: Exception) -> bool:
+        """해외 어댑터의 판정이다."""
+        adapter: Any = self
+        return KISOverseasAdapter.refuses_cancel(adapter, error)
 
     async def cancel_order(self, order_id: str, **_: Any) -> bool:
         self.flying += 1

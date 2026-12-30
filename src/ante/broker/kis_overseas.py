@@ -21,6 +21,8 @@ from ante.broker.exceptions import (
 )
 from ante.broker.kis import (
     KISBaseAdapter,
+    _answered_refusal,
+    _order_outcome_unknown,
     _placed_output,
     _StopLimitCall,
     _unsent_as_refused,
@@ -419,6 +421,10 @@ class KISOverseasAdapter(KISBaseAdapter):
     ) -> bool:
         """취소를 거부한다."""
         raise _refused("취소")
+
+    def refuses_cancel(self, error: Exception) -> bool:
+        """신규 주문의 거부와 같은 정의다. 접수 여부를 모르는 실패는 아니다."""
+        return _answered_refusal(error) and not _order_outcome_unknown(error)
 
     async def modify_order(
         self,

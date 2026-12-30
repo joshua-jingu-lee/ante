@@ -191,6 +191,7 @@ ANSWERS = {
     "prepare_order",
     "disconnect",
     "cancel_ends",
+    "refuses_cancel",
     "place_order",
 }
 REFUSES = {"cancel_order", "modify_order"}

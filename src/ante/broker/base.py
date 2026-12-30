@@ -51,7 +51,7 @@ def history_proved(
     """
     if broker.history_proofs is None:
         return None
-    return not getattr(broker, "is_paper", False) and needed <= broker.history_proofs
+    return not getattr(broker, "is_paper", True) and needed <= broker.history_proofs
 
 
 def ensure_order_side(side: object) -> None:
@@ -243,6 +243,10 @@ class BrokerAdapter(ABC):
     async def living_orders(self) -> list[LivingOrder] | None:
         """증권사에 살아 있는 주문. 답할 수 없으면 ``None`` 이고 그것이 기본이다."""
         return None
+
+    def refuses_cancel(self, error: Exception) -> bool:
+        """취소가 올린 오류가 증권사의 분명한 거부인지. 기본은 답하지 않아 거짓이다."""
+        return False
 
     async def cancel_ends(self, since: str) -> list[dict[str, Any]] | None:
         """``since`` (``YYYYMMDD``)부터의 주문마다 취소로 끝났는지. 기본은 ``None``."""

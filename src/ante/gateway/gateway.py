@@ -184,15 +184,6 @@ def _clearly_refused(error: Exception) -> bool:
     )
 
 
-def _cancel_refused(error: Exception) -> bool:
-    """취소를 증권사가 오류 코드로 분명하게 거부했으면 참이다."""
-    return (
-        isinstance(error, APIError)
-        and not error.retryable
-        and error.error_code not in ("", ORDER_OUTCOME_UNKNOWN)
-    )
-
-
 def _refused(error: Exception) -> bool:
     """봇의 관문의 거부이면 참이다."""
     code = getattr(error, "error_code", "")
@@ -1122,7 +1113,9 @@ class APIGateway:
             if not self._hand_over(event, ending, exch, record):
                 await self._fail_cancel(event, ending, f"{UNCONFIRMED}: {sent}")
         except Exception as e:
-            asks = _cancel_refused(e) and self._confirm.numbered(event.order_id)
+            asks = self._confirm.numbered(event.order_id) and (
+                await self._get_broker(event.account_id)
+            ).refuses_cancel(e)
             if asks and self._hand_over(event, ending, exch, record):
                 logger.warning(
                     "취소가 거부됨 — 확인이 끝낸다: %s — %s", event.order_id, e
@@ -1303,9 +1296,11 @@ class APIGateway:
             await self._fail_modify(event, ending, "modify_qty_change_unsupported")
             return
 
-        if record.status != "open" or self._confirm.holds(event.order_id):
+        held = self._confirm.holds(event.order_id)
+        if record.status != "open" or held:
             logger.warning(
-                "주문 정정 거부(부분체결/터미널): %s — status=%s",
+                "주문 정정 거부(%s): %s — status=%s",
+                "취소의 확인 중" if held else "부분체결/터미널",
                 event.order_id,
                 record.status,
             )
