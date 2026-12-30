@@ -215,6 +215,21 @@ async def test_a_cheap_buy_does_not_lower_the_cost_of_what_was_sold_before_it(
     assert written == round(10.0 * (SOLD - booked), 2)
 
 
+async def test_a_dear_buy_of_the_doubt_raises_the_cost(walk: Walk) -> None:
+    """대사가 본 뒤에 비싸게 체결된 까닭이던 매수는 수량은 두고 평단만 올린다."""
+    await walk.order("그", "buy", 10.0, True)
+    walk.truth.trade(-13.0, SOLD)
+    await reconcile(walk.at)
+    walk.fill("그", 10.0)
+    await walk.report("그")
+    seen = view(walk.at)
+    assert (seen["quantity"], walk.truth.quantity) == (17.0, 27.0)
+    assert seen["avg_entry_price"] == pytest.approx(walk.truth.cost)
+    assert await walk.sell(5.0)
+    written, actual = await walk.lost()
+    assert written == actual
+
+
 async def test_the_cost_outlives_the_last_share(walk: Walk) -> None:
     """잠정 수량이 0이 되어도, 뒤에 반영되는 매도는 그 평단으로 적는다."""
     mark = await rest(walk, -20.0)
