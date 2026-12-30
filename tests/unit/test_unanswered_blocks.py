@@ -154,6 +154,21 @@ async def test_an_order_being_sent_stops_the_two_that_write(at: World) -> None:
     assert await readers(at) == (True, False, False, False)
 
 
+async def test_a_refused_order_whose_row_is_left_stops_nothing(at: World) -> None:
+    """분명히 거부됐는데 행을 지우지 못한 주문은 이번 실행에서 보내는 중이 아니다."""
+    await _ours(at)
+    order_id = await sending(at)
+    db: Any = at.desk.db
+    real, db.execute = db.execute, AsyncMock(side_effect=OSError("disk I/O error"))
+    try:
+        await at.desk.tracker.submissions.close(order_id, alive=False, number=None)
+    finally:
+        db.execute = real
+    rows = await db.fetch_all("SELECT order_id FROM order_submissions")
+    assert [row["order_id"] for row in rows] == [order_id]
+    assert await readers(at) == NOTHING
+
+
 async def test_an_order_sent_while_the_holdings_are_read_stops_the_backfill(
     at: World,
 ) -> None:
