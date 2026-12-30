@@ -9,7 +9,7 @@ import math
 import re
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, timezone
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from ante.broker.models import LivingOrder
 from ante.core.fill_report import known_amount, order_number_key
@@ -549,6 +549,25 @@ def _dollars(value: object) -> str:
     if value != "USD":
         raise _malformed()
     return "USD"
+
+
+class KISOverseasPlace(NamedTuple):
+    """주문용 거래소 코드와 증권사의 종목의 원문."""
+
+    exchange: str
+    broker_symbol: str
+
+    @classmethod
+    def from_row(cls, row: object) -> KISOverseasPlace:
+        """보유의 행의 세 칸만 읽는다. 읽히지 않는 칸은 빈 글이고 예외가 없다.
+
+        수량이 0으로 읽히는 행은 보유가 아니라 종목이 빈 글이다. 못 읽으면 보유로 본다.
+        """
+        given = row if isinstance(row, dict) else {}
+        exchange, symbol = given.get("ovrs_excg_cd"), given.get("ovrs_pdno")
+        if _amount_or_none(given.get("ovrs_cblc_qty")) == 0:
+            symbol = None
+        return cls(text_or_empty(exchange), text_or_empty(symbol))
 
 
 @dataclass(frozen=True, slots=True, eq=False)

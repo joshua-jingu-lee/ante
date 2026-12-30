@@ -255,6 +255,17 @@ class OverseasListing:
             )
         return row
 
+    def known(self, symbol: str) -> ListedSymbol | None:
+        """메모리의 목록이 아는 종목. 받지 못했거나 모르거나 겹쳤으면 ``None`` 이다."""
+        return None if self._listing is None else self._listing.symbols.get(symbol)
+
+    def start(self, symbol: str | None) -> asyncio.Task[None] | None:
+        """받을 때이면 받기를 시작하고, 도는 받기를 준다. 기다리지 않는다."""
+        if self._loading is None and self._due(symbol):
+            self._loading = asyncio.create_task(self._reload())
+            self._loading.add_done_callback(self._loaded)
+        return self._loading
+
     async def all(self) -> tuple[ListedSymbol, ...]:
         """겹친 종목을 뺀 전부. 낡음과 실패의 규칙은 ``find`` 와 같다."""
         return tuple((await self._current(None)).symbols.values())
@@ -281,11 +292,8 @@ class OverseasListing:
 
     async def _current(self, symbol: str | None) -> Listing:
         """필요하면 다시 받은 뒤의 목록. 한 번도 받지 못했으면 ``BrokerError``."""
-        if self._due(symbol):
-            if self._loading is None:
-                self._loading = asyncio.create_task(self._reload())
-                self._loading.add_done_callback(self._loaded)
-            await asyncio.shield(self._loading)
+        if self._due(symbol) and (loading := self.start(symbol)) is not None:
+            await asyncio.shield(loading)
         if self._listing is None:
             raise BrokerError(self._failure)
         return self._listing

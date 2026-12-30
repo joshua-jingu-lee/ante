@@ -142,6 +142,9 @@ class Adapter:
             raise BrokerError("증권사의 거부")
         return yes if self.answer == OK else no
 
+    async def prepare_order(self, *_: Any) -> bool:
+        return False
+
     async def place_order(self, **given: Any) -> Any:
         return await self._said("place_order", "0000000009", None, **given)
 

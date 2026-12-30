@@ -79,6 +79,7 @@ from ante.bot.lifecycle import (
     unlisted,
 )
 from ante.bot.outbound import Departure, Standing, departs
+from ante.bot.run import BotMoment
 from ante.bot.supervisor import (
     EDIT_DEADLINE,
     SUPERSEDED,
@@ -875,6 +876,14 @@ class BotManager:
         run = getattr(self._bots.get(bot_id), "_run", None)
         return None if run is None or run.stopped else run
 
+    def moment(self, bot_id: str) -> BotMoment | None:
+        """그 봇의 지금의 때(메모리만 읽는다). ``refuses`` 에 주면 지금과 견준다."""
+        supervisor = self._supervisors.get(bot_id)
+        if supervisor is None:
+            return None
+        stopping = supervisor.blocking or supervisor.state.stage is Stage.STOPPING
+        return BotMoment(self.running(bot_id), supervisor.stops, stopping)
+
     def _standing(self, bot_id: str, run: object = None) -> Standing:
         """목록에서 본 그 봇의 처지."""
         bot = self._bots.get(bot_id)
@@ -882,7 +891,10 @@ class BotManager:
             return Standing.ABSENT
         if bot.deleting:
             return Standing.DELETING
-        return Standing.STOPPED if getattr(run, "stopped", False) else Standing.LISTED
+        stopped = getattr(run, "stopped", False)
+        if isinstance(run, BotMoment):
+            stopped = run.stopping or run != self.moment(bot_id)
+        return Standing.STOPPED if stopped else Standing.LISTED
 
     def _get_bot(self, bot_id: str) -> Bot:
         """봇 조회. 없으면 예외."""
