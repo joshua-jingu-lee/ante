@@ -6,14 +6,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
-from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from ante.bot.leftover_orders import INTERVAL_SECONDS
+from ante.broker.exceptions import ORDER_OUTCOME_UNKNOWN, CircuitOpenError
+from tests.unit._async_test_utils import until
+from tests.unit._breaker_matrix import AnyWire, ready
 from tests.unit._silent_hour import (
     BEFORE,
     HALTS,
@@ -34,21 +37,79 @@ def _before() -> dict[str, Any]:
     return dict(json.loads(BEFORE.read_text(encoding="utf-8")))
 
 
-@pytest.mark.parametrize("answer", SELLS)
-async def test_the_unknown_sells_pile_up_one_in_a_recovery_time(
-    tmp_path: Path, answer: str
-) -> None:
-    """거듭 낸 매도는 회복의 시간마다 많아야 하나 나가고, 저마다 미상으로 쌓인다.
+PAIRED = {
+    (7.0, 40.0),
+    (30.0, 40.0),
+    (30.0, 55.0),
+    (45.0, 0.0),
+    (45.0, 40.0),
+    (45.0, 55.0),
+}
+"""조회의 간격과 차단기의 처음 나이 가운데, 한 줄의 매도 둘이 회복의 시간 안에 잇달아
+나가는 칸. 첫 매도의 답을 기다리는 사이에 차단기가 반쯤 열려 다음 매도가 보통의 매도로
+나간다. 고치기 전에는 없다."""
 
-    고치기 전보다 많다. 매도마다 알림 하나와 제출의 기록 하나가 선다. 증권사가 답만 잃고
-    접수했으면 장부에 그 수만큼 걸린다.
+
+def _crowd(sold: list[float]) -> int:
+    """회복의 시간 안에 나간 매도의 최대."""
+    return max(sum(at <= other < at + RECOVERY for other in sold) for at in sold)
+
+
+@pytest.mark.parametrize("name", SELLS)
+async def test_the_unknown_sells_pile_up_about_one_in_a_recovery_time(
+    tmp_path: Path, name: str
+) -> None:
+    """거듭 낸 매도는 한 줄에서 회복의 시간마다 하나쯤 나가고, 저마다 미상으로 쌓인다.
+
+    회복의 시간 안에는 많아야 둘이고, 둘인 칸은 이름 붙인 것이다. 고치기 전보다 많다.
+    매도마다 알림 하나와 제출의 기록 하나가 선다. 증권사가 답만 잃고 접수했으면 장부에
+    그 수만큼 걸린다.
     """
-    was, now = _before()[answer], await sells(tmp_path, answer)
+    answer, gap, age, _ = SELLS[name]
+    was, now = _before()[name], await sells(tmp_path, name)
     sold = now["sold"]
-    assert min(later - at for at, later in pairwise(sold)) >= RECOVERY
+    assert _crowd(was["sold"]) == 1
+    assert _crowd(sold) == (2 if (gap, age) in PAIRED else 1)
     assert len(was["sold"]) < len(sold) <= HOUR / RECOVERY + 1
     assert now["told"] == now["rows"] == len(sold)
     assert now["book"] == (len(sold) if answer == PLACED else 0)
+
+
+async def test_the_sells_of_other_lines_leave_before_the_first_answer() -> None:
+    """답이 오기 전에 여러 줄에서 함께 온 매도는 모두 나가고, 그 뒤의 것은 막힌다."""
+    wire, held = AnyWire(), asyncio.Event()
+    made = ready(wire)
+    while made.circuit_breaker._state != "open":
+        made.circuit_breaker.record_failure()
+
+    class Silent:
+        async def __aenter__(self) -> Any:
+            await held.wait()
+            raise TimeoutError
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+    sent: list[str] = []
+
+    def post(url: str, headers: Any, json: Any, **_: Any) -> Any:
+        sent.append(json["PDNO"])
+        return Silent()
+
+    wire.post = post  # type: ignore[assignment, method-assign]
+    symbols = ["005930", "000660", "000200"]
+    lines = [asyncio.ensure_future(made.place_order(s, "sell", 1.0)) for s in symbols]
+    try:
+        await until(lambda: len(sent) == len(symbols), "함께 나간 매도")
+    finally:
+        held.set()
+        ends = await asyncio.gather(*lines, return_exceptions=True)
+    assert [getattr(end, "error_code", "") for end in ends] == [
+        ORDER_OUTCOME_UNKNOWN
+    ] * len(symbols)
+    with pytest.raises(CircuitOpenError):
+        await made.place_order("005930", "sell", 1.0)
+    assert sent == symbols
 
 
 @LATE

@@ -29,7 +29,15 @@ from tests.unit.test_kis_order_outcome_unknown import _status
 BEFORE = Path(__file__).parents[1] / "fixtures" / "silent_hour_before.json"
 HOUR, STEP = 3600.0, 10.0
 LOST, PLACED = "답이 없음", "답만 잃고 접수됨"
-SELLS = (LOST, PLACED)
+SELLS = {
+    f"{answer} | {gap:g} | {age:g} | {each}": (answer, gap, age, each)
+    for answer, gap, age, each in (
+        *product((LOST,), (7.0, 30.0, 45.0), (0.0, 40.0, 55.0), (1, 3)),
+        (PLACED, 7.0, 0.0, 1),
+        (PLACED, 30.0, 55.0, 3),
+    )
+}
+"매도의 답과 조회의 간격과 차단기의 처음 나이와 스텝마다 내는 매도의 수."
 HALTS = ("stop", "delete", "account")
 AGES = (0.0, 50.0, 54.0, 58.0)
 QUERIES = (7.0, 30.0)
@@ -42,7 +50,7 @@ STUCK = [
 
 
 class _Hour(_Cell):
-    gap = QUERIES[0]
+    gap, each = QUERIES[0], 1
     answer = ""
 
     def _watch(self) -> None:
@@ -84,7 +92,7 @@ class _Hour(_Cell):
     async def _sell(self) -> None:
         [bot] = self.bots
         await bot._publish_signals(
-            [signal("limit", side="sell", quantity=1.0)], run=bot._run
+            [signal("limit", side="sell", quantity=1.0)] * self.each, run=bot._run
         )
 
     async def _work(
@@ -106,7 +114,13 @@ class _Hour(_Cell):
 
 
 async def _run(
-    path: Path, how: str, orders: list[Order], age: float, gap: float, answer: str
+    path: Path,
+    how: str,
+    orders: list[Order],
+    age: float,
+    gap: float,
+    answer: str = "",
+    each: int = 1,
 ) -> dict[str, Any]:
     hands = Hands(path)
     manual = hands.clock = ManualClock(TEN)
@@ -116,7 +130,7 @@ async def _run(
             if answer:
                 await desk.hold(80.0)
             cell = _Hour(desk, manual, how, orders)
-            cell.gap, cell.answer = gap, answer
+            cell.gap, cell.answer, cell.each = gap, answer, each
             await cell.arrange(age, float("inf"))
             seen = await cell.run(HOUR, None, None)
             if not answer:
@@ -135,17 +149,18 @@ async def _run(
             await within(desk.shut())
 
 
-async def sells(folder: Path, answer: str) -> dict[str, Any]:
-    """전략이 스텝마다 매도 하나를 내는 한 시간."""
-    path = folder / f"sells-{SELLS.index(answer)}.db"
-    return await _run(path, STRATEGY, [("L", OK, 0)], 0.0, QUERIES[0], answer)
+async def sells(folder: Path, name: str) -> dict[str, Any]:
+    """전략이 스텝마다 매도를 내는 한 시간."""
+    answer, gap, age, each = SELLS[name]
+    path = folder / f"sells-{list(SELLS).index(name)}.db"
+    return await _run(path, STRATEGY, [("L", OK, 0)], age, gap, answer, each)
 
 
 async def stuck(folder: Path, name: str) -> list[float | None]:
     """맨 앞의 주문이 답하지 않는 정지에서 주문마다 거둔 때."""
     how, age, gap = name.split(" | ")
     path = folder / f"stuck-{STUCK.index(name)}.db"
-    found = await _run(path, how, LANE, float(age), float(gap), "")
+    found = await _run(path, how, LANE, float(age), float(gap))
     done: list[float | None] = found["done"]
     return done
 
@@ -153,8 +168,8 @@ async def stuck(folder: Path, name: str) -> list[float | None]:
 async def _write(target: Path) -> None:
     rows: dict[str, Any] = {}
     with tempfile.TemporaryDirectory() as made:
-        for answer in SELLS:
-            rows[answer] = await sells(Path(made), answer)
+        for name in SELLS:
+            rows[name] = await sells(Path(made), name)
         for name in STUCK:
             rows[name] = await stuck(Path(made), name)
     shown = [
