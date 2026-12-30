@@ -183,14 +183,23 @@ async def test_the_words_are_the_ones_of_a_whole_list(tmp_path: Path) -> None:
 
 # ── 대사의 뒤에 드는 체결 ──
 
-LATE_SELL = "이력이 하루 넘게 끊긴 뒤 늦게 든 매도"
-LATE_BUY = "이력이 하루 넘게 끊긴 뒤 늦게 든 매수"
+LATE_SELL = "이력이 하루 넘게 끊겼던 날을 읽은 뒤에 든 매도"
+LATE_BUY = "이력이 하루 넘게 끊겼던 날을 읽은 뒤에 든 매수"
+RESTED = {
+    (own, path): " ".join([f"{read if path == 'seen' else HELD:g}:{read:g}"] * 5)
+    for own, read in (("sell_old", HELD - FILLED), ("buy_old", HELD + FILLED))
+    for path in PATHS
+    if path != "between"
+}
+"""이력이 하루 넘게 끊겨 못 읽은 채 감시의 창을 지난 주문(#4000). 고치던 대사가 쉰다.
+체결은 한 번만 들고, 밖의 거래는 다음 대사에 든다."""
 
 
 @pytest.mark.parametrize("own", OWN)
 async def test_a_fill_that_comes_after_the_reconcile(tmp_path: Path, own: str) -> None:
     """받은 행의 대사 뒤에 자기 체결이 들어도 #3933의 앞보다도 실제보다도 적지 않다.
 
+    못 읽은 날의 주문이 있으면 고치지 않아 체결이 한 번만 든다(``RESTED``). 그 밖에
     이력이 온전하지 않으면 매도가 남은 종목은 줄이지 않는다. 온전한 이력의 뒤(폴의
     사이)는 온전한 대사와 같다. 어느 칸이든 다음 대사가 실제 수량으로 맞춘다.
     """
@@ -201,6 +210,12 @@ async def test_a_fill_that_comes_after_the_reconcile(tmp_path: Path, own: str) -
         before = _numbers(FILLS_BEFORE[own, path])
         after = _numbers(FILLS_AFTER[own, path])
         numbers = [(s.first, s.filled) for s in found]
+        if (own, path) in RESTED:
+            assert numbers == _numbers(RESTED[own, path]) != after
+            untouched = HELD + (-FILLED if selling else FILLED)
+            assert all(cell_.filled == untouched for cell_ in found)
+            assert all(cell_.last == cell_.actual for cell_ in found)
+            continue
         if path == "between":
             assert numbers == after
         elif not selling and own != "buy_old":
@@ -221,8 +236,8 @@ async def test_a_fill_that_comes_after_the_reconcile(tmp_path: Path, own: str) -
             if selling and path != "between":
                 started = untouched if path == "seen" else HELD
                 assert cell_.first >= started
-    late = {path: 4 if path == "between" else 2 for path in PATHS if path != "seen"}
-    assert +Counter(under) == (late if own == "sell_old" else {}), LATE_SELL
+    late = {"between": 4} if own == "sell_old" else {}
+    assert +Counter(under) == late, LATE_SELL
     assert worse == 0
     assert (over > 0) is (own == "buy_old"), LATE_BUY
 
@@ -235,7 +250,8 @@ async def test_whole_holdings_with_a_cut_history_keep_the_known_limit(
     for path in PATHS:
         found = await row(tmp_path, own, path, WHOLE)
         table = FILLS_BEFORE if (own, path) == ("buy_past", "cut") else FILLS_AFTER
-        assert [(s.first, s.filled) for s in found] == _numbers(table[own, path])
+        line = RESTED.get((own, path)) or table[own, path]
+        assert [(s.first, s.filled) for s in found] == _numbers(line)
         assert all(s.last == settled(s) for s in found)
 
 

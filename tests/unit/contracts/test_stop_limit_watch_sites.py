@@ -48,6 +48,8 @@ GIVEN = {
     "eventbus",
     "fallback_enabled",
     "instrument_service",
+    "sync_interval",
+    "previous",
 }
 IPC = ("ipc/registry.py", "_handle_broker_order_history")
 

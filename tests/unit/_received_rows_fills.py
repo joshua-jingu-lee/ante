@@ -109,15 +109,21 @@ async def _through(
             else (poller._applier, "apply_cumulative")
         )
         original = getattr(owner, name)
+        entered = False
 
         async def between(*args: Any, **given: Any) -> Any:
+            """대사는 처음에 한 번 낀다. 뒤의 것은 못 읽은 날을 따로 묻는 조회다."""
+            nonlocal entered
+            again, entered = entered, True
             if path == "asking":
                 answer = await original(*args, **given)
-                await meet()
+                if not again:
+                    await meet()
                 return answer
             if path == "apply_failed":
                 raise RuntimeError("fake")
-            await meet()
+            if not again:
+                await meet()
             return await original(*args, **given)
 
         setattr(owner, name, between)
@@ -141,9 +147,20 @@ async def _through(
     await meet()
 
 
+async def _nothing(_: Bench, when: str) -> None:
+    """보지 않는다."""
+
+
 async def seen(
-    made: Hands, own: str, path: str, outside: float, shape: str, last: str = WHOLE
+    made: Hands,
+    own: str,
+    path: str,
+    outside: float,
+    shape: str,
+    last: str = WHOLE,
+    look: Callable[[Bench, str], Awaitable[None]] = _nothing,
 ) -> Seen:
+    """칸 하나. ``look`` 은 대사의 바로 뒤와 온전한 폴의 바로 뒤에 부른다."""
     ready = await bench(made, polled=path != "never" or own.endswith("old"))
     odno = await _own(ready, made, own)
     sign = -1.0 if own.startswith("sell") else 1.0
@@ -154,6 +171,7 @@ async def seen(
         ready.exchange.positions = {SYMBOL: actual}
         await ready.reconcile(shape)
         met.append((await ready.book())[0])
+        await look(ready, "대사 뒤")
 
     await _through(ready, path, lambda: ready.exchange.fill(FILLED, odno=odno), meet)
     if not met:
@@ -162,6 +180,7 @@ async def seen(
     ready.exchange.hidden = set()
     await ready.poll()
     filled = (await ready.book())[0]
+    await look(ready, "폴 뒤")
     await ready.reconcile(last)
     return Seen(actual, first, filled, (await ready.book())[0])
 

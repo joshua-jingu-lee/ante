@@ -61,6 +61,10 @@ class Model:
     cut: bool = False
     last_whole_day: int = -1
     last_answered_day: int = -1
+    read_day: int = 0
+    asked_day: int = -1
+    unread: list[Order] = field(default_factory=list)
+    rested: set[str] = field(default_factory=set)
     late: set[str] = field(default_factory=set)
     guarded: set[str] = field(default_factory=set)
 
@@ -73,6 +77,33 @@ class Model:
         recent = ended == self.today or (ended == self.today - 1 and last != self.today)
         return order.status != "filled" and order.left > 0 and recent
 
+    def _lapsed(self) -> None:
+        """읽은 날부터 끝났고 읽지 못한 채 감시의 창을 지난 주문을 보류한다."""
+
+        def start(day: int) -> int:
+            return day if self.last_whole_day == day else day - 1
+
+        self.unread += [
+            o
+            for o in self.orders
+            if o.status in ("cancelled", "expired")
+            and o.left > 0
+            and start(self.read_day) <= o.ended < start(self.today)
+            and o not in self.unread
+        ]
+
+    def _ask_apart(self) -> None:
+        """온전한 폴의 끝에 못 읽은 날 하나를 돌아가며 따로 묻는다."""
+        days = sorted({o.day for o in self.unread})
+        if not days:
+            return
+        later = [day for day in days if day > self.asked_day]
+        self.asked_day = (later or days)[0]
+        for order in self.orders:
+            if order.day >= self.asked_day and order.filled > order.applied:
+                self._apply(order, order.filled - order.applied, late=False)
+        self.unread = [o for o in self.unread if o.day != self.asked_day]
+
     def _old_since(self) -> int:
         """#3933의 앞의 규칙에서 이 폴이 묻는 시작일."""
         return min(
@@ -84,11 +115,12 @@ class Model:
         )
 
     def poll(self, kind: str, hidden: set[str]) -> None:
+        self._lapsed()
         self.since, self.whole = (
             min(
                 o.day
                 for o in self.orders
-                if self._asked(o, o.ended, self.last_whole_day)
+                if self._asked(o, o.ended, self.last_whole_day) and o not in self.unread
             ),
             False,
         )
@@ -115,9 +147,11 @@ class Model:
         if kind == CUT:
             self.cut = True
             return
-        self.whole, self.cut, self.last_whole_day = True, False, self.today
+        self.whole, self.cut = True, False
+        self.last_whole_day = self.read_day = self.today
         for order in past:
             order.status, order.ended = "expired", self.today
+        self._ask_apart()
 
     def _apply(self, order: Order, quantity: float, *, late: bool) -> None:
         """체결을 장부에 든다. ``late`` 는 #3933의 앞이면 닿지 않았을 체결이다."""
@@ -154,6 +188,9 @@ class Model:
             return held
         if side == "sell" and received and not old and self.waits(symbol):
             return held
+        if not old and any(o.symbol == symbol for o in self.unread):
+            self.rested.add(symbol)
+            return held
         if side == "buy" and held == 0 and not orders:
             return held
         return actual
@@ -170,6 +207,7 @@ class Model:
 
     def reconcile(self, kind: str, received: set[str]) -> None:
         for symbol in SYMBOLS if kind == WHOLE else sorted(received):
+            self.rested.discard(symbol)
             self.untouched[symbol] = self.book[symbol]
             self.old[symbol] = self._judged(symbol, old=True, received=False)
             now = self._judged(symbol, old=False, received=kind == CUT)
@@ -182,10 +220,15 @@ class Model:
                 self.guarded.add(symbol)
 
     def check(self) -> bool:
-        """적게 센 종목은 늦게 든 체결의 것뿐이고, 고치지 않은 것보다 적지 않다."""
+        """적게 센 종목은 늦게 든 체결의 것뿐이고, 고치지 않은 것보다 적지 않다.
+
+        못 읽은 날의 주문이 있어 쉰 종목은 고친 것이 없어 두 번 센 것도 없다. 밖의
+        거래가 다음 대사까지 늦을 뿐이다."""
         short = False
         for symbol, old in self.old.items():
             held, actual = self.book[symbol], self.actual[symbol]
+            if symbol in self.rested:
+                continue
             if held < min(old, actual):
                 assert symbol in self.late, (symbol, held, old, actual)
                 short = True
@@ -341,8 +384,8 @@ def test_the_reconcile_of_received_rows_follows_the_model(
     asyncio.run(_run(steps))
 
 
-def test_the_model_sees_the_named_exception() -> None:
-    """이력이 하루 넘게 끊긴 뒤 늦게 든 매도는 적게 센다. 모형이 가려 센다."""
+def test_an_order_not_read_past_the_watch_is_not_counted_twice() -> None:
+    """이력이 하루 넘게 끊긴 뒤 늦게 든 매도. 대사가 쉬었으므로 적게 세지 않는다."""
     steps: list[Step] = [
         ("submit", SYMBOL, "sell"),
         ("cancel", 0),
@@ -356,5 +399,24 @@ def test_the_model_sees_the_named_exception() -> None:
         ("outside", SYMBOL, 7.0),
         ("reconcile", CUT, {SYMBOL}),
         ("poll", CUT, set()),
+    ]
+    assert asyncio.run(_run(steps)) is False
+
+
+def test_the_model_sees_the_named_exception() -> None:
+    """끊겼던 날을 읽은 뒤에 난 매도의 체결은 적게 센다. 모형이 가려 센다."""
+    steps: list[Step] = [
+        ("submit", SYMBOL, "sell"),
+        ("cancel", 0),
+        ("day",),
+        ("poll", CUT, set()),
+        ("day",),
+        ("poll", CUT, set()),
+        ("day",),
+        ("poll", WHOLE, set()),
+        ("fill", 0, 4.0),
+        ("outside", SYMBOL, 7.0),
+        ("reconcile", CUT, {SYMBOL}),
+        ("poll", WHOLE, set()),
     ]
     assert asyncio.run(_run(steps)) is True

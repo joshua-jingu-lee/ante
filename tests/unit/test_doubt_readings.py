@@ -18,6 +18,7 @@ from ante.rule.global_rules import DailyLossLimitRule
 from ante.rule.strategy_rules import PositionSizeRule, UnrealizedLossLimitRule
 from ante.trade.order_tracker import FillDoubt
 from tests.unit._fill_verdicts import SAME, judged
+from tests.unit._read_deadline import LIMIT
 from tests.unit._received_rows_table import DAY, NEW, Bench, bench
 from tests.unit._stop_limit_rig import SYMBOL, Hands, hands, within
 from tests.unit._unfinished_rig import ACCOUNT, NO_KEYS, bind
@@ -35,23 +36,43 @@ ORDERS: dict[str, tuple[str, float]] = {
     "사흘 전에 끝남": ("cancelled", 3.0),
 }
 "주문의 끝(빈 글이면 열려 있다)과, 그 뒤 다시 띄울 때까지의 날."
+ASKED = ("열림, 오늘", "열림, 지난 날", "막 취소됨", "막 만료됨")
+"혼자 있어도 폴이 묻는 주문. 물을 주문이 없는 폴은 고장을 만나지 않아 읽은 폴이다."
 OLDER = {"혼자": False, "더 앞의 다른 종목의 열린 주문과": True}
-STEPS = ("묻지 않음", "요청의 실패", "끊긴 목록", "번호 없는 체결", "온전함")
-"다시 띄운 뒤의 첫 폴. 묻지 않음은 폴러가 없는 계좌와 같다."
-AFTER = {"그대로": "", "다시 띄운 뒤에 낸 주문이 끝남": "cancelled"}
-ONLY_GATE = {
-    f"{order} / {older} / 묻지 않음: unseen_day"
-    for order in ("막 취소됨", "막 만료됨", "이틀이 다 되어 감")
-    for older in OLDER
-} | {
-    "없음 / 혼자 / 번호 없는 체결: unseen_day",
-    "없음 / 더 앞의 다른 종목의 열린 주문과 / 번호 없는 체결: unseen_day",
-    "사흘 전에 끝남 / 혼자 / 번호 없는 체결: unseen_day",
-    "없음 / 더 앞의 다른 종목의 열린 주문과 / 요청의 실패: unseen_day",
-    "없음 / 더 앞의 다른 종목의 열린 주문과 / 끊긴 목록: unseen_day",
+FAILED, CUT = "요청의 실패", "끊긴 목록"
+READ_BEFORE = {
+    f"읽은 뒤의 {kind}, 기한의 {when}": (kind, wait)
+    for kind in (FAILED, CUT)
+    for when, wait in (("앞", 60.0), ("뒤", LIMIT + 1))
 }
+"한 번 온전히 읽고 그만큼 지난 뒤의 폴이 그 꼴로 끝난다."
+STEPS = ("묻지 않음", FAILED, CUT, "번호 없는 체결", "온전함", *READ_BEFORE)
+"다시 띄운 뒤의 폴. 묻지 않음은 폴러가 없는 계좌와 같다."
+AFTER = {"그대로": "", "다시 띄운 뒤에 낸 주문이 끝남": "cancelled"}
+ONLY_GATE = (
+    {
+        f"{order} / {older} / 묻지 않음: unseen_day"
+        for order in ("막 취소됨", "막 만료됨", "이틀이 다 되어 감")
+        for older in OLDER
+    }
+    | {
+        "없음 / 혼자 / 번호 없는 체결: unseen_day",
+        "없음 / 더 앞의 다른 종목의 열린 주문과 / 번호 없는 체결: unseen_day",
+        "사흘 전에 끝남 / 혼자 / 번호 없는 체결: unseen_day",
+        "없음 / 더 앞의 다른 종목의 열린 주문과 / 요청의 실패: unseen_day",
+        "없음 / 더 앞의 다른 종목의 열린 주문과 / 끊긴 목록: unseen_day",
+    }
+    | {
+        f"{order} / {older} / {step}: history_overdue"
+        for order in ORDERS
+        for older in OLDER
+        for step in READ_BEFORE
+        if step.endswith("뒤") and (OLDER[older] or order in ASKED)
+    }
+)
 """대사는 고치는데 관문은 막는 칸. 이력을 묻기 전부터 끝난 주문을 의심하고, 번호 없는
-체결과 기동 뒤 읽지 못한 이력은 종목을 가리지 않는다."""
+체결과 기동 뒤 읽지 못한 이력과 기한을 넘긴 읽기는 종목을 가리지 않는다."""
+DETAILS = ("", "held_fill", "unseen_day", "unowned_fill", "history_overdue")
 RULES: dict[str, Any] = {
     "계좌": DailyLossLimitRule,
     "봇": UnrealizedLossLimitRule,
@@ -59,15 +80,17 @@ RULES: dict[str, Any] = {
 }
 
 
-async def _first_poll(ready: Bench, step: str) -> None:
+async def _polls(ready: Bench, step: str, clock: Any) -> None:
+    if step in READ_BEFORE:
+        await ready.poll()
+        step, wait = READ_BEFORE[step]
+        clock.advance(wait)
     if step == "번호 없는 체결":
         odno = await ready.order("buy", symbol=NEW)
         row = ready.exchange.orders[odno].row
         row.update(odno="", tot_ccld_qty="4", tot_ccld_amt="4000")
     if step != "묻지 않음":
-        await ready.poll(
-            cut=NO_KEYS if step == "끊긴 목록" else "", failed=step == "요청의 실패"
-        )
+        await ready.poll(cut=NO_KEYS if step == CUT else "", failed=step == FAILED)
 
 
 async def _answers(
@@ -88,7 +111,7 @@ async def _answers(
         clock.advance(days * DAY)
         ready = Bench(await made.boot(start=False), before.exchange)
         bind(ready.desk)
-        await _first_poll(ready, step)
+        await _polls(ready, step, clock)
         if AFTER[after]:
             await ready.order(side, AFTER[after])
             if step not in ("묻지 않음", "온전함"):
@@ -122,7 +145,7 @@ async def test_no_buy_passes_where_the_reconcile_rests(
             tmp_path / f"{i}.db", hands.clock, side, order, older, step, after
         )
         for rule, detail in told.items():
-            assert detail in ("", "held_fill", "unseen_day", "unowned_fill"), detail
+            assert detail in DETAILS, detail
             cell = f"{order} / {older} / {step} / {after} / {rule}"
             if doubt and not detail:
                 passing.append(f"{cell}: {doubt}")

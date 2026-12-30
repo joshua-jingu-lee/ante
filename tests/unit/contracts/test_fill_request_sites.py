@@ -21,7 +21,7 @@ from tests.unit.contracts.test_order_type_definitions import (
 POLLER = "broker/fill_scheduler.py"
 OWNER = "FillReconcileScheduler"
 ALWAYS = "실패를 적는다"
-EXCUSED = "self._unfit.reading(excused), unrecorded(excused)"
+EXCUSED = "unrecorded(excused)"
 
 REQUESTS: dict[tuple[str, str], str] = {
     ("_poll", "self._ask"): EXCUSED,

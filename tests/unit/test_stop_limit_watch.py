@@ -29,6 +29,7 @@ from tests.unit._stop_limit_bench import (
     stranger,
 )
 from tests.unit._unfit_rig import HELD
+from tests.unit._unfit_rig import UNREAD as HISTORY_UNREAD
 
 __all__ = ["bench"]
 
@@ -256,7 +257,7 @@ async def test_b8_a_failed_poll_is_not_counted(bench: Bench) -> None:
         with pytest.raises(ConnectionError):
             await bench.poll()
     bench.broker.error = None
-    assert bench.alerts == []
+    assert [told.title for told in bench.alerts] == [HISTORY_UNREAD]
     assert await bench.poll() == C
 
 
