@@ -19,7 +19,7 @@ import pytest
 
 from ante.broker.base import HistoryProof
 from ante.core import clock
-from ante.gateway.cancel_confirm import NEEDED, doubt
+from ante.gateway.cancel_confirm import doubt
 from tests.conftest import ManualClock
 from tests.unit import _cancel_worlds as worlds
 from tests.unit import test_kis_overseas_end as ends
@@ -143,12 +143,10 @@ async def test_an_adapter_without_proofs_still_follows_an_order_that_ended(
     assert unknown.ended() == {(order_id, "cancelled"): 1}
 
 
-SUBSETS: list[Any] = [
-    None,
-    frozenset(),
-    *(frozenset(NEEDED - {one}) for one in HistoryProof),
-    NEEDED,
-]
+THREE = frozenset(
+    {HistoryProof.LOCAL_DATE, HistoryProof.NUMBER_ONCE, HistoryProof.CANCEL_DONE}
+)
+SUBSETS: list[Any] = [None, frozenset(), *(THREE - {one} for one in THREE), THREE]
 
 
 @pytest.mark.parametrize("paper", [False, True], ids=["live", "paper"])
@@ -164,7 +162,7 @@ async def test_only_a_live_adapter_with_every_proof_is_asked(
         unknown.street.answers = [rows(number)]
         await unknown.cancel(order_id)
         await unknown.settle()
-        whole = proofs == NEEDED and not paper
+        whole = proofs == THREE and not paper
         assert len(unknown.street.asked) == whole, proofs
         kind = "cancelled" if whole else "failed"
         assert unknown.ended()[(order_id, kind)] == 1
