@@ -228,6 +228,40 @@ async def test_a_virtual_fill_of_the_same_amount_costs_the_same(db: Database) ->
     assert 0.0 not in made
 
 
+async def test_two_accounts_of_one_applier_pay_their_own_rates(db: Database) -> None:
+    """제품의 반영은 모든 계좌가 함께 쓰는 하나다."""
+    rates = {"first": ("0.001", "0.002"), "second": ("0.003", "0.004")}
+    shops = [await Shop(db, HOME, name, given).open() for name, given in rates.items()]
+    for shop in shops:
+        await shop.place(BUY, quantity=1.0, price=1_000.0)
+    first, second = shops
+    await second.boot()
+    first.applier = second.applier
+    for shop in (second, first):
+        await shop.fill(1.0, 1_000.0)
+    assert await first.commissions() == pytest.approx([1.0], rel=1e-12)
+    assert await second.commissions() == pytest.approx([3.0], rel=1e-12)
+
+
+@pytest.mark.parametrize("rebooted", [False, True])
+@pytest.mark.parametrize("side", [BUY, SELL])
+async def test_a_suspended_account_pays_its_rate_in_silence(
+    db: Database, side: str, rebooted: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """정지는 요율을 바꾸지 않는다. 정지한 뒤에 온 체결도 그 계좌의 요율이다."""
+    shop = await Shop(db, HOME, "halted", HOME.rates).open()
+    await shop.place(side)
+    await shop.accounts.suspend(shop.account_id, "test", "test")
+    if rebooted:
+        await shop.boot()
+    assert shop.accounts.get_sync(shop.account_id).status == "suspended"
+    caplog.clear()
+    await shop.fill(10.0, 70_000.0)
+    due = 700_000.0 * float(HOME.rates[side == SELL])
+    assert await shop.commissions() == pytest.approx([due], rel=1e-12)
+    assert [r for r in caplog.records if r.name == APPLIER and r.levelno > 20] == []
+
+
 async def test_a_symbol_without_tax_costs_the_same(db: Database) -> None:
     """한계: 요율은 종목을 가리지 않는다."""
     shop = await Shop(db, HOME, "symbols", HOME.rates).open()
@@ -549,6 +583,8 @@ async def test_the_fill_accepts_the_rates_the_store_accepts(
         await shop.place(side)
         await shop.fill(10.0, 70_000.0)
         zero[side] = await _settled(shop)
+    accepted = {name for name, value in STORED.items() if _storable(value)}
+    assert accepted == {"0", "정상", "1의 바로 아래"}
     wrong = []
     cells = product(STORED.items(), RATE_FIELDS, (BUY, SELL))
     for at, ((name, value), field, side) in enumerate(cells):
@@ -693,8 +729,8 @@ PAST: dict[str, tuple[tuple[str, float, float], ...]] = {
 }
 "앞의 날의 체결: 방향, 수량, 가격."
 KEPT, LEFT, LEFT_UNSYNCED, NO_ROW = "남음", "지우고 동기화", "지움", "행이 없음"
-LEFT_LATER = "행을 적은 뒤에 지움"
-ENDINGS = (KEPT, LEFT, LEFT_UNSYNCED, NO_ROW, LEFT_LATER)
+LEFT_LATER, LEFT_HELD = "행을 적은 뒤에 지움", "보류된 매수가 있는 채 지움"
+ENDINGS = (KEPT, LEFT, LEFT_UNSYNCED, NO_ROW, LEFT_LATER, LEFT_HELD)
 "앞의 날에 거래한 봇과 그날의 행."
 TODAY = {"이익": 71_000.0, "손실": 69_000.0, "큰 손실": 1_000.0}
 "평단이 70,000원인 보유 둘을 파는 가격."
@@ -715,15 +751,21 @@ async def _trade(shop: Shop, side: str, quantity: float, price: float) -> None:
 async def _loss_inputs(
     db: Database, name: str, wired: bool, past: str, ending: str, price: float
 ) -> tuple[float, float, float]:
-    """다음 날의 (분자, 분모, 그 행을 적을 때 남아 있던 봇에 적힌 수수료의 누적)."""
+    """다음 날의 (분자, 분모, 행의 앞의 마지막 동기화 때 있던 봇의 수수료의 누적)."""
     clock.current_clock().advance(DAY)  # type: ignore[attr-defined]
     shop = await Shop(db, HOME, name, HOME.rates, wired=wired).open()
     await shop.sync()
     for trade in PAST[past]:
         await _trade(shop, *trade)
-    if ending in (LEFT, LEFT_UNSYNCED):
+    if ending == LEFT_HELD:
+        await shop.place(BUY, tag="held")
+        await shop.fill(4.0, 70_000.0)
+        shop.bank.cash -= 280_000 * (1 + Fraction(HOME.rates[0]))
+        await shop.sync()
+        await shop.hold()
+    if ending in (LEFT, LEFT_UNSYNCED, LEFT_HELD):
         await shop.treasury.release_budget(shop.bot)
-    if ending != LEFT_UNSYNCED:
+    if ending not in (LEFT_UNSYNCED, LEFT_HELD):
         await shop.sync()
     if ending != NO_ROW:
         today = clock.now(shop.zone).date().isoformat()
@@ -767,7 +809,7 @@ def _refuses(numerator: float, denominator: float, limit: float) -> bool:
 async def test_the_daily_loss_only_opens_by_the_fees_in_the_asset(
     db: Database,
 ) -> None:
-    """앞의 날의 체결, 봇과 행의 끝, 오늘의 가격의 60칸을 한도 일곱으로 견준다."""
+    """앞의 날의 체결, 봇과 행의 끝, 오늘의 가격의 72칸을 한도 일곱으로 견준다."""
     turned: dict[str, set[tuple[str, str]]] = {"통과로": set(), "거부로": set()}
     for at, (past, ending, today) in enumerate(product(PAST, ENDINGS, TODAY)):
         given = (past, ending, TODAY[today])
@@ -784,6 +826,9 @@ async def test_the_daily_loss_only_opens_by_the_fees_in_the_asset(
         if ending == LEFT_LATER:
             # 지운 봇의 수수료도 그 행이 쓰이는 동안 분모에 든다
             assert new[1] - old[1] == close(new[2]), cell
+        if ending == LEFT_HELD:
+            # 남은 봇은 없지만 다음 동기화까지는 보류된 매수의 수수료만큼 크다
+            assert new[1] - old[1] == close(42.0), cell
         assert mixed[1] == old[1], cell
         assert (ending == NO_ROW) is (old[1] == 0.0) is (new[1] == 0.0), cell
         if ending == NO_ROW:
@@ -805,6 +850,23 @@ async def test_the_daily_loss_only_opens_by_the_fees_in_the_asset(
     }
     # 앞의 날의 수수료가 분모를 키운 몫이 오늘의 수수료가 손실을 키운 몫보다 큰 날
     assert turned["통과로"] == {(KEPT, "큰 손실"), (LEFT_LATER, "큰 손실")}
+
+
+async def test_the_asset_grows_by_the_fees_day_after_day(db: Database) -> None:
+    """같은 왕복을 나흘 되풀이한다. 분모의 차이는 날마다 그날의 수수료만큼 는다."""
+    grown = {}
+    for wired in (False, True):
+        shop = await Shop(db, HOME, f"days-{wired}", HOME.rates, wired=wired).open()
+        await shop.sync()
+        grown[wired] = []
+        for _ in range(4):
+            clock.current_clock().advance(DAY)  # type: ignore[attr-defined]
+            for trade in PAST["사고팔았다"]:
+                await _trade(shop, *trade)
+            grown[wired].append((await _settled(shop))[1])
+    gaps = [new - old for old, new in zip(*grown.values(), strict=True)]
+    daily = _past_fees("사고팔았다")
+    assert gaps == [close(daily * day) for day in (1, 2, 3, 4)]
 
 
 LIMITS: dict[str, Callable[[float], Any]] = {
