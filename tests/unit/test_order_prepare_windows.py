@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from ante.account.models import TradingMode
 from ante.broker.exceptions import BrokerError
 from ante.eventbus.events import OrderFailedEvent, OrderSubmittedEvent
 from tests.unit._async_test_utils import hooks_done, until
@@ -284,3 +285,23 @@ async def test_a_failed_preparation_ends_like_a_failure_before_sending(
         assert seen.statuses == ["failed"]
     assert unprepared.titles == unsent.titles
     assert unprepared.rows == unsent.rows
+
+
+@pytest.mark.parametrize("mode", [TradingMode.VIRTUAL, TradingMode.LIVE])
+async def test_only_a_live_account_prepares(tmp_path: Path, mode: TradingMode) -> None:
+    """실전이 아닌 계좌의 새 주문은 준비의 앞에서 끝난다."""
+    asked: list[str] = []
+
+    async def prepare_order(symbol: str, side: str) -> bool:
+        asked.append(side)
+        return False
+
+    async with ends(tmp_path / "ledger.db") as made:
+        for kind, side in product(KINDS, SIDES):
+            event = await made.ready(NEW, kind, side)
+            made.desk.broker.prepare_order = prepare_order
+            made.accounts.over = {"trading_mode": mode}
+            asked.clear()
+            seen = await made.publish(NEW, event)
+            live = mode is TradingMode.LIVE
+            assert (asked, seen.sent) == ([side] if live else [], int(live))
