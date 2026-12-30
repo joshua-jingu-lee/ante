@@ -42,6 +42,7 @@ class Book:
     overnight: bool = False
     day: int = 0
     issued: int = 0
+    cancelled: set[tuple[str, str]] = field(default_factory=set)
 
     def key(self) -> tuple[str, str]:
         """새 번호. 날마다 1부터 다시 쓴다."""
@@ -86,6 +87,7 @@ class Book:
         sent, key = self.waiting.pop(0)
         if accept and key in self.alive:
             del self.alive[key]
+            self.cancelled.add(key)
             self.write(key, 0, self.filled[key], prcs_stat_name=DONE)
             self.write(sent, 0, 0, prcs_stat_name=DONE)
         else:
@@ -192,6 +194,18 @@ def test_a_living_order_is_never_read_as_cancelled(
 
 
 @settings(max_examples=600)
+@given(markets())
+def test_only_an_order_that_was_cancelled_is_read_as_cancelled(
+    market: tuple[Book, list[KISOverseasOrderRow]],
+) -> None:
+    """주문이 하루를 넘겨 살지 않는 세계다. 체결됐거나 정정됐거나 만료된 것도 아니다."""
+    book, rows = market
+    for order in rows:
+        if cancel_ended(order, rows):
+            assert (order.order_id, order.order_date) in book.cancelled
+
+
+@settings(max_examples=600)
 @given(markets(overnight=True))
 def test_an_order_that_lives_over_the_night_is_not_read_as_cancelled(
     market: tuple[Book, list[KISOverseasOrderRow]],
@@ -211,7 +225,9 @@ def test_an_order_that_lives_over_the_night_is_not_read_as_cancelled(
 
 @given(st.integers(0, SIZE - 1), st.booleans())
 def test_a_settled_cancel_is_read(filled: int, overnight: bool) -> None:
-    """늦지 않은 목록에서는 취소를 읽는다. 위의 속성이 비어 있지 않다는 닻이다."""
+    """늦지 않은 목록에서는 같은 날의 취소를 읽는다. 위의 속성의 닻이다.
+
+    밤을 넘긴 취소는 이루어졌어도 읽지 않는다."""
     book = Book()
     book.place()
     [key] = book.alive
@@ -224,7 +240,7 @@ def test_a_settled_cancel_is_read(filled: int, overnight: bool) -> None:
     assert not cancel_ended(before[0], before)
     book.settle(True)
     after = [read(versions[-1]) for versions in book.shown.values()]
-    assert [cancel_ended(row, after) for row in after] == [True, False]
+    assert [cancel_ended(row, after) for row in after] == [not overnight, False]
 
 
 UNKNOWN = {

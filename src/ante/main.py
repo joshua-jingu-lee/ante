@@ -2244,6 +2244,7 @@ async def _shutdown(s: Services) -> None:
 
     if s.api_gateway:
         s.api_gateway.stop()
+        await s.api_gateway.close()
         logger.info("APIGateway 종료")
 
     if s.ipc_server:
@@ -2297,6 +2298,8 @@ async def _close_db_on_exit(s: Services) -> None:
         await s.fill_outbox_publisher.stop()
     if s.bot_manager:
         await s.bot_manager.close_hooks()
+    if s.api_gateway:
+        await s.api_gateway.close()
     await _stop_retention_cleanups(s)
     try:
         await s.db.close()
