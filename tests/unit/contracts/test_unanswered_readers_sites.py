@@ -1,7 +1,7 @@
 """접수 여부를 모르는 주문이 막는지를 한 함수로 묻는다 (#3945, 스펙 18 4.8절).
 
-- 대사와 매수의 관문(``doubts``), 미복구 매수 가드, 메우기, 자금이 부르는 함수는
-  하나이고, 부르는 자리와 넘기는 때는 닫힌 목록이다.
+- 대사와 매수의 관문(``doubts``), 미복구 매수 가드, 메우기, 자금, 봇의 정지가
+  부르는 함수는 하나이고, 부르는 자리와 넘기는 때는 닫힌 목록이다.
 - 그 함수의 재료(``sending``, ``unknown``, ``left``)를 직접 읽는 자리도 닫힌 목록이다.
 - ``FillDoubt`` 의 값마다 네 읽는 쪽의 답이 스펙의 표에 있다.
 """
@@ -27,6 +27,7 @@ STORE, TRACKER = "trade/order_submissions.py", "trade/order_tracker.py"
 ENGINE, POLLER = "rule/engine.py", "broker/fill_scheduler.py"
 ENDS = "broker/unanswered_orders.py"
 MONEY = "treasury/treasury.py"
+EXECUTOR = "bot/executor.py"
 SPEC = "docs/specs/broker-adapter/18-fill-recovery.md"
 ASKED: dict[_Site, str] = {
     (TRACKER, "OrderTracker.doubts"): "account_id, stages",
@@ -35,6 +36,10 @@ ASKED: dict[_Site, str] = {
     ),
     (POLLER, "FillReconcileScheduler._unanswered_buys"): "self._account_id, Stage",
     (TRACKER, "OrderTracker.may_live"): "account_id, Stage",
+    (
+        EXECUTOR,
+        "BotEffects._orders_now",
+    ): "bot.config.account_id, (SubmitStage.UNKNOWN,)",
 }
 "그 함수를 부르는 자리와 넘기는 것."
 DOUBTS: dict[_Site, str] = {
@@ -89,7 +94,7 @@ def material(sources: _Sources) -> set[tuple[_Site, str]]:
     }
 
 
-def test_the_five_readers_ask_one_function() -> None:
+def test_the_six_readers_ask_one_function() -> None:
     sources = _sources()
     assert given(sources, "unanswered") == ASKED
     assert given(sources, "doubts") == DOUBTS

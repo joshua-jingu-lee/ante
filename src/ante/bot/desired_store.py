@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -34,7 +35,7 @@ ON CONFLICT(bot_id) DO UPDATE SET
     updated_at = excluded.updated_at
 """
 
-_LAST = "|"
+_LAST, _SENT = "|", ","
 
 JOINED_FROM_BOTS = (
     "d.desired AS desired, d.reason AS desired_reason, d.ran AS desired_ran"
@@ -63,9 +64,9 @@ class DesiredRow:
     updated_at: str
 
 
-def stamp(at: datetime, last: str = "") -> str:
-    """정지의 때와 그때까지 추적에 적힌 마지막 주문의 글."""
-    return f"{at.isoformat()}{_LAST}{last}"
+def stamp(at: datetime, last: str = "", sent: Collection[str] = ()) -> str:
+    """정지의 때와 그때 보낸 주문의 ID(``StopMark.sent``)와 추적의 마지막 주문의 글."""
+    return f"{_SENT.join([at.isoformat(), *sorted(sent)])}{_LAST}{last}"
 
 
 def last_order(row: DesiredRow | None) -> str:
@@ -73,13 +74,24 @@ def last_order(row: DesiredRow | None) -> str:
     return "" if row is None else row.updated_at.partition(_LAST)[2]
 
 
+def sent_orders(row: DesiredRow | None) -> frozenset[str]:
+    """그 행의 정지의 때에 보낸 주문의 ID. 적히지 않았으면(옛 꼴) 없다."""
+    head, bar, _ = ("" if row is None else row.updated_at).partition(_LAST)
+    return frozenset(head.split(_SENT)[1:] if bar else ())
+
+
 @dataclass(frozen=True, slots=True)
 class StopMark:
-    """정지가 취소하기로 한 주문의 ID. ``at`` 은 어느 정지인지를 가르는 글이다."""
+    """정지가 취소하기로 한 주문의 ID. ``at`` 은 어느 정지인지를 가르는 글이다.
+
+    ``sent`` 는 그 가운데 그때 보내는 중이거나 접수 여부를 모르던 주문이다. 추적에
+    ``last`` 의 뒤에 적혀도 정지까지의 주문으로 센다.
+    """
 
     at: str = ""
     orders: frozenset[str] = field(default=frozenset(), compare=False)
     last: str = ""
+    sent: frozenset[str] = field(default=frozenset(), compare=False)
 
 
 class DesiredStore:
