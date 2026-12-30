@@ -241,7 +241,7 @@
 
 ### 「취소로 끝났다」
 
-정의는 하나이고 함수도 하나다(`src/ante/broker/kis_overseas_end.py`의 `cancel_ended`). 이 정의로 주문을 끝내는 자리는 아직 없다.
+정의는 하나이고 함수도 하나다(`src/ante/broker/kis_overseas_end.py`의 `cancel_ended`). 이 정의로 주문을 끝내는 자리는 게이트웨이의 [취소의 확인](../api-gateway/api-gateway.md#이벤트-연동) 하나이고, 그 확인에 닿는 오류(`CancelUnconfirmedError`)를 올리는 어댑터는 아직 없다.
 
 | 이름 | 조건 |
 |---|---|
