@@ -193,6 +193,7 @@ async def test_another_account_or_symbol_is_not_stopped(at: World, other: str) -
     await _ours(at)
     if other == "계좌":
         order_id = await sending(at, account="acc-2")
+        assert await readers(at) == NOTHING, "보내는 중일 때도 같다"
         await at.desk.tracker.submissions.close(order_id, alive=True, number=None)
         assert at.desk.tracker.doubts("acc-2") != []
         assert await readers(at) == NOTHING

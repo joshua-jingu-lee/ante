@@ -140,7 +140,8 @@ async def test_the_books_of_that_symbol_rest_until_the_order_ends(
 
 
 async def test_what_is_not_a_buy_is_as_before(tmp_path: Path) -> None:
-    """매도, 취소, 정정, 정지가 증권사로 보낸 것과 차례, 전략의 통보, 예약이 같다."""
+    """같은 수량의 매도와 취소, 정정, 정지가 증권사로 보낸 것과 차례, 전략의 통보,
+    예약이 같다. 장부의 수량으로 내는 매도는 ``test_unanswered_stale_books.py`` 다."""
     before = json.loads(BEFORE.read_text(encoding="utf-8"))
     now = await table(tmp_path, [*ACTS])
     assert now == {act: before[act] for act in ACTS}
