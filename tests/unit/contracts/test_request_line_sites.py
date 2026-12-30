@@ -25,7 +25,7 @@ MARKED = {
     (GATEWAY, "APIGateway._prepare_submit"): ("order_place()", ACQUIRE),
     (GATEWAY, "APIGateway.cancel_order"): ("order_place()", ACQUIRE),
     (GATEWAY, "APIGateway._on_order_modify"): ("order_place()", ACQUIRE),
-    (KIS, "KISBaseAdapter._request_with_cont"): (
+    (KIS, "KISBaseAdapter._before_sending"): (
         "order_place(tr_id in _ORDER_TR_IDS)",
         "await self._rate_limit_wait()",
     ),

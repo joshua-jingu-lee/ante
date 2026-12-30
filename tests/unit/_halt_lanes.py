@@ -189,7 +189,7 @@ class _Cell:
         self.retried: set[str] = set()
 
     async def arrange(
-        self, breaker: float | str | None, back: float, by_orders: bool
+        self, breaker: float | str | None, back: float, by_orders: bool = False
     ) -> None:
         desk, orders = self.desk, self.orders
         self.bots, self.scripts = await _bots(desk, 1 + max(bot for *_, bot in orders))
