@@ -58,50 +58,40 @@ async def untracked_reservations(
 ) -> dict[str, list[dict[str, Any]]]:
     """그 계좌의 추적 기록이 없는 예약. 봇마다 낸 차례다. DB만 읽는다.
 
-    제출 기록을 추적 기록보다 먼저 읽어, 그 사이에 추적된 주문을 싣지 않는다. 서버가
+    문장 하나로 읽어, 그 사이에 추적되거나 풀린 주문이 거짓 줄이 되지 않는다. 서버가
     아직 만들지 않은 표는 빈 것으로 본다.
     """
-    rows = await db.fetch_all(
-        """SELECT bot_id, order_id, remaining FROM treasury_reservations
-            WHERE account_id = ? ORDER BY order_id""",
-        (account_id,),
-    )
-    if not rows:
-        return {}
     tables = await db.fetch_all("SELECT name FROM sqlite_master WHERE type = 'table'")
-    made, orders = (
-        {t["name"] for t in tables},
-        json.dumps([r["order_id"] for r in rows]),
-    )
-    sent = tracked = []
+    made = {table["name"] for table in tables}
     if "order_submissions" in made:
-        sent = await db.fetch_all(
-            """SELECT order_id, symbol, submitted_at, absent_at FROM order_submissions
-                WHERE order_id IN (SELECT value FROM json_each(?))""",
-            (orders,),
+        rows = await db.fetch_all(
+            """SELECT r.bot_id, r.order_id, s.symbol, r.remaining AS amount,
+                      s.submitted_at,
+                      CASE WHEN s.order_id IS NULL THEN 'unrecorded'
+                           WHEN s.absent_at IS NULL THEN 'unanswered'
+                           ELSE 'ended' END AS state
+                 FROM treasury_reservations r
+                 LEFT JOIN order_submissions s ON s.order_id = r.order_id
+                WHERE r.account_id = ?
+                  AND NOT EXISTS (SELECT 1 FROM order_tracker t
+                                   WHERE t.order_id = r.order_id)
+                ORDER BY s.submitted_at, r.order_id""",
+            (account_id,),
         )
-    if "order_tracker" in made:
-        tracked = await db.fetch_all(
-            """SELECT order_id FROM order_tracker
-                WHERE order_id IN (SELECT value FROM json_each(?))""",
-            (orders,),
+    else:
+        rows = await db.fetch_all(
+            """SELECT bot_id, order_id, NULL AS symbol, remaining AS amount,
+                      NULL AS submitted_at, 'unrecorded' AS state
+                 FROM treasury_reservations WHERE account_id = ? ORDER BY order_id""",
+            (account_id,),
         )
-    of, known = {s["order_id"]: s for s in sent}, {t["order_id"] for t in tracked}
+        if rows and "order_tracker" in made:
+            tracked = await db.fetch_all("SELECT order_id FROM order_tracker")
+            known = {record["order_id"] for record in tracked}
+            rows = [row for row in rows if row["order_id"] not in known]
     found: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
-        if (order_id := row["order_id"]) not in known:
-            record = of.get(order_id)
-            state = "ended" if record and record["absent_at"] else "unanswered"
-            line = {
-                "order_id": order_id,
-                "symbol": record and record["symbol"],
-                "amount": row["remaining"],
-                "submitted_at": record and record["submitted_at"],
-                "state": state if record else "unrecorded",
-            }
-            found.setdefault(row["bot_id"], []).append(line)
-    for lines in found.values():
-        lines.sort(key=lambda line: line["submitted_at"] or "")
+        found.setdefault(row.pop("bot_id"), []).append(row)
     return found
 
 

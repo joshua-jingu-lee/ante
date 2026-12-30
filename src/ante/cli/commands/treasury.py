@@ -287,8 +287,10 @@ def budgets(ctx: click.Context, account_id: str | None) -> CommandResult:
                     data = asdict(budget)
                     if hasattr(budget.last_updated, "isoformat"):
                         data["last_updated"] = budget.last_updated.isoformat()
-                    if budget.bot_id in held:
-                        data["untracked_reservations"] = held[budget.bot_id]
+                    mine = treasury_obj.get_reservations(budget.bot_id)
+                    lines = held.get(budget.bot_id, [])
+                    if lines := [line for line in lines if line["order_id"] in mine]:
+                        data["untracked_reservations"] = lines
                     items.append(data)
             return {"budgets": items}
 
@@ -301,15 +303,15 @@ def budgets(ctx: click.Context, account_id: str | None) -> CommandResult:
     result = _run(_run_budgets())
 
     columns = ["account_id", "bot_id", "allocated", "available", "reserved"]
-    lines = [
-        f"추적 기록 없는 예약: {item['account_id']} | {item['bot_id']} | "
-        + " | ".join(str("-" if value is None else value) for value in held.values())
+    text = table_lines(result["budgets"], columns)
+    held = [
+        {"account_id": item["account_id"], "bot_id": item["bot_id"], **line}
         for item in result["budgets"]
-        for held in item.get("untracked_reservations", [])
+        for line in item.get("untracked_reservations", [])
     ]
-    return CommandResult(
-        data=result, text=(*table_lines(result["budgets"], columns), *lines)
-    )
+    if held:
+        text += ["", "추적 기록 없는 예약", *table_lines(held, [*held[0]])]
+    return CommandResult(data=result, text=tuple(text))
 
 
 @treasury.command("set-balance")

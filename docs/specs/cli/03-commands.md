@@ -451,8 +451,9 @@ ante --format json treasury snapshot --date <날짜> --account <account_id>     
 `ACCOUNT_NOT_FOUND`로 먼저 거부된다. 오늘이 필요 없는 구간은 DB를 열기 전에 검사한다.
 
 `treasury budgets`의 봇의 항목에는 추적 기록이 없는 예약이 있을 때만 `untracked_reservations`가 더해진다. 주문마다
-`order_id`, `symbol`, `amount`(남은 예약), `submitted_at`(낸 때), `state`다. text는 표의 아래에 주문마다 한 줄이고
-금액은 표처럼 단위가 없다. 서버가 실행 중이어도 DB에서 읽으며, IPC의 응답에는 이 칸이 없다.
+`order_id`, `symbol`, `amount`(남은 예약), `submitted_at`(낸 때), `state`다. text는 아래에 둘째 표로 주문마다 한 줄을 더하고
+금액은 단위가 없다. 서버가 실행 중이어도 DB에서 읽으며, IPC의 응답에는 이 칸이 없다. 예산과 예약을 읽는 사이에 바뀌면
+그 한 번의 답은 `reserved`와 줄의 합이 어긋날 수 있다.
 
 | `state` | 뜻 |
 |---|---|

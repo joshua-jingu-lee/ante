@@ -102,23 +102,20 @@ def _listed(texts: dict[str, str]) -> dict[str, Rows]:
     items = json.loads(texts["json | 모두"])["data"]["budgets"]
     assert all(item[KEY] for item in items if KEY in item)
     found = {item["bot_id"]: item[KEY] for item in items if KEY in item}
-    lines = [
-        " | ".join(
-            (
-                f"추적 기록 없는 예약: {ACCOUNT}",
-                bot,
-                row["order_id"],
-                row["symbol"] or "-",
-                str(row["amount"]),
-                row["submitted_at"] or "-",
-                row["state"],
-            )
-        )
+    text = texts["text | 모두"].splitlines()[2 + len(items) :]
+    if not found:
+        assert text == []
+        return found
+    blank, title, head, _, *lines = text
+    assert (blank, title) == ("", "추적 기록 없는 예약")
+    names = ["account_id", "bot_id", "order_id", "symbol", "amount"]
+    names += ["submitted_at", "state"]
+    assert [cell.strip() for cell in head.split(" | ")] == names
+    assert [[cell.strip() for cell in line.split(" | ")] for line in lines] == [
+        [ACCOUNT, bot, *(str(row[name]) for name in names[2:])]
         for bot, rows in found.items()
         for row in rows
     ]
-    text = texts["text | 모두"].splitlines()
-    assert text[2 + len(items) :] == lines
     return found
 
 

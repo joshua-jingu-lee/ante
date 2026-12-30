@@ -22,10 +22,13 @@ from ante.broker.unanswered_orders import TOLD_AT_ONCE, UnansweredOrders
 from ante.core import clock
 from ante.core.money import money
 from ante.core.notice_interval import NoticeInterval
+from ante.eventbus.bus import EventBus
 from ante.eventbus.events import NotificationEvent
+from ante.notification.service import NotificationService
 from ante.trade.order_submissions import OrderSubmissions, Submission
 from ante.treasury.manager import TreasuryManager
 from tests.conftest import ManualClock
+from tests.unit._async_test_utils import until
 from tests.unit._reservation_table import UNTRACKED, buy
 from tests.unit._stop_limit_rig import (
     ACCOUNT,
@@ -154,6 +157,34 @@ async def test_an_order_whose_notice_failed_is_told_in_the_next_poll(
         assert 0 < len(first) < len(orders)
         await line.poll()
         assert first + line.carried() == Counter(o.order_id for o in orders)
+
+
+async def test_the_orders_of_a_lost_notice_are_silent_until_the_next_interval() -> None:
+    """대가: 텔레그램에 닿지 못한 알림의 주문은 함께 다음 간격까지 조용하다."""
+    manual = ManualClock(TEN)
+    with clock.use_clock(manual):
+        line, bus = Line([_order(i) for i in range(3)]), EventBus()
+        sent: list[str] = []
+
+        async def send_rich(*, body: str, **_: Any) -> bool:
+            sent.append(body)
+            return len(sent) > 1
+
+        adapter: Any = SimpleNamespace(send_rich=send_rich)
+        service = NotificationService(adapter, bus)
+        service.subscribe()
+        line.orders._send = bus.publish
+        try:
+            for passed, count in ((0.0, 1), (6 * HOUR - 1, 1), (1.0, 2)):
+                manual.advance(passed)
+                await line.orders.look()
+                await until(lambda want=count: len(sent) >= want, "전송")
+                assert service._drain_task is not None
+                await within(service._drain_task)
+                assert len(sent) == count, passed
+        finally:
+            await service.stop()
+        assert all(text.count("주문번호") == 3 for text in sent)
 
 
 @pytest.mark.parametrize(
