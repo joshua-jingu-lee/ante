@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable, Collection, Coroutine
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from enum import StrEnum
+from math import inf
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ante.account.errors import AccountNotFoundError
@@ -380,6 +381,13 @@ class Rested:
         return unnamed or order_id in self.order_ids
 
 
+class Began(NamedTuple):
+    """대사 하나가 보유를 묻는 때. 그때 있던 표지와, 그때까지 장부에 든 일의 차례다."""
+
+    marks: Collection[Rested] = ()
+    nth: float = inf
+
+
 class Doubt(NamedTuple):
     """까닭 하나와 그 주문, 보류, 대사가 쉴 종목. 주문이 없으면 주인을 모른다."""
 
@@ -428,7 +436,8 @@ class OrderTracker:
         self._history_seen: set[str] = set()
         self._unread: set[str] = set()
         self._rested: dict[str, dict[str, Rested]] = {}
-        self._filled: dict[str, set[str]] = {}
+        self._nth = 0
+        self._filled: dict[tuple[str, str], int] = {}
         self._read_at: dict[str, tuple[float, float]] = {}
         self._nameless: dict[str, dict[str, frozenset[str]]] = {}
         self._list_cut: set[str] = set()
@@ -1344,6 +1353,7 @@ class OrderTracker:
         symbol: str,
         reason: str,
         held: Provisional | None = None,
+        nth: float = inf,
     ) -> None:
         """대사가 그 종목을 미뤘다. 다시 판정할 때까지 매수의 관문이 열리지 않는다.
 
@@ -1353,9 +1363,10 @@ class OrderTracker:
         orders = frozenset(
             r.order_id for r in found if r is not None and not isinstance(r, Rested)
         )
-        made = Rested(bot_id, symbol, reason, orders, bool(found) and None not in found)
+        named = bool(found) and None not in found and account_id not in self._unread
+        made = Rested(bot_id, symbol, reason, orders, named)
         before = self.rested(account_id, bot_id, symbol)
-        fresh = self.renew(account_id, made, held)
+        fresh = self.renew(account_id, made, held, nth)
         if before and before.held and (held is before.held or not fresh):
             made = replace(before, reason=reason)
         self._rested.setdefault(account_id, {})[symbol] = made
@@ -1365,9 +1376,11 @@ class OrderTracker:
         mark = self._rested.get(account_id, {}).get(symbol)
         return mark if mark is not None and mark.bot_id == bot_id else None
 
-    def renew(self, account_id: str, mark: Rested, held: Provisional | None) -> bool:
-        """잠정 보유를 새로 적는다. 보유를 물은 뒤 체결이 들었으면 거짓이다."""
-        if sent_symbol(mark.symbol) in self._filled.get(account_id, ()):
+    def renew(
+        self, account_id: str, mark: Rested, held: Provisional | None, nth: float
+    ) -> bool:
+        """잠정 보유를 새로 적는다. ``nth`` 에 물은 뒤 체결이 들었으면 거짓이다."""
+        if self._filled.get((account_id, sent_symbol(mark.symbol)), 0) > nth:
             return False
         mark.held = held
         return True
@@ -1375,16 +1388,19 @@ class OrderTracker:
     def mirror_rested(self, trade: TradeRecord) -> None:
         """**post-commit 전용** 장부에 든 체결을 잠정 보유로 옮긴다."""
         account_id, symbol = trade.account_id, trade.symbol
-        self._filled.setdefault(account_id, set()).add(sent_symbol(symbol))
+        self._nth += 1
+        self._filled[account_id, sent_symbol(symbol)] = self._nth
         mark = self.rested(account_id, trade.bot_id, symbol)
         if mark is not None and mark.held is not None:
             caused = mark.caused_by(str(trade.order_id))
             mark.held.move(trade.side, trade.quantity, trade.price, caused=caused)
 
-    def rests(self, account_id: str, *, asking: bool = False) -> list[Rested]:
-        """그 계좌의 대사가 미룬 종목. ``asking`` 이면 이제 증권사에 보유를 묻는다."""
-        if asking:
-            self._filled[account_id] = set()
+    def asks(self, account_id: str) -> Began:
+        """이제 대사가 증권사에 보유를 묻는다."""
+        return Began(self.rests(account_id), self._nth)
+
+    def rests(self, account_id: str) -> list[Rested]:
+        """그 계좌의 대사가 미룬 종목."""
         return [*self._rested.get(account_id, {}).values()]
 
     def rejudged(

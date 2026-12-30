@@ -137,8 +137,7 @@ class PositionHistory:
     async def on_trade(self, record: TradeRecord, *, cost: float | None = None) -> None:
         """체결 기록을 반영하여 포지션 상태 갱신.
 
-        ``cost`` 는 대사가 미룬 종목의 평단이다. 매도의 손익을 그것과 체결의 수량
-        그대로 셈한다.
+        ``cost`` (잠정 평단)가 있으면 장부의 것과 높은 쪽으로 체결의 전부를 셈한다.
         """
         if record.status != TradeStatus.FILLED:
             return
@@ -193,7 +192,7 @@ class PositionHistory:
                     effective_qty,
                 )
 
-            paid = position["avg_entry_price"] if cost is None else cost
+            paid = max(position["avg_entry_price"], cost or 0.0)
             pnl = (record.price - paid) * effective_qty
             pnl -= record.commission
             new_quantity = held_qty - record.quantity

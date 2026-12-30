@@ -8,7 +8,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from ante.core.fill_report import sent_symbol
-from ante.trade.order_tracker import Provisional
+from ante.trade.order_tracker import Began, Provisional
 
 if TYPE_CHECKING:
     from ante.account.service import AccountService
@@ -98,7 +98,7 @@ class PositionReconciler:
         dry_run: bool = False,
         rest_stopped: bool = False,
         received_only: bool = False,
-        began: Collection[Rested] = (),
+        began: Began = Began(),
     ) -> list[dict[str, Any]]:
         """포지션을 대조해 보정. 실제로 적용한 보정만 반환(감지만·dry-run·건너뜀 제외).
 
@@ -108,7 +108,7 @@ class PositionReconciler:
                 미복구 체결을 그렇게 오분류하지 않으려는 것이고, 다른 분류는 그대로다.
             rest_stopped: 멈춘 봇의 대사다. ``dry_run`` 이어도 까닭의 표지는 세운다.
             received_only: 끝까지 오지 않은 보유다. 받은 행에 있는 종목만 견준다.
-            began: 보유를 묻기 앞의 :meth:`rests`. 이 회는 여기 있는 표지만 내린다.
+            began: 보유를 묻기 앞의 :meth:`asks`. 이 회는 여기 있는 표지만 내린다.
         """
         from ante.account.scoping import require_account_id
         from ante.eventbus.events import (
@@ -146,11 +146,11 @@ class PositionReconciler:
         known = tracker.known_doubt if tracker is not None else lambda *_: None
         rest = tracker.rest if tracker is not None else lambda *_: None
         stay: set[str] = set()
-        renewed = began if rest_stopped or not dry_run else ()
+        renewed = began.marks if rest_stopped or not dry_run else ()
 
         def renew(mark: Rested | None, held: Provisional | None) -> None:
             if tracker is not None and mark is not None and mark in renewed:
-                tracker.renew(account_id, mark, held)
+                tracker.renew(account_id, mark, held, began.nth)
 
         compared = _compared(
             internal_map, broker_positions, received_only=received_only
@@ -226,7 +226,7 @@ class PositionReconciler:
                 stay.add(sent_symbol(symbol))
                 renew(mark, held)
             elif unsure or delayed:
-                rest(account_id, bot_id, symbol, reason, held)
+                rest(account_id, bot_id, symbol, reason, held, began.nth)
 
             if delayed:
                 logger.warning(
@@ -315,21 +315,21 @@ class PositionReconciler:
                 corrections.append(correction)
             else:
                 why = known(account_id, symbol) or reason
-                rest(account_id, bot_id, symbol, why, held)
+                rest(account_id, bot_id, symbol, why, held, began.nth)
                 logger.warning("그 사이에 안 까닭으로 보정하지 않음: %s", symbol)
 
         if tracker is not None:
             if received_only:
                 seen = {sent_symbol(symbol) for symbol in compared}
-                stay |= {sent_symbol(mark.symbol) for mark in began} - seen
-            for mark in began:
+                stay |= {sent_symbol(mark.symbol) for mark in began.marks} - seen
+            for mark in began.marks:
                 same = internal_map.get(mark.symbol, {}).get("quantity") == (
                     broker_map.get(mark.symbol, {}).get("quantity")
                 )
                 if same and await tracker.fill_doubt(account_id, mark.symbol):
                     stay.add(sent_symbol(mark.symbol))
                     renew(mark, None)
-            tracker.rejudged(account_id, began, stay)
+            tracker.rejudged(account_id, began.marks, stay)
         if corrections:
             logger.info(
                 "포지션 보정 완료 [%s]: %d건",
@@ -409,7 +409,7 @@ class PositionReconciler:
         *,
         account_id: str,
         received_only: bool = False,
-        began: Collection[Rested] = (),
+        began: Began = Began(),
     ) -> list[dict[str, Any]]:
         """계좌 단위 불일치 **detect-only** — 탐지 + account-scoped 알림.
 
@@ -459,7 +459,7 @@ class PositionReconciler:
             )
 
         if tracker is not None and not received_only:
-            tracker.rejudged(account_id, began, set())
+            tracker.rejudged(account_id, began.marks, set())
         if mismatches:
             logger.info(
                 "계좌 단위 대사 완료 [%s]: 불일치 %d건 (detect-only)",
@@ -469,9 +469,14 @@ class PositionReconciler:
         return mismatches
 
     def rests(self, account_id: str) -> list[Rested]:
-        """지금 미룬 종목의 표지. 대사를 부르는 쪽이 보유를 묻기 앞에 떠서 넘긴다."""
+        """지금 미룬 종목의 표지. 증권사에 묻는 때가 아니다."""
         tracker = self._order_tracker
-        return tracker.rests(account_id, asking=True) if tracker is not None else []
+        return tracker.rests(account_id) if tracker is not None else []
+
+    def asks(self, account_id: str) -> Began:
+        """대사를 부르는 쪽이 보유를 묻기 앞에 떠서 넘긴다."""
+        tracker = self._order_tracker
+        return tracker.asks(account_id) if tracker is not None else Began()
 
     def only_rested(self, account_id: str) -> float | None:
         """까닭이 모두 끝나 이 대사가 미룬 종목만 남았으면 마지막 읽은 폴의 시작."""
