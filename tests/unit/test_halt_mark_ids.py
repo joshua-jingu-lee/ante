@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
@@ -109,29 +110,45 @@ async def test_a_submit_the_stop_itself_cut_is_owed_after_a_restart(
     assert await again.status(cut.order_id) == "cancelled"
 
 
-async def test_the_ids_stay_through_another_stop_of_the_same_rest(
+async def test_the_ids_stay_through_a_stop_that_comes_during_the_cleanup(
     hands: Hands,
 ) -> None:
-    """쉬는 봇을 다시 멈추면 때만 새로 적는다. 재기동의 앞에도 뒤에도 같다."""
+    """정리 중에 이어 온 재개와 정지가 때를 새로 적어도 ID는 남는다."""
     desk = await hands.boot()
-    order_id = await submitted(desk, ENDED, UNKNOWN)
+    manager: Any = desk.manager
+    gateway: Any = desk.gateway
+    await desk.give(_sell())
+    with parking(desk, Parked(ENDED, UNKNOWN)):
+        sending, order_id = await ask(desk)
+        await within(sending)
     number = last_number(desk)
-    for _ in range(2):
+    cancel, entered, go = gateway.cancel_order, asyncio.Event(), asyncio.Event()
+
+    async def held(*args: Any, **more: Any) -> Any:
+        entered.set()
+        await go.wait()
+        return await cancel(*args, **more)
+
+    gateway.cancel_order = held
+    work = [asyncio.ensure_future(manager.stop_bot(BOT))]
+    try:
+        await within(entered.wait())
         first = mark(desk).at
         hands.clock.advance(1)
-        await within(desk.manager.stop_bot(BOT))  # type: ignore[union-attr]
-        await _saved_as(desk, order_id)
-        desk = await relisted(hands)
-        assert mark(desk).at >= first
-        assert mark(desk).sent == {order_id}
-    await adopt(desk, order_id, number)
-    await rounds(desk, hands, 2)
-    assert await desk.status(order_id) == "cancelled"
-
-
-async def _saved_as(desk: Desk, order_id: str) -> None:
-    saved = await desk.manager._desired.load(BOT)  # type: ignore[union-attr]
-    assert sent_orders(saved) == {order_id}
+        work.append(asyncio.ensure_future(manager.start_bot(BOT)))
+        await asyncio.sleep(0)
+        work.append(asyncio.ensure_future(manager.stop_bot(BOT)))
+        await asyncio.sleep(0)
+    finally:
+        go.set()
+        await within(asyncio.gather(*work, return_exceptions=True))
+    assert mark(desk).at != first
+    saved = await manager._desired.load(BOT)
+    assert sent_orders(saved) == mark(desk).sent == {order_id}
+    again = await relisted(hands)
+    await adopt(again, order_id, number)
+    await rounds(again, hands, 2)
+    assert await again.status(order_id) == "cancelled"
 
 
 async def test_an_unlisted_bot_reads_the_ids_from_its_row(hands: Hands) -> None:
