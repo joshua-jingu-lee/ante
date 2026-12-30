@@ -178,18 +178,18 @@ def test_the_record_begins_and_ends_in_one_place() -> None:
 
 ENDS = {
     ("src/ante/broker/unanswered_orders.py", "UnansweredOrders.look"),
-    ("src/ante/broker/unanswered_orders.py", "UnansweredOrders.settle"),
+    ("src/ante/broker/unanswered_orders.py", "UnansweredOrders._drop"),
 }
-"끝을 적는 자리: 환수한 봇, 그 날의 목록의 답."
+"끝을 적는 자리: 환수한 봇, 그 날의 목록의 답(``settle`` 이 부른다)."
 WRITES_LEFT = [
     ("OrderSubmissions.__init__", "self._left"),
     ("OrderSubmissions.initialize", "self._left"),
     ("OrderSubmissions.tracked", "self._left.pop(order_id, None)"),
-    ("OrderSubmissions._keep", "self._left[order_id]"),
+    ("OrderSubmissions.finish", "self._left[order_id]"),
     ("OrderSubmissions.end", "self._left[order_id]"),
     ("OrderSubmissions.end", "self._left.pop(order_id, None)"),
 ]
-"거울을 쓰는 자리."
+"""거울을 쓰는 자리. 새로 모르게 된 주문(``finish``)만 저장의 앞에 둔다."""
 _CHANGES = re.compile(r"\._left\.(pop|popitem|update|clear|setdefault|__\w+__)$")
 "거울을 고치는 메서드."
 
@@ -253,8 +253,32 @@ def test_the_mirror_is_written_in_these_places_after_the_commit() -> None:
     assert left_writes(sources) == WRITES_LEFT
     assert ends(sources) == ENDS
     assert absent_writers(sources) == {(SUBMISSIONS, "OrderSubmissions.end")}
-    for name in ("_keep", "end"):
-        assert commits_before(sources[SUBMISSIONS], f"OrderSubmissions.{name}")
+    assert commits_before(sources[SUBMISSIONS], "OrderSubmissions.end")
+
+
+FINISHES = [(_GATEWAY, "APIGateway._finish_sending")]
+"보내기를 마쳤다고 적는 자리. 저장소의 ``close`` 도 앞에서 부른다."
+
+
+def finished_before_told(source: str) -> bool:
+    """실패를 내기 앞과, 통보의 자금과 추적기의 뒤(전략의 앞)에 기다림 없이 적는다."""
+    fail = [ast.unparse(s) for s in _function(source, "APIGateway._fail_order").body]
+    mark = "self._finish_sending(submit)"
+    tell = next(i for i, text in enumerate(fail) if "ending.tell(failed)" in text)
+    told = ast.unparse(_function(source, "APIGateway._on_submit_told"))
+    helper = _function(source, "APIGateway._finish_sending")
+    return mark in fail[:tell] and mark in told and isinstance(helper, ast.FunctionDef)
+
+
+def test_a_submission_is_finished_before_its_end_is_told() -> None:
+    sources = _sources()
+    assert calls(sources, "finish") == FINISHES
+    assert finished_before_told(sources[_GATEWAY])
+    mark = "        self._finish_sending(submit)\n"
+    tell = "        if not await ending.tell(failed):\n            return\n"
+    late = _changed(_GATEWAY, mark + "        submit.told", "        submit.told")
+    moved = late[_GATEWAY].replace(tell, tell + mark)
+    assert not finished_before_told(moved)
 
 
 def test_the_nameless_fills_of_a_day_asked_apart_have_one_reader() -> None:

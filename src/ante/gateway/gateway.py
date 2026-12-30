@@ -253,6 +253,8 @@ def _outcome_unknown_message(event: OrderApprovedEvent, reason: str) -> str:
     ]
     if event.order_type == "stop_limit":
         lines.append("접수됐으면 장이 끝날 때까지 발동할 수 있습니다.")
+    if event.side == "buy":
+        lines.append("이 주문의 예약은 끝이 정해질 때까지 묶입니다.")
     lines.append(f"사유: {_code_span(reason)}")
     return "\n".join(lines)
 
@@ -386,7 +388,15 @@ class APIGateway:
     def _on_submit_told(self, event: object) -> None:
         """추적기와 자금이 그 이벤트를 처리한 뒤, 그것을 낸 호출을 장부에서 뺀다."""
         for submit in [s for s in self._submits if s.told is event]:
+            self._finish_sending(submit)
             self._submits.discard(submit)
+
+    def _finish_sending(self, submit: _Submit) -> None:
+        """보내기를 마친 주문을 통보가 전략에 닿기 앞에 모름이나 끝으로 옮긴다."""
+        if self._order_tracker is not None:
+            self._order_tracker.submissions.finish(
+                submit.order_id, alive=submit.alive, number=submit.number
+            )
 
     def pending_submits(self, bot_id: str) -> list[str]:
         """제출을 시작해 추적 기록이나 실패의 처리가 끝나지 않은 그 봇의 주문 ID.
@@ -898,6 +908,7 @@ class APIGateway:
             exchange=event.exchange,
         )
         submit = ending.work or _Submit(event.bot_id, event.order_id)
+        self._finish_sending(submit)
         submit.told = submit.told or failed
         if not await ending.tell(failed):
             return

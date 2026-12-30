@@ -278,6 +278,7 @@ class Treasury:
         self._released: set[str] = set()
         self._drifted: set[tuple[str, str]] = set()
         self._in_submission: list[str] = []
+        self._unsure: set[str] = set()
         self._sync_task: asyncio.Task[None] | None = None
         self._sync_interval_seconds: object = None
         self._synced_prices: dict[str, tuple[float, float]] = {}
@@ -301,6 +302,15 @@ class Treasury:
         """스키마 생성 + DB 복원 + EventBus 구독."""
         await self._ensure_schema()
         await self._load_from_db()
+        if (t := self._order_tracker) and (
+            left := t.submissions.left(self._account_id)
+        ):
+            rows = await self._db.fetch_all(
+                "SELECT order_id FROM trades, json_each(?) "
+                "WHERE order_id = value AND status = 'failed'",
+                (json.dumps([order.order_id for order in left]),),
+            )
+            self._unsure = {row["order_id"] for row in rows}
         self._subscribe_events()
         await self._release_expired_reservations()
         logger.info(
@@ -1662,7 +1672,16 @@ class Treasury:
         if not self._is_my_event(event):
             return
 
-        await self.release_reservation(event.bot_id, event.order_id)
+        if not self._may_live(event.order_id):
+            await self.release_reservation(event.bot_id, event.order_id)
+
+    def _may_live(self, order_id: str) -> bool:
+        """증권사에 살아 있을 수 있는지. 그러면 끝낸 뒤에 풀 예약으로 적어 둔다."""
+        tracker = self._order_tracker
+        if tracker is None or not tracker.may_live(self._account_id, order_id):
+            return False
+        self._unsure.add(order_id)
+        return True
 
     async def reclaim_bot_reservations(self, bot_id: str) -> None:
         """그 봇의 닫힌 주문의 예약을 회수한다. 정산을 기다리는 매수의 것은 둔다."""
@@ -1695,7 +1714,7 @@ class Treasury:
 
     async def _order_still_open(self, order_id: str) -> bool:
         """제출 중이거나 열렸거나 정산을 기다리거나 조회가 실패한 주문이면 참이다."""
-        if order_id in self._in_submission:
+        if order_id in self._in_submission or self._may_live(order_id):
             return True
         if self._order_tracker is None:
             return False
@@ -1713,7 +1732,7 @@ class Treasury:
             return True
 
     async def _release_expired_reservations(self) -> None:
-        """만료되거나 취소된 이 계좌의 주문의 예약을 회수한다. 정산을 기다리면 둔다."""
+        """만료나 취소되거나, 풀려다 미룬 뒤 끝낸 주문의 예약을 회수한다."""
         tracker = self._order_tracker
         if tracker is None:
             return
@@ -1724,8 +1743,9 @@ class Treasury:
             for order_id in list(self._reservations):
                 record = await tracker.get(order_id)
                 if (
-                    record is not None
-                    and record.status in _RECLAIMED_ORDER_STATUSES
+                    order_id in self._unsure and not self._may_live(order_id)
+                    if record is None
+                    else record.status in _RECLAIMED_ORDER_STATUSES
                     and record.account_id == self._account_id
                 ):
                     expired.append(order_id)

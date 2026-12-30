@@ -92,7 +92,7 @@ async def test_only_the_named_buys_differ_from_before(tmp_path: Path) -> None:
         whose = cell.split(" / ")[0]
         for was, new in zip(before[cell], seen, strict=True):
             when = new["when"]
-            assert new["reserved"] == was["reserved"], (cell, when)
+            assert new["reserved"] - was["reserved"] == (whose == MINE), (cell, when)
             answers = zip(ASKED, was["letters"], new["letters"], strict=True)
             for asked, old, got in answers:
                 question, rule = asked.rsplit(" ", 1)[0].split(" / ")
@@ -142,8 +142,11 @@ async def test_the_books_of_that_symbol_rest_until_the_order_ends(
 
 async def test_what_is_not_a_buy_is_as_before(tmp_path: Path) -> None:
     """같은 수량의 매도와 취소, 정정, 정지가 증권사로 보낸 것과 차례, 전략의 통보,
-    예약이 같다. 장부의 수량으로 내는 매도는 ``test_unanswered_stale_books.py`` 다."""
+    그 모르는 매수의 것을 뺀 예약이 같다. 장부의 수량으로 내는 매도는
+    ``test_unanswered_stale_books.py`` 다."""
     before = json.loads(BEFORE.read_text(encoding="utf-8"))
     now = await table(tmp_path, [*ACTS])
-    assert now == {act: before[act] for act in ACTS}
+    for act in ACTS:
+        *was, held = before[act]
+        assert now[act] == [*was, held + 1], act
     assert all(sent for sent, *_ in now.values())

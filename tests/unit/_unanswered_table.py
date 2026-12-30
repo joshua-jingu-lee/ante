@@ -252,6 +252,7 @@ async def table(folder: Path, cells: list[str]) -> dict[str, list[dict[str, Any]
         manual = Hands(folder / "clock").clock
         with clock.use_clock(manual):
             async with world(folder / f"{i}.db", manual) as at:
+                at.reclaims = False
                 found[cell] = await walked(at, cell)
     return found
 

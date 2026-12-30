@@ -78,6 +78,13 @@ def _without_reason(text: str) -> str:
     return re.sub(r"제출의 기록: .*", "", text)
 
 
+def _as_before(text: str) -> str:
+    """접수 여부를 모르는 매수의 묶인 예약을 풀린 것으로 바꾼 글(#3945의 PR 4)."""
+    if "제출의 기록: 남음" in text:
+        text = text.replace("예약: 10001.5", "예약: 0")
+    return text.replace(r"이 주문의 예약은 끝이 정해질 때까지 묶입니다.\n", "")
+
+
 def _without_notice(text: str) -> list[str]:
     """알림과 오류 코드를 뺀 것."""
     text = text.replace(" error_code='order_outcome_unknown'", "")
@@ -88,7 +95,7 @@ async def test_only_the_named_cells_differ_from_before(wired: Wired) -> None:
     """고치기 전과 다른 칸은 동작의 표의 6번과 8번뿐이다."""
     before, now = _before("new"), await cells(wired)
     assert now.keys() == before.keys()
-    changed = {cell for cell in now if now[cell] != before[cell]}
+    changed = {c for c, text in now.items() if _as_before(text) != before[c]}
     unsent, raised = _named(UNSENT | RESENT), _named({*RAISED, *UNBUILT})
     assert changed == unsent | raised
     for cell in unsent:
@@ -97,7 +104,9 @@ async def test_only_the_named_cells_differ_from_before(wired: Wired) -> None:
         assert "제출의 기록: 없음" in now[cell]
         assert "주문을 보내기 전에 실패했습니다: " in now[cell]
     for cell in raised:
-        assert _without_notice(now[cell]) == _without_notice(before[cell]), cell
+        bound = "예약: 10001.5" if "/buy/" in cell else "예약: 0"
+        was = before[cell].replace("예약: 0", bound)
+        assert _without_notice(now[cell]) == _without_notice(was), cell
         assert "제출의 기록: 남음" in now[cell]
         assert now[cell].count("NotificationEvent") == 1, cell
         assert f"title='{UNKNOWN}'" in now[cell]
@@ -122,7 +131,8 @@ async def test_the_code_says_unknown_when_the_row_is_left(wired: Wired) -> None:
     unknown = {c for c, text in now.items() if "'order_outcome_unknown'" in text}
     assert unknown == _where(now, "제출의 기록: 남음")
     assert unknown == {c for c, text in now.items() if f"title='{UNKNOWN}'" in text}
-    assert _where(now, "예약: 0") == now.keys() - {f"{kind}/buy/ok" for kind in KINDS}
+    held = {c for c in unknown if "/buy/" in c} | {f"{kind}/buy/ok" for kind in KINDS}
+    assert _where(now, "예약: 0") == now.keys() - held
 
 
 async def test_the_other_requests_fail_as_before(wired: Wired) -> None:

@@ -31,11 +31,11 @@
   ],
   "trace": [
    "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=10.0 price=0.0 order_type='market' error_message='주문 접수 여부 미상 — 다시 보내지 않음: 타임아웃 (10초 초과)' error_code='order_outcome_unknown' exchange='KRX'",
-   "NotificationEvent: level='error' title='주문 접수 여부 미상' message='계좌 `acc` · 봇 `bot-a` · 주문 `order-1`\\n매수 `005930` 10주\\n증권사 응답으로 접수 여부를 확인하지 못해 다시 보내지 않았습니다. 증권사의 미체결·당일 주문 내역에서 접수 여부를 확인하세요.\\n사유: `주문 접수 여부 미상 — 다시 보내지 않음: 타임아웃 (10초 초과)`' category='trade'",
+   "NotificationEvent: level='error' title='주문 접수 여부 미상' message='계좌 `acc` · 봇 `bot-a` · 주문 `order-1`\\n매수 `005930` 10주\\n증권사 응답으로 접수 여부를 확인하지 못해 다시 보내지 않았습니다. 증권사의 미체결·당일 주문 내역에서 접수 여부를 확인하세요.\\n이 주문의 예약은 끝이 정해질 때까지 묶입니다.\\n사유: `주문 접수 여부 미상 — 다시 보내지 않음: 타임아웃 (10초 초과)`' category='trade'",
    "전략: status='failed' symbol='005930' side='buy' reason='주문 접수 여부 미상 — 다시 보내지 않음: 타임아웃 (10초 초과)'",
    "증권사: 1",
    "추적: ",
-   "예약: 0",
+   "예약: 10001.5",
    "거래: ['failed']"
   ]
  },
@@ -249,11 +249,11 @@
   ],
   "trace": [
    "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=10.0 price=1000.0 order_type='limit' error_message='주문 접수 여부 미상 — 다시 보내지 않음: 타임아웃 (10초 초과)' error_code='order_outcome_unknown' exchange='KRX'",
-   "NotificationEvent: level='error' title='주문 접수 여부 미상' message='계좌 `acc` · 봇 `bot-a` · 주문 `order-1`\\n매수 `005930` 10주\\n증권사 응답으로 접수 여부를 확인하지 못해 다시 보내지 않았습니다. 증권사의 미체결·당일 주문 내역에서 접수 여부를 확인하세요.\\n사유: `주문 접수 여부 미상 — 다시 보내지 않음: 타임아웃 (10초 초과)`' category='trade'",
+   "NotificationEvent: level='error' title='주문 접수 여부 미상' message='계좌 `acc` · 봇 `bot-a` · 주문 `order-1`\\n매수 `005930` 10주\\n증권사 응답으로 접수 여부를 확인하지 못해 다시 보내지 않았습니다. 증권사의 미체결·당일 주문 내역에서 접수 여부를 확인하세요.\\n이 주문의 예약은 끝이 정해질 때까지 묶입니다.\\n사유: `주문 접수 여부 미상 — 다시 보내지 않음: 타임아웃 (10초 초과)`' category='trade'",
    "전략: status='failed' symbol='005930' side='buy' reason='주문 접수 여부 미상 — 다시 보내지 않음: 타임아웃 (10초 초과)'",
    "증권사: 1",
    "추적: ",
-   "예약: 0",
+   "예약: 10001.5",
    "거래: ['failed']"
   ]
  },
@@ -468,11 +468,11 @@
   ],
   "trace": [
    "OrderFailedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='buy' quantity=10.0 price=1000.0 order_type='stop_limit' error_message='주문 접수 여부 미상 — 다시 보내지 않음: 타임아웃 (10초 초과)' error_code='order_outcome_unknown' exchange='KRX'",
-   "NotificationEvent: level='error' title='주문 접수 여부 미상' message='계좌 `acc` · 봇 `bot-a` · 주문 `order-1`\\n매수 `005930` 10주\\n증권사 응답으로 접수 여부를 확인하지 못해 다시 보내지 않았습니다. 증권사의 미체결·당일 주문 내역에서 접수 여부를 확인하세요.\\n접수됐으면 장이 끝날 때까지 발동할 수 있습니다.\\n사유: `주문 접수 여부 미상 — 다시 보내지 않음: 타임아웃 (10초 초과)`' category='trade'",
+   "NotificationEvent: level='error' title='주문 접수 여부 미상' message='계좌 `acc` · 봇 `bot-a` · 주문 `order-1`\\n매수 `005930` 10주\\n증권사 응답으로 접수 여부를 확인하지 못해 다시 보내지 않았습니다. 증권사의 미체결·당일 주문 내역에서 접수 여부를 확인하세요.\\n접수됐으면 장이 끝날 때까지 발동할 수 있습니다.\\n이 주문의 예약은 끝이 정해질 때까지 묶입니다.\\n사유: `주문 접수 여부 미상 — 다시 보내지 않음: 타임아웃 (10초 초과)`' category='trade'",
    "전략: status='failed' symbol='005930' side='buy' reason='주문 접수 여부 미상 — 다시 보내지 않음: 타임아웃 (10초 초과)'",
    "증권사: 1",
    "추적: ",
-   "예약: 0",
+   "예약: 10001.5",
    "거래: ['failed']"
   ]
  },

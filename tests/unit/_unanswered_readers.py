@@ -107,6 +107,7 @@ async def opened(path: Path, manual: Any) -> AsyncIterator[World]:
     """보유가 있는 봇 하나와 예산만 있는 봇이 있는 실전 계좌."""
     with patch.object(rig, "LosingExchange", Ledger):
         async with world(path, manual) as at:
+            at.reclaims = False
             await at.desk.hold()
             await at.desk.treasury.allocate(OTHER_BOT, 1_000_000.0)
             at.desk.bus.subscribe(PositionMismatchEvent, at.seen.append, priority=0)  # type: ignore[arg-type]

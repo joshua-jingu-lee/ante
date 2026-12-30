@@ -290,10 +290,14 @@ def mark_shape(source: str) -> list[str]:
     return [ast.unparse(stmt) for stmt in (*mark.body[1:], asked.body[1])]
 
 
+_READ = (
+    "        if order_id in self._in_submission or self._may_live(order_id):\n"
+    "            return True\n"
+)
 EXPECTED_SHAPE = [
     "self._in_submission.append(order_id)",
     "try:\n    yield\nfinally:\n    self._in_submission.remove(order_id)",
-    "if order_id in self._in_submission:\n    return True",
+    "if order_id in self._in_submission or self._may_live(order_id):\n    return True",
 ]
 
 
@@ -480,9 +484,8 @@ def test_control_another_write_of_the_mark_is_caught() -> None:
             "        yield\n        self._in_submission.remove(order_id)\n",
         ),
         (
-            "        if order_id in self._in_submission:\n            return True\n",
-            "        await asyncio.sleep(0)\n"
-            "        if order_id in self._in_submission:\n            return True\n",
+            _READ,
+            "        await asyncio.sleep(0)\n" + _READ,
         ),
     ],
     ids=["no finally", "read after a wait"],

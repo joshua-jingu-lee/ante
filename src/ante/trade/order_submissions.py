@@ -76,7 +76,7 @@ class Submission:
 
 @dataclass(eq=False, slots=True)
 class _Sending:
-    """보내는 중인 제출. ``over`` 면 끝났고 행을 지우는 일만 남았다."""
+    """제출의 쓰기. ``over`` 면 보내기를 마쳤고 행을 지우거나 채우는 일만 남았다."""
 
     submission: Submission
     write: asyncio.Task[bool]
@@ -93,7 +93,7 @@ class OrderSubmissions:
     """제출 기록의 저장소. 이 표의 SQL은 이 파일에만 있다.
 
     보내는 중인 주문은 메모리로 가른다. 보내기를 마치고 남은 주문은 거울(``_left``)에
-    있다. 끝과 지움은 커밋의 뒤에만 옮기고, 새 주문은 저장이 실패해도 둔다. ``notices``
+    있다. 끝과 지움은 커밋의 뒤에만 옮기고, 새 주문은 저장의 앞에 둔다. ``notices``
     는 마지막으로 알린 때다.
     """
 
@@ -158,30 +158,35 @@ class OrderSubmissions:
         self._sending.pop(order_id, None)
         self._left.pop(order_id, None)
 
+    def finish(self, order_id: str, *, alive: bool, number: str | None) -> None:
+        """보내기를 마쳤다. 살아 있을 수 있으면 모름으로 옮긴다. 한 번만 한다."""
+        sending = self._sending.get(order_id)
+        if sending is None or sending.over:
+            return
+        sending.over = True
+        if alive:
+            self._left[order_id] = replace(sending.submission, broker_order_id=number)
+
     async def close(self, order_id: str, *, alive: bool, number: str | None) -> None:
         """보내기를 마친 제출을 끝낸다. 추적 기록이 생긴 주문이면 할 일이 없다.
 
         증권사에 있을 수 있으면(``alive``) 행을 남기고 받은 번호를 채우며, 적지 못한
         것은 한 번 더 적는다. 아니면 지운다. 지우지 못한 행은 다음 끝에서 다시 지운다.
         """
-        sending = self._sending.get(order_id)
-        if sending is not None and alive:
-            await self._keep(sending, number)
-        elif sending is not None:
-            sending.over = True
+        self.finish(order_id, alive=alive, number=number)
+        if order_id in self._left and order_id in self._sending:
+            await self._keep(self._sending[order_id], self._left[order_id])
         await self._sweep()
 
-    async def _keep(self, sending: _Sending, number: str | None) -> None:
-        """행과 거울을 남긴다. 더 적을 것이 있을 때만 저장한다."""
-        order_id = sending.submission.order_id
+    async def _keep(self, sending: _Sending, left: Submission) -> None:
+        """행을 남긴다. 더 적을 것이 있을 때만 저장한다."""
+        order_id = left.order_id
         await self._landed(order_id)
-        left = replace(sending.submission, broker_order_id=number)
-        if number is not None or not sending.written:
+        if left.broker_order_id is not None or not sending.written:
             await self._tried(
                 "증권사에 있을 수 있는 주문을 적지 못함", self._save(left), [order_id]
             )
-        if self._sending.pop(order_id, None) is not None:
-            self._left[order_id] = left
+        self._sending.pop(order_id, None)
 
     def told(self, order_id: str) -> None:
         """끝을 모르게 된 그 주문을 방금 알렸다. 폴의 알림의 간격을 여기부터 센다."""
@@ -190,7 +195,7 @@ class OrderSubmissions:
 
     async def _sweep(self) -> None:
         """끝난 주문의 행을 지운다. 실패하면 메모리에 남긴다."""
-        over = [order_id for order_id, s in self._sending.items() if s.over]
+        over = [i for i, s in self._sending.items() if s.over and i not in self._left]
         if not over:
             return
         for order_id in over:
@@ -256,9 +261,17 @@ class OrderSubmissions:
         self, account_id: str, stages: Collection[Stage]
     ) -> list[Submission]:
         """그 계좌의 그 때들의 주문. 장부에 빠진 체결이 있을 수 있는지를 모두 이것으로
-        묻는다(대사, 매수의 관문, 미복구 매수 가드, 메우기)."""
+        묻는다(대사, 매수의 관문, 미복구 매수 가드, 메우기, 자금)."""
         found = self.sending(account_id) if Stage.SENDING in stages else []
         return found + (self.unknown(account_id) if Stage.UNKNOWN in stages else [])
+
+    async def reserved(self, orders: Collection[str]) -> set[str]:
+        """그 주문 가운데 예약이 남은 것."""
+        rows = await self._db.fetch_all(
+            "SELECT value FROM treasury_reservations,json_each(?) WHERE order_id=value",
+            (json.dumps([*orders]),),
+        )
+        return {row["value"] for row in rows}
 
     def saw_nameless_apart(
         self, account_id: str, day: str, symbols: Collection[str], *, whole: bool
