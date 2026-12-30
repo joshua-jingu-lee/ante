@@ -232,7 +232,8 @@ class OrderSubmissions:
                 (json.dumps([*dropped]),),
             )
         for order_id in self._left.keys() & set(ended):
-            self._left[order_id] = replace(self._left[order_id], absent_at=at)
+            old = self._left[order_id]
+            self._left[order_id] = replace(old, absent_at=old.absent_at or at)
         for order_id in dropped:
             self._left.pop(order_id, None)
 

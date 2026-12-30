@@ -85,7 +85,7 @@ class Matches:
     notices: list[tuple[NoticeKind, list[Unanswered], list[SeenRow]]]
 
 
-def _terms(row: SeenRow) -> Terms:
+def row_terms(row: SeenRow) -> Terms:
     """행의 조건."""
     quantity, price = row.amount("quantity"), row.amount("order_price")
     stop = row.item.get("stop_price")
@@ -119,7 +119,7 @@ def _alike(others: Collection[Terms], terms: Terms) -> bool:
 
 def _claim(row: SeenRow, only: bool, order: Terms, touched: bool) -> bool | None:
     """행이 그 주문의 후보인지. 가를 수 없으면 ``None`` 이다."""
-    same = same_terms(_terms(row), order)
+    same = same_terms(row_terms(row), order)
     rejected, cancelled = row.item.get("rejected_quantity"), row.item.get("cancelled")
     refused = (rejected or 0) >= (row.amount("quantity") or inf)
     if same is False or (row.filled == 0 and (cancelled or refused)):
@@ -170,7 +170,7 @@ def match_submissions(
         doubtful += [
             row
             for row in picked
-            if any(same_terms(_terms(row), o) is not False for o in others)
+            if any(same_terms(row_terms(row), o) is not False for o in others)
         ]
         several = len(picked) > len(group) or len({o.bot_id for o in group}) > 1
         paid = [(row.filled or 0) * (row.amount("price") or 0) for row in picked]

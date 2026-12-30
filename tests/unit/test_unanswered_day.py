@@ -148,6 +148,36 @@ async def test_an_order_with_a_number_ends_with_an_error(
     assert "주문번호 모름" not in notice.message
 
 
+@pytest.mark.parametrize("order", ORDERS)
+async def test_a_lost_order_whose_number_belongs_to_another_ends_with_an_error(
+    at: World, order: str
+) -> None:
+    """응답을 잃은 주문이 앞 주문의 번호를 받고 체결됐다. 종목과 방향과 수량이 모두
+    같으면 앞 주문의 행과 가를 수 없다(알려진 한계)."""
+    await lose(at, *ORDERS[order], 10.0)
+    first = next(iter(at.exchange.orders))
+    at.exchange.extra = [{**at.exchange.row_of(at.number), "odno": first}]
+    at.exchange.hidden = {at.number}
+    await _next_day(at)
+    [notice] = told(at)
+    same = ORDERS[order][1] == "buy"
+    assert (notice.level, notice.title) == ("info" if same else "error", GONE)
+    if not same:
+        assert f"`{first}`" in notice.message
+        assert "다른 주문이 쓰는 번호" in notice.message
+
+
+async def test_a_row_without_a_date_keeps_the_day_open(at: World) -> None:
+    """받아들이는 대가: 날짜를 읽지 못한 행이 있는 날의 주문은 끝나지 않는다."""
+    await lose(at, *BUY, None)
+    at.exchange.extra = [_stray(at, odno="77", pdno=OTHER, ord_dt="")]
+    await _next_day(at, polls=3)
+    assert (said(at), left(at)) == ([], [(at.order_id, False)])
+    at.exchange.extra[0]["ord_dt"] = at.sent_on
+    await at.poll()
+    assert left(at) == [(at.order_id, True)]
+
+
 @pytest.mark.parametrize("late", [False, True])
 async def test_a_found_fill_is_told_as_it_is_and_not_booked(
     at: World, late: bool
@@ -503,7 +533,7 @@ async def test_the_numbers_of_a_day_are_read_in_one_query(at: World) -> None:
 
     db.fetch_all = counted
     await within(at.desk.poller._poll_and_apply())
-    assert sum("broker_order_id AS number" in sql for sql in asked) == 1
+    assert sum("CAST(ordered_qty AS INT) AS of" in sql for sql in asked) == 1
     assert len(asked) < 12
 
 
@@ -512,11 +542,11 @@ async def test_the_numbers_of_a_revised_order_are_known_on_their_own_day(
 ) -> None:
     tracker = at.desk.tracker
     [order_id] = await at.desk.give(replace(signal("limit"), symbol=OTHER))
-    assert await tracker.numbers_on(ACCOUNT, "20261229") == {"1", "2"}
+    assert set(await tracker.numbers_on(ACCOUNT, "20261229")) == {"1", "2"}
     at.hands.clock.advance(DAY)
     assert await tracker.begin_modify(order_id) is not None
     tracker.end_modify(order_id)
     assert await tracker.finish_modify(order_id, "0000000031")
-    assert await tracker.numbers_on(ACCOUNT, "20261229") == {"1", "2"}
-    assert await tracker.numbers_on(ACCOUNT, "20261230") == {"31"}
-    assert await tracker.numbers_on("other", "20261229") == set()
+    assert set(await tracker.numbers_on(ACCOUNT, "20261229")) == {"1", "2"}
+    assert set(await tracker.numbers_on(ACCOUNT, "20261230")) == {"31"}
+    assert await tracker.numbers_on("other", "20261229") == {}

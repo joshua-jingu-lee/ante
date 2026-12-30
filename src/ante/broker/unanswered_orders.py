@@ -13,6 +13,8 @@ from ante.broker.submission_match import (
     Terms,
     Unanswered,
     match_submissions,
+    row_terms,
+    same_terms,
 )
 from ante.broker.unfinished_lists import NAMELESS_FILLS, logged
 from ante.broker.unfit_fills import _nowhere, _shown
@@ -49,11 +51,9 @@ def _original(row: SeenRow) -> str:
 
 def _asked(order: Submission) -> Unanswered:
     """짝의 함수에 넘기는 꼴."""
-    prices = (order.price, order.stop_price)
     sent = (order.submitted_date, order.symbol, order.side, order.quantity)
-    return Unanswered(
-        order.order_id, order.bot_id, order.order_type, Terms(*sent, *prices)
-    )
+    terms = Terms(*sent, order.price, order.stop_price)
+    return Unanswered(order.order_id, order.bot_id, order.order_type, terms)
 
 
 def _todo(bots: Iterable[str]) -> str:
@@ -65,6 +65,13 @@ def _todo(bots: Iterable[str]) -> str:
         "끝내지 않습니다. 더 기다리지 않으려면 앱에서 이 주문과 보유를 정리한 뒤 봇을 "
         f"정지하고 지우세요: {', '.join(ends)}"
     )
+
+
+def _taken(order: Submission, rows: list[SeenRow], of: dict[str, str]) -> list[SeenRow]:
+    """다른 주문의 번호인데 이 주문의 조건과 맞는 체결. ``of`` 는 번호의 주문이다."""
+    sent, mine = _asked(order).terms, f"{order.symbol}{order.side}{int(order.quantity)}"
+    taken = [r for r in rows if r.filled != 0 and of.get(r.key, mine) != mine]
+    return [r for r in taken if same_terms(row_terms(r), sent) is not False]
 
 
 class UnansweredOrders:
@@ -109,16 +116,12 @@ class UnansweredOrders:
         """제출일이 지난 모르는 주문과, 끝낸 날이 지난 주문."""
         zone = self._tracker.day_zone(self._account_id)
         today = business_date(clock.now(UTC), zone)
-        return [
-            order
-            for order in self._tracker.submissions.left(self._account_id)
-            if today
-            > (
-                order.submitted_date
-                if order.absent_at is None
-                else business_date(datetime.fromisoformat(order.absent_at), zone)
-            )
+        left = self._tracker.submissions.left(self._account_id)
+        times = [
+            datetime.fromisoformat(o.absent_at) if o.absent_at else None for o in left
         ]
+        days = [business_date(at, zone) if at else "" for at in times]
+        return [o for o, day in zip(left, days) if (day or o.submitted_date) < today]
 
     async def settle(self, day: str, answer: Answer | None) -> None:
         """그 날의 답으로 모르는 주문을 끝내고, 앞서 끝낸 주문의 행을 지운다."""
@@ -145,11 +148,11 @@ class UnansweredOrders:
             day=day,
             today=business_date(clock.now(UTC), zone),
         )
-        told: dict[str, tuple[NotificationEvent, list[SeenRow]]] = {}
-        for order, row in found.attached:
-            orders = [here[order.order_id]]
-            notice = self._notice(NoticeKind.APPEARED, orders, [row])
-            told[order.order_id] = (notice, [row])
+        seen = NoticeKind.APPEARED
+        told = {
+            o.order_id: (self._notice(seen, [here[o.order_id]], [row]), [row])
+            for o, row in found.attached
+        }
         pairs = {(order_id, "") for order_id in told}
         paired = {order_id for order_id, _ in pairs | self._found}
         unsure = last - paired - {order.order_id for order in found.ended}
@@ -160,6 +163,8 @@ class UnansweredOrders:
             if kind is NoticeKind.NOT_FOUND and ids[0] in unknown:
                 left = [r for r in left if _original(r) not in numbers]
                 why = "" if rows else "그 날의 체결 내역에 행이 없습니다."
+                if taken := _taken(here[ids[0]], rows, numbers):
+                    left, why = left + taken, "다른 주문이 쓰는 번호의 체결이 있습니다."
                 notice = self._notice(kind, [here[ids[0]]], left, why)
                 told.setdefault(ids[0], (notice, []))
             elif kind is NoticeKind.SEVERAL:
@@ -174,16 +179,14 @@ class UnansweredOrders:
             left = vague.get(order_id, [])
             notice = self._notice(NoticeKind.UNCLEAR, [here[order_id]], left, _UNSURE)
             told[order_id] = (notice, [])
-        for order_id, (notice, seen) in list(told.items()):
+        for order_id, (notice, shown) in list(told.items()):
             if not await self._told((notice.title, notice.message), notice):
                 del told[order_id]
                 last.discard(order_id)
             else:
-                self._found |= {(row.key, day) for row in seen}
-                self._found |= {(order_id, "")} & pairs
-        dropped = last if whole else set[str]()
+                self._found |= {(r.key, day) for r in shown} | {(order_id, "")} & pairs
         ended = unknown & (told.keys() | {i for i, _ in self._found})
-        await store.end(ended, clock.now(UTC).isoformat(), dropped)
+        await store.end(ended, clock.now(UTC).isoformat(), last if whole else ())
 
     async def _told(self, key: tuple[str, ...], notice: NotificationEvent) -> bool:
         """알린다. 6시간 안에 알린 것이면 다시 내지 않는다. 내지 못했으면 거짓이다."""
@@ -227,7 +230,7 @@ class UnansweredOrders:
         ]
         if rows:
             numbers = dict.fromkeys(f"`{row.number}`" for row in rows)
-            lines.append(f"내역에 있는 모르는 주문번호 {', '.join(numbers)}")
+            lines.append(f"내역에서 볼 주문번호 {', '.join(numbers)}")
         message = "\n".join([*lines, end.strip()]).rstrip()
         return NotificationEvent(
             level=level, title=title, message=message, category="trade"

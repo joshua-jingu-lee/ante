@@ -54,8 +54,8 @@ class _Tracker:
     async def is_refunded(self, _: str) -> bool:
         return False
 
-    async def numbers_on(self, *_: str) -> set[str]:
-        return self.known
+    async def numbers_on(self, *_: str) -> dict[str, str]:
+        return dict.fromkeys(self.known, "")
 
 
 def unclear(row: Any, rows: list[Any], orders: list[Any]) -> bool:
