@@ -5,16 +5,19 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 from dataclasses import replace
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, get_type_hints
+from uuid import UUID, uuid4
 
 import pytest
 
 from ante.bot.desired_store import DesiredRow, StopMark, last_order, sent_orders, stamp
 from ante.bot.lifecycle import Desired, Reason
 from ante.core import clock
+from ante.eventbus.events import OrderRequestEvent
 from tests.unit._halt_mark_table import (
     ENDED,
     OK,
@@ -37,6 +40,12 @@ from tests.unit._stop_limit_rig import (
     hands,
     signal,
     within,
+)
+from tests.unit.contracts.test_order_type_definitions import (
+    _nodes,
+    _Site,
+    _Sources,
+    _sources,
 )
 
 __all__ = ["desk", "hands"]
@@ -66,6 +75,28 @@ def test_the_ids_are_read_back_to_the_letter(last: str, sent: set[str]) -> None:
 def test_a_mark_of_an_older_version_has_no_ids(text: str) -> None:
     assert sent_orders(row(text)) == frozenset()
     assert sent_orders(None) == frozenset()
+
+
+def order_ids(sources: _Sources) -> dict[_Site, str]:
+    """검증된 주문을 만드는 자리마다 그 주문의 ID로 넘기는 것."""
+    return {
+        site: ast.unparse(k.value)
+        for site, node in _nodes(sources)
+        if isinstance(node, ast.Call)
+        and ast.unparse(node.func).rsplit(".", 1)[-1] == "OrderValidatedEvent"
+        for k in node.keywords
+        if k.arg == "order_id"
+    }
+
+
+def test_an_order_id_is_a_uuid() -> None:
+    """표지의 글의 구분자(쉼표와 세로줄)가 기대는 사실이다."""
+    assert get_type_hints(OrderRequestEvent)["event_id"] is UUID
+    assert order_ids(_sources()) == {
+        ("rule/engine.py", "RuleEngine._on_order_request"): "str(event.event_id)"
+    }
+    text = stamp(AT, "", {str(uuid4())})
+    assert (text.count(","), text.count("|")) == (1, 1)
 
 
 # ── 표의 밖의 칸 ──
