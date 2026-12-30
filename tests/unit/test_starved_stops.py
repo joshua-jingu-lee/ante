@@ -32,8 +32,9 @@ async def test_a_bot_starved_by_endless_orders_fails_only_in_the_named_cells(
 ) -> None:
     """주문이 오래 이어지면 봇이 오류로 끝나고 매도가 나가지 않을 수 있다.
 
-    실전의 한도에서는 고치기 전보다 더 끝나는 봇과 나가지 않는 손절이 없다. 모의의
-    한도에서는 이름을 적은 칸뿐이다. 주문이 짧게 이어지는 칸에서는 끝나는 봇이 없다.
+    이 표의 실전의 칸에는 고치기 전보다 더 끝나는 봇과 나가지 않는 손절이 없다. 더 오래,
+    더 많이 읽는 칸에는 있을 수 있다. 모의의 한도에서는 이름을 적은 칸뿐이다. 주문이
+    짧게 이어지는 칸에서는 끝나는 봇이 없다.
     """
     chosen = [cell for cell in cells() if cell[0] == quotes and cell[3] == limit]
     seen = await measure(tmp_path, chosen)
