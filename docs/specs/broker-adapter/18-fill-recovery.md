@@ -607,8 +607,8 @@ broker-wide 로 차단된다(cross-concern 결합). 이를 끊기 위해 두 nor
 그 조회가 계속 실패하는 동안에도 그 계좌의 거래는 이어진다. 그동안의 체결은 반영되지 않으므로 체결에서 셈한 값을
 읽는 규칙이 켜진 매수는 [rule-engine/07](../rule-engine/07-rule-engine-core.md)이 정한 범위와 기한에서 거부한다. 본 조회의 실패가 세 번 이어지면 까닭이 있든 없든 「체결 내역을 읽지 못함」이 나고,
 따로 묻는 조회만 실패하면 보류의 알림이나 못 본 날의 알림이 난다([알림](17-notification-events.md)). 차단기 `check()` 통과는
-그대로라 다른 concern 이 연 차단기에는 종속한다(주문 경로 보호 무변경). 막힌 매수의 성공이 차단기의 셈을 지우지
-못하는 때의 매도와 취소는 rule-engine/07의 「차단기의 대가」가 적는다. 어댑터 측
+그대로라 다른 concern 이 연 차단기에는 종속한다. 그 차단기가 매도와 취소를 막는 때는
+[10](10-commission-info.md)의 「매도와 취소의 입구」가 정한다. 어댑터 측
 계약은 [10-commission-info.md](10-commission-info.md)·[07-kis-base-adapter.md](07-kis-base-adapter.md)
 참조.
 
