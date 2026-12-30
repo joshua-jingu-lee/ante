@@ -1023,6 +1023,7 @@ async def _register_fill_scheduler_for_account(s: Services, account: Any) -> boo
         fallback_enabled=fallback_enabled,
         instrument_service=s.instrument_service,
         sync_interval=sync_interval,
+        previous=existing,
     )
     result = await scheduler.catch_up_once()
     if not result.succeeded:

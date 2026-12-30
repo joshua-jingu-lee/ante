@@ -376,7 +376,7 @@ class OrderTracker:
         self._history_since: dict[str, str] = {}
         self._history_whole: set[str] = set()
         self._history_seen: set[str] = set()
-        self._read_until: dict[str, float] = {}
+        self._read_at: dict[str, tuple[float, float]] = {}
         self._nameless: dict[str, dict[str, frozenset[str]]] = {}
         self._list_cut: set[str] = set()
         self._held: dict[str, dict[str, HeldFill]] = {}
@@ -1221,10 +1221,10 @@ class OrderTracker:
         """따로 물은 그 날의 온전한 이력을 반영했다."""
         self._nameless.get(account_id, {}).pop(day, None)
 
-    def expiry_done(self, account_id: str, until: float) -> None:
-        """만료까지 마친 읽은 폴. ``until`` 까지 유효하다(``clock.monotonic``)."""
+    def expiry_done(self, account_id: str, began: float, interval: float) -> None:
+        """만료까지 마친 읽은 폴의 시작과, 그 기한을 재는 주기(``clock.overdue``)."""
         self._list_cut.discard(account_id)
-        self._read_until[account_id] = until
+        self._read_at[account_id] = (began, interval)
 
     async def sell_may_fill(self, account_id: str, bot_id: str, symbol: str) -> bool:
         """그 봇의 그 종목에 더 체결될 수 있는 매도가 있는지. 온전한 이력 뒤면 없다."""
@@ -1272,10 +1272,10 @@ class OrderTracker:
         found += [Doubt(FillDoubt.UNSEEN, r) for r in self.unlooked(account_id)]
         if named := frozenset().union(*self._nameless.get(account_id, {}).values()):
             found.append(Doubt(FillDoubt.NAMELESS, symbols=named))
-        until = self._read_until.get(account_id)
-        if until is None and account_id in self._history_since:
+        read = self._read_at.get(account_id)
+        if read is None and account_id in self._history_since:
             found.append(Doubt(FillDoubt.UNSEEN))
-        if until is not None and clock.monotonic() > until:
+        if read is not None and clock.overdue(*read):
             found.append(Doubt(FillDoubt.UNREAD))
         return found
 

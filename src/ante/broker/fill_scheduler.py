@@ -125,6 +125,7 @@ class FillReconcileScheduler:
         eventbus: EventBus | None = None,
         fallback_enabled: bool = True,
         instrument_service: InstrumentService | None = None,
+        previous: FillReconcileScheduler | None = None,
     ) -> None:
         """계좌별 체결 백스톱 폴러.
 
@@ -142,7 +143,7 @@ class FillReconcileScheduler:
         self._applier = fill_applier
         self._account_id = account_id
         self._poll_interval = max(poll_interval, MIN_POLL_INTERVAL)
-        self._read_limit = 2 * max(self._poll_interval, sync_interval)
+        self._read_interval = max(self._poll_interval, sync_interval)
         self._trade_service = trade_service
         self._eventbus = eventbus
         self._fallback_enabled = fallback_enabled
@@ -155,11 +156,15 @@ class FillReconcileScheduler:
         self._stop_limit_watch = StopLimitWatch()
         self._unknown_polls: dict[str, int] = {}
         self._told_unknown: set[str] = set()
-        self._unfit = UnfitFills(
-            account_id,
-            eventbus,
-            self._symbol_label,
-            lambda bot_id: self._tracker.is_refunded(bot_id),
+        self._unfit: UnfitFills = (
+            previous._unfit
+            if previous is not None
+            else UnfitFills(
+                account_id,
+                eventbus,
+                self._symbol_label,
+                lambda bot_id: self._tracker.is_refunded(bot_id),
+            )
         )
         self._strays: set[tuple[str, str]] = set()
         self._undated: dict[tuple[str, str], set[object]] = {}
@@ -313,7 +318,7 @@ class FillReconcileScheduler:
 
     async def _poll(self) -> int:
         """open·감시(만료 전) → history 1콜 → fallback → 만료 → 감시 → 보류된 날."""
-        until = clock.monotonic() + self._read_limit
+        began = clock.monotonic()
         started = clock.now(UTC)
         zone = self._tracker.day_zone(self._account_id)
         today = business_date(started, zone)
@@ -334,7 +339,7 @@ class FillReconcileScheduler:
         apart_days = {h.unfit.date for h in held}
         if not candidate_dates:
             self._tracker.history_applied(self._account_id, apart_days)
-            self._tracker.expiry_done(self._account_id, until)
+            self._tracker.expiry_done(self._account_id, began, self._read_interval)
             await self._tell_stop_limits()
             self._unfit.unasked()
             applied = await self._ask_held_day(held, "", today, zone)
@@ -371,7 +376,7 @@ class FillReconcileScheduler:
 
         if incomplete is None:
             await self._tracker.expire_stale(self._account_id, before_date=today)
-            self._tracker.expiry_done(self._account_id, until)
+            self._tracker.expiry_done(self._account_id, began, self._read_interval)
         if incomplete is None or nameless:
             self._unfit.readable()
             self._expire_stale_fallback_verify(before_date=today)

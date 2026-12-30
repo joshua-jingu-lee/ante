@@ -1975,7 +1975,7 @@ class Treasury:
         interval = self._sync_interval_seconds
         if not _is_positive_finite(interval):
             return None
-        return clock.monotonic() - since > 2 * float(interval)
+        return clock.overdue(since, float(interval))
 
     def get_exposure_inputs(self) -> ExposureInputs:
         """매수의 총 노출의 판정에 쓸 값을 동기 조회한다.
