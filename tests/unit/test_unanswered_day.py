@@ -168,7 +168,7 @@ async def test_a_found_fill_is_told_as_it_is_and_not_booked(
     assert "내역에서 체결을 찾았습니다" in body
     assert "거래와 예산에 반영하지 않았습니다" in body
     assert "찾지 못" not in body
-    assert left(at) == []
+    assert left(at) == ([] if late else [(at.order_id, True)])
     trades = await at.desk.db.fetch_all(
         "SELECT 1 FROM trades WHERE order_id = ? AND status = 'filled'", (at.order_id,)
     )
@@ -187,7 +187,7 @@ async def test_more_rows_than_orders_are_told_once_and_ended(at: World) -> None:
     assert (notice.level, notice.title) == ("error", UNCLEAR)
     assert "`88`" in notice.message and f"`{at.number}`" in notice.message
     assert "반영하지 않았습니다" in notice.message
-    assert left(at) == []
+    assert left(at) == [(at.order_id, True)]
 
 
 async def test_a_row_that_cannot_be_told_apart_is_told_every_six_hours(
@@ -275,18 +275,21 @@ async def test_the_same_order_being_sent_over_midnight_is_waited_for(
     desk.tracker.submissions.sending = real  # type: ignore[method-assign]
     await until(lambda: not real(ACCOUNT), "보내기의 끝")
     await at.poll()
-    assert at.order_id not in [order_id for order_id, _ in left(at)]
+    assert (at.order_id, True) in left(at)
 
 
-async def test_the_second_look_deletes_whatever_the_answer_is(at: World) -> None:
-    """그 물음이 실패하면 나타난 체결의 알림도 없다."""
+async def test_the_second_look_waits_for_an_answer(at: World) -> None:
+    """그 물음이 실패하면 남기고 다음 폴이 다시 묻는다."""
     await lose(at, *BUY, 4.0)
     at.exchange.hidden = {at.number}
     await _next_day(at)
     assert said(at) == [("info", GONE)]
     at.exchange.hidden, at.exchange.broken = set(), {at.sent_on}
     await _next_day(at)
-    assert (said(at), left(at)) == ([], [])
+    assert (said(at), left(at)) == ([], [(at.order_id, True)])
+    at.exchange.broken = set()
+    await at.poll()
+    assert (said(at), left(at)) == ([("error", FOUND)], [])
 
 
 async def test_a_failed_publish_keeps_the_order_until_it_is_told(at: World) -> None:
@@ -302,7 +305,7 @@ async def test_a_failed_publish_keeps_the_order_until_it_is_told(at: World) -> N
     assert (said(at), left(at)) == ([], [(at.order_id, False)])
     asked._send = real
     await at.poll()
-    assert (said(at), left(at)) == ([("error", FOUND)], [])
+    assert (said(at), left(at)) == ([("error", FOUND)], [(at.order_id, True)])
 
 
 # ── 끝과 알림의 사이에서 서버가 멈춤 ──

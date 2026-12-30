@@ -50,7 +50,8 @@ async def test_only_the_record_the_notices_and_the_queries_differ(
         ended = [n for n in notices if GONE in n or n == FOUND]
         other_side = path == "그 날에 체결을 모르는 행" and "매도" in order
         stuck = path in STUCK and not other_side
-        late = path == "끝낸 뒤 나타남" and filled in ("부분 체결", "전량 체결")
+        twice = ("끝낸 뒤 나타남", "끝낸 뒤 다시 띄움")
+        late = path in twice and filled in ("부분 체결", "전량 체결")
         assert any(TITLE in n for n in notices), cell
         assert ("모름" in seen[-1]["record"]) is stuck, cell
         assert len(ended) == (0 if stuck else 1 + late), (cell, ended)

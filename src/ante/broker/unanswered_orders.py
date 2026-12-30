@@ -6,7 +6,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
-from functools import partial
 from typing import TYPE_CHECKING
 
 from ante.broker.submission_match import (
@@ -30,6 +29,12 @@ if TYPE_CHECKING:
     from ante.trade.order_tracker import OrderTracker
 
 type Answer = tuple[list[SeenRow], IncompleteListError | None]
+
+
+_UNSURE = (
+    "앞서 찾지 못해 끝낸 주문의 체결인지 마지막 확인에서 가르지 못했습니다. 거래와 "
+    "예산에 반영하지 않았습니다. 증권사 앱에서 확인하세요."
+)
 
 
 def _original(row: SeenRow) -> str:
@@ -72,6 +77,8 @@ class UnansweredOrders:
         self._send = _nowhere if eventbus is None else eventbus.publish
         self._label = label
         self._asked_day = ""
+        self._found: set[tuple[str, str]] = set()
+        "체결이 있는 짝을 알린 주문의 (ID, 빈 글)과 그 행의 (견주는 번호, 날짜)."
 
     async def look(self) -> None:
         """모르는 주문을 알리고, 예산을 환수한 봇의 것은 목록 없이 끝낸다."""
@@ -117,43 +124,59 @@ class UnansweredOrders:
         whole = answer is not None and (error is None or error.query == NAMELESS_FILLS)
         nameless = error.nameless if error else frozenset[str]()
         store.saw_nameless_apart(account_id, day, nameless, whole=whole)
-        here = {o.order_id: o for o in self._due() if o.submitted_date == day}
-        gone = [o for o, order in here.items() if order.absent_at is not None]
+        here = {
+            o.order_id: o for o in store.left(account_id) if o.submitted_date == day
+        }
+        unknown = {i for i, order in here.items() if order.absent_at is None}
+        last = {order.order_id for order in self._due()} & here.keys() - unknown
         numbers = await self._tracker.numbers_on(account_id, day)
-        known = {(number, day) for number in numbers}
-        match = partial(
-            match_submissions,
-            rows=rows,
+        found = match_submissions(
+            [_asked(o) for i, o in here.items() if (i, "") not in self._found],
+            rows,
             whole=whole,
             nameless=nameless,
+            known={(number, day) for number in numbers} | self._found,
             sending=[_asked(o).terms for o in store.sending(account_id)],
             changed=(),
             day=day,
             today=business_date(clock.now(UTC), zone),
         )
-        found = match(
-            [_asked(o) for i, o in here.items() if i not in gone], known=known
-        )
-        taken = {(row.key, row.date) for _, row in found.attached}
-        late = match([_asked(here[i]) for i in gone], known=known | taken)
-        told = {
-            o.order_id: self._notice(NoticeKind.APPEARED, [here[o.order_id]], [row])
-            for o, row in [*found.attached, *late.attached]
-        }
-        seen = {*told}
+        told: dict[str, tuple[NotificationEvent, list[SeenRow]]] = {}
+        for order, row in found.attached:
+            orders = [here[order.order_id]]
+            notice = self._notice(NoticeKind.APPEARED, orders, [row])
+            told[order.order_id] = (notice, [row])
+        pairs = {(order_id, "") for order_id in told}
+        paired = {order_id for order_id, _ in pairs | self._found}
+        unsure: dict[str, list[SeenRow]] = dict.fromkeys(last - paired, [])
         for kind, group, left in found.notices:
-            orders, why = [here[o.order_id] for o in group], ""
-            if kind is NoticeKind.NOT_FOUND:
+            ids = [order.order_id for order in group]
+            for order_id in unsure.keys() & set(ids):
+                unsure[order_id] = left
+                if kind is not NoticeKind.UNCLEAR:
+                    del unsure[order_id]
+            if kind is NoticeKind.NOT_FOUND and ids[0] in unknown:
                 left = [r for r in left if _original(r) not in numbers]
                 why = "" if rows else "그 날의 체결 내역에 행이 없습니다."
-            notice = self._notice(kind, orders, left, why)
-            if kind is NoticeKind.UNCLEAR:
-                await self._told(("가름", *(o.order_id for o in orders)), notice)
+                notice = self._notice(kind, [here[ids[0]]], left, why)
+                told.setdefault(ids[0], (notice, []))
+            elif kind is NoticeKind.SEVERAL:
+                notice = self._notice(kind, [here[i] for i in ids], left)
+                told |= dict.fromkeys(ids, (notice, left))
+            elif waiting := [here[i] for i in ids if i in unknown]:
+                await self._told(("가름", *ids), self._notice(kind, waiting, left))
+        for order_id, left in unsure.items() if whole else ():
+            notice = self._notice(NoticeKind.UNCLEAR, [here[order_id]], left, _UNSURE)
+            told[order_id] = (notice, [])
+        for order_id, (notice, seen) in list(told.items()):
+            if not await self._told((notice.title, notice.message), notice):
+                del told[order_id]
+                last.discard(order_id)
             else:
-                told |= dict.fromkeys((o.order_id for o in orders), notice)
-        sent = [o for o, n in told.items() if await self._told((n.title, n.message), n)]
-        dropped = seen & {*sent} | {*gone} - told.keys()
-        ended = [o for o in sent if o not in dropped]
+                self._found |= {(row.key, day) for row in seen}
+                self._found |= {(order_id, "")} & pairs
+        dropped = last if whole else last - unsure.keys()
+        ended = unknown & (told.keys() | {i for i, _ in self._found})
         await store.end(ended, clock.now(UTC).isoformat(), dropped)
 
     async def _told(self, key: tuple[str, ...], notice: NotificationEvent) -> bool:
@@ -188,7 +211,7 @@ class UnansweredOrders:
             title, end = "찾지 못해 끝낸 주문의 체결이 나타남 — 직접 확인 필요", lost
         else:
             title = "접수 여부를 모르는 주문과 맞는 주문을 가르지 못함 — 직접 확인 필요"
-            end = lost if kind is NoticeKind.SEVERAL else end
+            end = why or (lost if kind is NoticeKind.SEVERAL else end)
         lines = [
             f"계좌 `{o.account_id}` · 봇 `{o.bot_id}` · 주문 `{o.order_id}` · "
             f"주문번호 {o.broker_order_id or '모름'}\n"
