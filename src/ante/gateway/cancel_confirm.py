@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from math import inf
 from typing import TYPE_CHECKING, Any
 
+from ante.broker.base import HistoryProof, history_proved
 from ante.core import clock
 from ante.core.fill_report import order_number_key
 
@@ -24,6 +25,10 @@ logger = logging.getLogger(__name__)
 CALM_SECONDS, AGAIN_SECONDS = 1.0, 2.0
 ANSWER_SECONDS, PATIENCE_SECONDS = 5.0, 60.0
 UNCONFIRMED = "취소를 보냈으나 확인하지 못함"
+NEEDED = frozenset(
+    {HistoryProof.LOCAL_DATE, HistoryProof.NUMBER_ONCE, HistoryProof.CANCEL_DONE}
+)
+"확인을 여는 조건. 모두 선 어댑터에만 묻는다."
 
 type Rows = list[dict[str, Any]] | None
 type End = Callable[[str], Awaitable[None]]
@@ -52,9 +57,17 @@ class _Line:
     asking: asyncio.Task[Any] | None = None
 
 
-def doubt(order: OrderTrackerRecord, rows: list[dict[str, Any]]) -> str | None:
-    """취소로 끝났다고 하지 못하는 까닭. 끝났으면 빈 글, 처리 중일 수 있으면 없다."""
+def doubt(
+    order: OrderTrackerRecord, rows: list[dict[str, Any]], sent: Iterable[str]
+) -> str | None:
+    """취소로 끝났다고 하지 못하는 까닭. 끝났으면 빈 글, 처리 중일 수 있으면 없다.
+
+    ``sent`` 는 이 주문에 보낸 취소들의 응답이 준 번호다. 그 취소의 행만 근거로 쓴다.
+    """
     key = order_number_key(order.broker_order_id), order.submitted_date
+    ours = {order_number_key(number) for number in sent} - {"", key[0]}
+    if not ours:
+        return "보낸 취소의 번호를 받지 못했다"
     mine = [r for r in rows if (order_number_key(r["order_id"]), r["timestamp"]) == key]
     if order.number_unknown or len(mine) > 1:
         return "번호로 행 하나를 고르지 못했다"
@@ -67,7 +80,7 @@ def doubt(order: OrderTrackerRecord, rows: list[dict[str, Any]]) -> str | None:
     )
     if (row["symbol"], row["side"], row["quantity"]) != terms:
         return "종목이나 방향이나 수량이 추적과 다르다"
-    if row["cancelled"] is not True:
+    if ours.isdisjoint(row["cancelled_by"]):
         return "전량 체결됐다" if order.is_whole(filled) else None
     return "" if filled == order.recorded_filled_qty else "체결이 추적과 다르다"
 
@@ -75,10 +88,8 @@ def doubt(order: OrderTrackerRecord, rows: list[dict[str, Any]]) -> str | None:
 class CancelConfirm:
     """계좌마다 태스크 하나로, 취소가 멎은 뒤 증권사의 목록을 물어 끝을 낸다.
 
-    ``confirmable`` 은 확인을 연 계좌다. 없으면 묻지 않는다. 셋이 모두 근거와 함께 선
-    계좌만 넣는다: 체결 내역의 날짜의 기준이 현지다. 같은 현지 날짜에 주문번호가 다시
-    쓰이지 않는다. 취소의 행이 부분 취소인지 가를 수 있다. ``ever_unconfirmed`` 는
-    확인하지 못함으로 끝난 적이 있는 주문이다. 메모리에만 있다.
+    ``ever_unconfirmed`` 는 확인하지 못함으로 끝난 적이 있는 주문이고 ``_numbers`` 는
+    주문마다 보낸 취소들의 응답이 준 번호다. 둘 다 메모리에만 있다.
     """
 
     def __init__(self, tracker: Any, get_broker: Callable[[str], Awaitable[Any]]):
@@ -88,7 +99,7 @@ class CancelConfirm:
         self._lines: dict[str, _Line] = {}
         self._ends: set[asyncio.Task[Any]] = set()
         self._limit = inf
-        self.confirmable: set[str] = set()
+        self._numbers: dict[str, set[str]] = {}
         self.ever_unconfirmed: set[str] = set()
         self._ending: set[_Sent] = set()
         self.closed = False
@@ -103,6 +114,15 @@ class CancelConfirm:
         finally:
             line.underway -= 1
             line.last = clock.monotonic()
+
+    def took(self, order_id: str, number: str) -> None:
+        """그 주문의 취소의 응답이 준 번호를 더한다. 빈 번호는 적지 않는다."""
+        if order_number_key(number):
+            self._numbers.setdefault(order_id, set()).add(number)
+
+    def numbered(self, order_id: str) -> bool:
+        """그 주문에 번호를 받은 취소가 있는지."""
+        return order_id in self._numbers
 
     def hand(self, order: OrderTrackerRecord, end: End) -> None:
         """보낸 취소의 끝을 맡는다. 확인이 ``end`` 를 한 번 부른다."""
@@ -165,8 +185,7 @@ class CancelConfirm:
         batch, rows = list(line.waiting), None
         for one in batch:
             one.asked += 1
-        opened = account_id in self.confirmable
-        if opened and (line.asking is None or line.asking.done()):
+        if line.asking is None or line.asking.done():
             query = self._query(account_id, min(x.order.submitted_date for x in batch))
             line.asking = asyncio.create_task(query)
             await asyncio.wait({line.asking}, timeout=ANSWER_SECONDS)
@@ -175,9 +194,11 @@ class CancelConfirm:
         await self._each(self._settle(line, x, x.asked, rows) for x in batch)
 
     async def _query(self, account_id: str, since: str) -> Rows:
-        """증권사에 묻는다. 실패는 경고만 남긴다."""
+        """여는 조건이 모두 선 어댑터에만 묻는다. 실패는 경고만 남긴다."""
         try:
             broker = await self._get_broker(account_id)
+            if history_proved(broker, NEEDED) is not True:
+                return None
             rows: Rows = await broker.cancel_ends(since)
             return rows
         except Exception:
@@ -196,7 +217,7 @@ class CancelConfirm:
                     "" if order.status == "cancelled" else f"끝난 주문: {order.status}"
                 )
             elif rows is not None:
-                why = doubt(order, rows)
+                why = doubt(order, rows, self._numbers.get(order.order_id, ()))
         if why is not None or asked > 1:
             await self._end(line, one, "취소로 끝나지 않았다" if why is None else why)
 

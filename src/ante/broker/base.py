@@ -6,7 +6,8 @@ import asyncio
 import logging
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any
+from enum import Enum
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from ante.broker.exceptions import BrokerError, IncompleteListError
 from ante.broker.models import (
@@ -28,6 +29,29 @@ LIVING_KEPT_SECONDS, LIVING_FAILED_KEPT_SECONDS = 10.0, 60.0
 "살아 있는 주문을 물은 답을 다시 묻지 않고 쓰는 시간(성공, 실패)."
 
 ORDER_SIDES: frozenset[str] = frozenset({"buy", "sell"})
+
+
+class HistoryProof(Enum):
+    """체결 내역의 뜻 가운데 근거와 함께 서야 쓰는 것."""
+
+    LOCAL_DATE = "날짜의 기준이 현지다"
+    NUMBER_ONCE = "같은 현지 날짜에 주문번호가 다시 쓰이지 않는다"
+    CANCEL_DONE = (
+        "완료된 취소의 번호에는 산 수량이 없고, 앱에서 정정한 옛 번호에 보낸 취소는 "
+        "완료로 적히지 않는다"
+    )
+
+
+def history_proved(
+    broker: BrokerAdapter, needed: frozenset[HistoryProof]
+) -> bool | None:
+    """``needed`` 가 모두 섰는지. 그 목록을 쓰지 않는 어댑터면 ``None`` 이다.
+
+    목록은 실전에서만 채우므로 모의투자는 언제나 거짓이다.
+    """
+    if broker.history_proofs is None:
+        return None
+    return not getattr(broker, "is_paper", False) and needed <= broker.history_proofs
 
 
 def ensure_order_side(side: object) -> None:
@@ -74,6 +98,8 @@ class BrokerAdapter(ABC):
     broker_name: str = "Unknown Broker"
     broker_short_name: str = "UNK"
     purchasable_probe_symbol: str
+    history_proofs: ClassVar[frozenset[HistoryProof] | None] = None
+    "실전의 체결 내역에서 근거가 선 것. ``None`` 이면 이 목록을 쓰지 않는다."
 
     def __init__(self, config: dict[str, Any]) -> None:
         self.config = config

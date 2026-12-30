@@ -44,23 +44,31 @@ AXES: dict[str, tuple[Any, ...]] = {
     "side": ("buy", "sell"),
     "quantity": (10.0, 9.0),
     "filled_quantity": (4.0, 0.0, 5.0, 10.0),
-    "cancelled": (True, False, None),
+    "cancelled_by": (("8",), ("7", "8"), ("7",), (), ("1",), ("",)),
 }
 RIGHT = {
-    ("0000000001", DAY, "AAPL", "buy", 10.0, 4.0, True),
-    ("1", DAY, "AAPL", "buy", 10.0, 4.0, True),
+    (number, DAY, "AAPL", "buy", 10.0, 4.0, by)
+    for number in ("0000000001", "1")
+    for by in (("8",), ("7", "8"))
 }
 "취소로 끝난 칸의 전부. 번호를 알고 행이 하나일 때만이다."
+SENT = [ends.CANCEL]
+"우리 취소의 응답이 준 번호."
+UNUSABLE: tuple[list[str], ...] = ([], [""], ["000"], [ORDER.broker_order_id], ["1"])
+"받지 못한 것과 같은 번호들. 뒤의 둘은 원주문의 번호다."
 
 
 def test_only_the_named_rows_are_a_cancel() -> None:
     seen = set()
     for values in itertools.product(*AXES.values()):
         row = dict(zip(AXES, values, strict=True))
-        if doubt(ORDER, [row]) == "":
+        if doubt(ORDER, [row], SENT) == "":
             seen.add(values)
-        assert doubt(replace(ORDER, number_unknown=True), [row]) != ""
-        assert doubt(ORDER, [row, row]) != ""
+        assert doubt(replace(ORDER, number_unknown=True), [row], SENT) != ""
+        assert doubt(ORDER, [row, row], SENT) != ""
+        for numbers in UNUSABLE:
+            assert doubt(ORDER, [row], numbers) not in ("", None)
+        assert doubt(ORDER, [row], [*SENT, "9"]) == doubt(ORDER, [row], SENT)
     assert seen == RIGHT
 
 
@@ -139,7 +147,7 @@ async def test_the_real_answers_end_only_the_named_cells(raw: None) -> None:
             filled = float(cells["filled"])
             for tracked, given in TRACKED.items():
                 now = replace(ORDER, recorded_filled_qty=filled)
-                ended = doubt(replace(now, **given), found) == ""
+                ended = doubt(replace(now, **given), found, SENT) == ""
                 tally[ended] += 1
                 if ended is not (right and tracked == "그대로"):
                     wrong.append((axis, name, sent, changed, twin, again))
@@ -165,6 +173,6 @@ async def test_an_order_with_one_date_is_not_mixed_with_another_of_its_number(
     for pair in ([ours, other], [other, ours]):
         found = await answer([*pair, ends.cancel(ord_dt=DAY)])
         for filled in (0.0, 4.0, 10.0):
-            assert doubt(replace(ORDER, recorded_filled_qty=filled), found) != ""
+            assert doubt(replace(ORDER, recorded_filled_qty=filled), found, SENT) != ""
     alone = await answer([other, ends.cancel(ord_dt=DAY)])
-    assert doubt(replace(ORDER, recorded_filled_qty=0.0), alone) == ""
+    assert doubt(replace(ORDER, recorded_filled_qty=0.0), alone, SENT) == ""

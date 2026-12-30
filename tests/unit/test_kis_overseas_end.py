@@ -18,6 +18,8 @@ from ante.broker.kis_response import KISOverseasOrderRow
 from tests.unit.kis_overseas_orders import fill_row
 
 ORDER, OTHER, CANCEL, CHANGE = "0000000001", "0000000002", "0000000008", "0000000009"
+BY = {"8"}
+"``CANCEL`` 이 근거일 때의 답. 앞의 0을 뗀 번호다."
 DONE, SENT, REFUSED = "완료", "전송", "거부"
 GONE = "없는 칸"
 WHY = "주문 가능 수량을 넘었다"
@@ -222,8 +224,8 @@ def test_the_grid_of_the_seven_conditions() -> None:
                     for value, allowed in zip(cell, ENDED.values(), strict=True)
                 )
                 found = cancel_ended(order, rows)
-                tally[found] += 1
-                if found is not expected:
+                tally[bool(found)] += 1
+                if found != (BY if expected else set()):
                     wrong.append((*cell, again))
     assert wrong[:5] == []
     assert tally == {True: 288, False: 2_624_400 - 288}
@@ -258,7 +260,7 @@ NAMED: dict[str, tuple[dict[str, Any], list[KISOverseasOrderRow]]] = {
 def test_one_missed_condition_is_not_a_cancel(name: str) -> None:
     cells, others = NAMED[name]
     whole = row(ORDER)
-    assert cancel_ended(whole, [whole, cancel()])
+    assert cancel_ended(whole, [whole, cancel()]) == BY
     order = row(ORDER, **cells)
     assert not cancel_ended(order, [order, *others])
 
@@ -266,7 +268,7 @@ def test_one_missed_condition_is_not_a_cancel(name: str) -> None:
 def test_the_early_answer_of_the_broker_is_the_accepted_trade_off() -> None:
     """스펙의 대가의 첫째. 증권사가 끝나기 앞에 끝난 것으로 적으면 취소로 읽는다."""
     alive = row(ORDER, filled=4, left=0)
-    assert cancel_ended(alive, [alive, cancel()])
+    assert cancel_ended(alive, [alive, cancel()]) == BY
 
 
 @pytest.mark.parametrize(
@@ -283,9 +285,11 @@ def test_the_numbers_are_compared_without_the_leading_zeros(
     original: str, ended: bool
 ) -> None:
     order = row(ORDER)
-    assert cancel_ended(order, [order, cancel(orgn_odno=original)]) is ended
+    assert cancel_ended(order, [order, cancel(orgn_odno=original)]) == (
+        BY if ended else set()
+    )
     changed = change(orgn_odno=original)
-    assert cancel_ended(order, [order, cancel(), changed]) is not ended
+    assert cancel_ended(order, [order, cancel(), changed]) == (set() if ended else BY)
 
 
 @pytest.mark.parametrize(
@@ -302,13 +306,15 @@ def test_only_the_cancel_of_the_same_date_counts(
     day: str, of_cancel: str, ended: bool
 ) -> None:
     order = row(ORDER, ord_dt=day)
-    assert cancel_ended(order, [order, cancel(ord_dt=of_cancel)]) is ended
+    assert cancel_ended(order, [order, cancel(ord_dt=of_cancel)]) == (
+        BY if ended else set()
+    )
 
 
 def test_the_row_of_another_day_with_the_same_number_is_another_order() -> None:
     order = row(ORDER)
     another = row(ORDER, ord_dt="20261226", left=10, prcs_stat_name=SENT)
-    assert cancel_ended(order, [another, order, cancel()])
+    assert cancel_ended(order, [another, order, cancel()]) == BY
     assert not cancel_ended(another, [another, order, cancel()])
 
 
@@ -334,7 +340,7 @@ def test_the_second_cancel_counts_when_the_first_was_refused() -> None:
         prcs_stat_name=REFUSED,
         rjct_rson=WHY,
     )
-    assert cancel_ended(order, [order, refused, cancel()])
+    assert cancel_ended(order, [order, refused, cancel()]) == BY
 
 
 def test_the_cancel_of_tomorrows_order_is_not_of_todays() -> None:
@@ -344,9 +350,9 @@ def test_the_cancel_of_tomorrows_order_is_not_of_todays() -> None:
     late = cancel(ord_dt="20261229")
     assert not cancel_ended(order, [order, late])
     assert not cancel_ended(order, [order, again, late])
-    assert cancel_ended(again, [order, again, late])
+    assert cancel_ended(again, [order, again, late]) == BY
     same_day = cancel()
-    assert cancel_ended(order, [order, again, same_day])
+    assert cancel_ended(order, [order, again, same_day]) == BY
 
 
 @pytest.mark.parametrize(
@@ -362,20 +368,20 @@ def test_the_rows_of_one_cancel_must_all_be_done(twin: dict[str, Any]) -> None:
     order = row(ORDER)
     for rows in ([cancel(), cancel(**twin)], [cancel(**twin), cancel()]):
         assert not cancel_ended(order, [order, *rows])
-    assert cancel_ended(order, [order, cancel(), cancel()])
+    assert cancel_ended(order, [order, cancel(), cancel()]) == BY
 
 
 def test_a_change_written_as_a_cancel_ends_the_old_number_only() -> None:
     """스펙의 대가. 새 번호의 주문은 이 판정이 다루지 않는다."""
     old, new = row(ORDER), row(CHANGE, left=10)
     rows = [old, cancel(), new]
-    assert cancel_ended(old, rows)
+    assert cancel_ended(old, rows) == BY
     assert not cancel_ended(new, rows)
 
 
 def test_an_original_number_of_zeros_is_empty() -> None:
     order = row(ORDER, orgn_odno="0000000000")
-    assert cancel_ended(order, [order, cancel()])
+    assert cancel_ended(order, [order, cancel()]) == BY
 
 
 def test_an_order_that_outlives_its_day_lends_its_cancel_to_todays() -> None:
@@ -387,7 +393,7 @@ def test_an_order_that_outlives_its_day_lends_its_cancel_to_todays() -> None:
     yesterday = row(ORDER, ord_dt=LOCAL[0])
     early, honest = row(ORDER), row(ORDER, left=10)
     outlived, within = cancel(), cancel(ord_dt=LOCAL[0])
-    assert cancel_ended(early, [yesterday, early, outlived])
+    assert cancel_ended(early, [yesterday, early, outlived]) == BY
     assert not cancel_ended(honest, [yesterday, honest, outlived])
     assert not cancel_ended(early, [yesterday, early, within])
 
@@ -401,7 +407,7 @@ def test_the_cancel_of_yesterday_is_lent_only_when_an_order_outlives_its_day() -
     for filled in FILLS.values():
         today = row(ORDER, filled=filled)
         lent = cancel_ended(today, [yesterday, today, cancel()])
-        assert lent is (filled < 10)
+        assert lent == (BY if filled < 10 else set())
         assert not cancel_ended(today, [yesterday, today, cancel(ord_dt=LOCAL[0])])
 
 

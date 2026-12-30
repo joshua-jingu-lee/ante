@@ -2,13 +2,16 @@
 
 - ``CancelUnconfirmedError`` 를 받는 자리는 게이트웨이의 취소의 처리기 하나이고
   ``except Exception`` 의 앞이다. 그것을 올리는 제품의 자리는 아직 없다.
-- 끝을 맡기는 자리는 그 갈래 하나다. 맡긴 뒤의 문장은 확인에 넘기는 것 하나이고 그
-  앞뒤에 기다림이 없다.
+- 끝을 맡기는 자리는 ``_hand_over`` 하나다. 맡긴 뒤의 문장은 확인에 넘기는 것 하나이고
+  그 앞뒤에 기다림이 없다. 부르는 것은 그 갈래와, 번호를 받은 취소가 있는 주문의 분명한
+  거부의 갈래 둘이다.
 - 맡은 끝을 내는 자리는 ``_end`` 하나이고, 맡은 것에서 뺀 것을 확인한 뒤 낸다.
 - 증권사에 묻는 자리는 ``_query`` 하나다. 한 회차에서만 띄우고, 그 회차는 나가 있는
   취소가 없는지 본 ``_calm`` 이 참일 때만 돌며 사이에 기다림이 없다.
-- 확인을 여는(``confirmable`` 에 계좌를 넣는) 자리는 아직 없다. 읽는 자리는 묻기 앞의
-  하나다. 넣는 자리는 그 독스트링의 조건 셋을 근거와 함께 채울 때 이 목록에 더한다.
+- 취소로 끝난 것은 근거의 번호를 보낸 번호와 견준 뒤에만 답한다. 그 근거를 읽는 자리도
+  그 하나다.
+- 여는 조건의 목록(``history_proofs``)은 어댑터의 클래스가 정하고 읽는 것은 함수 하나다.
+  제품의 해외의 값은 비어 있다. 그 함수를 부르는 자리는 묻기 앞의 하나다.
 - 확인을 닫는 자리는 서버의 두 출구이고, 증권사의 연결과 DB를 닫기 앞이다.
 
 뒤쪽 대조군은 실제 소스를 한 곳 바꿔 판정이 달라지는지 본다.
@@ -20,7 +23,9 @@ import ast
 
 import pytest
 
-from ante.gateway.cancel_confirm import CancelConfirm
+from ante.broker.base import BrokerAdapter, HistoryProof, history_proved
+from ante.broker.registry import BROKER_REGISTRY
+from ante.gateway.cancel_confirm import NEEDED
 from tests.unit.contracts.test_broker_departures import (
     _GATEWAY,
     _awaits,
@@ -35,7 +40,12 @@ CONFIRM = "src/ante/gateway/cancel_confirm.py"
 MAIN = "src/ante/main.py"
 HANDLER = "APIGateway._on_order_cancel"
 ERROR = "CancelUnconfirmedError"
-HANDED = ["ending.entrust()", "self._confirm.hand(record, end)"]
+HANDED = [
+    "ending.entrust()",
+    "self._confirm.hand(record, partial(self._end_cancel, event, ending, exch))",
+    "return True",
+]
+HAND = "self._hand_over(event, ending, exch, record)"
 
 
 def catchers(sources: dict[str, str]) -> list[tuple[str, str]]:
@@ -67,19 +77,60 @@ def handover_faults(source: str) -> list[str]:
     kinds = [ast.unparse(h.type) for h in tried.handlers if h.type is not None]
     if kinds != [ERROR, "Exception"]:
         return [f"받는 차례: {kinds}"]
-    [_, choice] = tried.handlers[0].body
-    if not isinstance(choice, ast.If):
-        return ["갈래가 아니다"]
     found = []
-    if [ast.unparse(s) for s in choice.orelse[-2:]] != HANDED:
+    first = [ast.unparse(s).splitlines()[0] for s in tried.handlers[0].body[1:]]
+    if first != [
+        "self._confirm.took(event.order_id, sent.number)",
+        f"if not {HAND}:",
+    ]:
+        found.append("모르는 답의 갈래")
+    asks, choice = tried.handlers[1].body[:2]
+    if ast.unparse(asks) != (
+        "asks = _cancel_refused(e) and self._confirm.numbered(event.order_id)"
+    ):
+        found.append("거부를 맡기는 까닭")
+    if (
+        not isinstance(choice, ast.If)
+        or ast.unparse(choice.test) != f"asks and {HAND}"
+        or not isinstance(choice.body[-1], ast.Return)
+        or _awaits(*choice.body)
+    ):
+        found.append("거부의 갈래")
+    hand = _function(source, "APIGateway._hand_over")
+    _, refuse, *rest = hand.body
+    if isinstance(hand, ast.AsyncFunctionDef) or [ast.unparse(s) for s in rest] != (
+        HANDED
+    ):
         found.append("맡긴 뒤에 문장이 있다")
-    if _awaits(*choice.orelse):
-        found.append("맡기는 갈래에 기다림이 있다")
     refusals = ["record is None", "self._confirm.closed", "self._blind(record)"]
-    test = choice.test
+    test = getattr(refuse, "test", None)
     asked = [ast.unparse(v) for v in getattr(test, "values", [])]
     if not isinstance(getattr(test, "op", None), ast.Or) or asked != refusals:
         found.append("맡기지 않는 까닭")
+    return found
+
+
+def comparison_faults(source: str) -> list[str]:
+    """``doubt`` 가 취소라 답하기 앞에 보낸 번호를 견주는 꼴 가운데 서지 않는 것."""
+    body = _function(source, "<module>.doubt").body
+    shown = [ast.unparse(s) for s in body]
+    found = []
+    if "ours = {order_number_key(number) for number in sent} - {'', key[0]}" not in (
+        shown
+    ):
+        found.append("보낸 번호의 모음")
+    ends = [
+        n
+        for n in ast.walk(_function(source, "<module>.doubt"))
+        if isinstance(n, ast.Constant) and n.value == ""
+    ]
+    guard = [i for i, s in enumerate(shown) if s.startswith("if not ours:\n    return")]
+    test = "if ours.isdisjoint(row['cancelled_by']):\n    return"
+    compared = [i for i, s in enumerate(shown) if s.startswith(test)]
+    if len(guard) != 1 or compared != [len(body) - 2] or len(ends) != 2:
+        found.append("견주기 앞의 끝")
+    if source.count("cancelled_by") != 1:
+        found.append("근거를 읽는 다른 자리")
     return found
 
 
@@ -144,41 +195,107 @@ def closers(source: str) -> list[str]:
     return found
 
 
-def opening_sites(sources: dict[str, str]) -> list[tuple[str, str]]:
-    """확인을 연 계좌의 모음에 닿는 (파일, 함수). 만드는 줄도 든다."""
+def proof_sites(sources: dict[str, str], name: str) -> list[tuple[str, str]]:
+    """그 이름을 정하거나 읽거나 글자로 쓰는 (파일, 함수). 가져오기와 정의는 뺀다."""
     return sorted(
-        (path, owner)
-        for path, source in sources.items()
-        if "confirmable" in source
-        for node, owner in _walk(ast.parse(source))
-        if (isinstance(node, ast.Attribute) and node.attr == "confirmable")
-        or (isinstance(node, ast.Constant) and node.value == "confirmable")
+        {
+            (path, owner)
+            for path, source in sources.items()
+            if name in source
+            for node, owner in _walk(ast.parse(source))
+            if (isinstance(node, ast.Attribute) and node.attr == name)
+            or (isinstance(node, ast.Name) and node.id == name)
+            or (isinstance(node, ast.Constant) and node.value == name)
+        }
     )
 
 
-OPENING = [
-    (CONFIRM, "CancelConfirm.__init__"),
-    (CONFIRM, "CancelConfirm._round"),
+BASE, OVERSEAS = "src/ante/broker/base.py", "src/ante/broker/kis_overseas.py"
+PROOFS = [
+    (BASE, "BrokerAdapter"),
+    (BASE, "history_proved"),
+    (OVERSEAS, "KISOverseasAdapter"),
 ]
+ANSWERS = {"kis-domestic": None, "mock": None, "test": None, "kis-overseas": False}
+"등록된 타입마다의 답. ``None`` 은 이 목록을 쓰지 않는다는 답이다."
 
 
-def test_nothing_opens_the_confirmation_yet() -> None:
-    source = _sources()[CONFIRM]
-    assert opening_sites(_sources()) == OPENING
-    for condition in ("날짜의 기준이 현지다", "번호가 다시", "부분 취소인지"):
-        assert condition in (CancelConfirm.__doc__ or "")
-    assert "self.confirmable: set[str] = set()" in source
-    assert "opened = account_id in self.confirmable\n        if opened and (" in source
+def _answers(needed: frozenset[HistoryProof], paper: bool) -> dict[str, bool | None]:
+    found = {}
+    for name, kind in BROKER_REGISTRY.items():
+        adapter: BrokerAdapter = object.__new__(kind)
+        adapter.is_paper = paper  # type: ignore[attr-defined]
+        found[name] = history_proved(adapter, needed)
+    return found
 
 
-def test_control_a_place_that_opens_it_is_caught() -> None:
+def test_the_proofs_are_set_and_read_in_one_place_each() -> None:
+    sources = _sources()
+    assert proof_sites(sources, "history_proofs") == PROOFS
+    assert proof_sites(sources, "history_proved") == [(CONFIRM, "CancelConfirm._query")]
+    assert "    history_proofs = frozenset()\n" in sources[OVERSEAS]
+    assert proof_sites(sources, "confirmable") == []
+    asked = _function(sources[CONFIRM], "CancelConfirm._query").body[-1]
+    assert isinstance(asked, ast.Try)
+    assert [ast.unparse(s).splitlines()[0] for s in asked.body] == [
+        "broker = await self._get_broker(account_id)",
+        "if history_proved(broker, NEEDED) is not True:",
+        "rows: Rows = await broker.cancel_ends(since)",
+        "return rows",
+    ]
+
+
+@pytest.mark.parametrize("paper", [False, True], ids=["live", "paper"])
+def test_every_registered_type_answers_as_written(paper: bool) -> None:
+    assert NEEDED == {
+        HistoryProof.LOCAL_DATE,
+        HistoryProof.NUMBER_ONCE,
+        HistoryProof.CANCEL_DONE,
+    }
+    assert BROKER_REGISTRY["kis-overseas"].history_proofs == frozenset()
+    for needed in (NEEDED, *(frozenset({one}) for one in HistoryProof)):
+        assert _answers(needed, paper) == ANSWERS
+
+
+def test_the_proofs_of_the_live_account_do_not_open_the_paper_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    kind = BROKER_REGISTRY["kis-overseas"]
+    monkeypatch.setattr(kind, "history_proofs", NEEDED)
+    assert _answers(NEEDED, False)["kis-overseas"] is True
+    assert _answers(NEEDED, True)["kis-overseas"] is False
+
+
+def test_control_another_place_of_the_proofs_is_caught() -> None:
     line = '        logger.info("APIGateway 중지")\n'
     for way in (
-        "self._confirm.confirmable.add('a')",
-        "getattr(self._confirm, 'confirmable').add('a')",
+        "self._broker.history_proofs = NEEDED",
+        "setattr(self._broker, 'history_proofs', NEEDED)",
+        "getattr(self._broker, 'history_proofs')",
     ):
         changed = _changed(_GATEWAY, line, f"{line}        {way}\n")
-        assert (_GATEWAY, "APIGateway.stop") in opening_sites(changed)
+        found = proof_sites(changed, "history_proofs")
+        assert (_GATEWAY, "APIGateway.stop") in found
+
+
+def test_the_end_compares_the_numbers_first() -> None:
+    assert comparison_faults(_sources()[CONFIRM]) == []
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (' - {"", key[0]}', ' - {""}'),
+        ('ours.isdisjoint(row["cancelled_by"])', 'not row["cancelled_by"]'),
+        (
+            "    [row] = mine\n",
+            '    [row] = mine\n    if row["cancelled"]:\n        return ""\n',
+        ),
+    ],
+    ids=["same_number", "uncompared", "early"],
+)
+def test_control_an_end_without_the_comparison_is_caught(old: str, new: str) -> None:
+    assert comparison_faults(_changed(CONFIRM, old, new)[CONFIRM]) != []
 
 
 def test_the_error_is_caught_in_one_place_and_raised_nowhere_yet() -> None:
@@ -202,21 +319,25 @@ def test_both_exits_of_the_server_close_it_first() -> None:
     ("old", "new"),
     [
         (
-            "                self._confirm.hand(record, end)\n",
-            "                self._confirm.hand(record, end)\n"
-            "                logger.info('맡김')\n",
+            "exch))\n        return True\n",
+            "exch))\n        logger.info('맡김')\n        return True\n",
         ),
         (
-            "                ending.entrust()\n",
-            "                await self._ask()\n                ending.entrust()\n",
+            "    def _hand_over(\n",
+            "    async def _hand_over(\n",
         ),
         (" or self._blind(record)", ""),
+        ("_cancel_refused(e) and self._confirm", "self._confirm"),
+        (
+            "            self._confirm.took(event.order_id, sent.number)\n",
+            "",
+        ),
         (
             "        except CancelUnconfirmedError as sent:",
             "        except ValueError as sent:",
         ),
     ],
-    ids=["after", "wait", "blind", "swallowed"],
+    ids=["after", "wait", "blind", "unclear", "forgotten", "swallowed"],
 )
 def test_control_a_changed_handover_is_caught(old: str, new: str) -> None:
     assert len(handover_faults(_changed(_GATEWAY, old, new)[_GATEWAY])) == 1

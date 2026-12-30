@@ -155,10 +155,15 @@ class CircuitOpenError(BrokerError):
 class CancelUnconfirmedError(BrokerError):
     """취소를 보냈고 증권사가 받았으나 취소됐는지는 모름.
 
-    취소됐다는 답이 아니다. 끝은 증권사의 목록을 확인한 쪽이 낸다.
+    취소됐다는 답이 아니다. 끝은 증권사의 목록을 확인한 쪽이 낸다. ``number`` 는 응답이
+    준 취소의 번호이고, 받지 못했으면 빈 글이다.
     """
 
     code: str = "BROKER_CANCEL_UNCONFIRMED"
+
+    def __init__(self, message: str, *, number: str = "") -> None:
+        super().__init__(message)
+        self.number = number
 
 
 class ModifyNotAppliedError(BrokerError):
