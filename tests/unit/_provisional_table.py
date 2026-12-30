@@ -18,6 +18,7 @@ import json
 import logging
 import sys
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from itertools import product
 from pathlib import Path
@@ -42,8 +43,15 @@ AFTER = (0, 3, -3)
 OTHERS = ("없음", "buy 앞", "sell 앞", "buy 뒤", "sell 뒤", "buy 까닭", "sell 까닭")
 "추적하던 네 주의 주문의 방향과 체결의 때. 「까닭」은 앞에 체결됐고 그것도 까닭이다."
 SELLS = ("쉰 뒤", "반영한 뒤")
-FIRST, SOLD, PRICE = 1000.0, 950.0, 1040.0
-"처음 산 값, 판 값, 까닭이던 주문과 다른 주문의 매수의 값."
+PARTS = ("모두", "다섯 주")
+FIRST, SOLD = 1000.0, 950.0
+"처음 산 값, 판 값."
+DEAR = (1040.0, 1100.0)
+"자기 매수의 값과 외부의 매수의 값."
+PRICES = (DEAR, *product((900.0, FIRST, 1040.0), (900.0, FIRST)), (900.0, 1100.0))
+PRICES += ((FIRST, 1100.0),)
+TURNS = ("차례로", "거꾸로")
+"쉬기 앞의 일의 차례. 차례로면 외부, 그 주문, 다른 주문이다."
 type Cell = tuple[Any, ...]
 
 
@@ -77,8 +85,9 @@ def view(at: World) -> dict[str, Any]:
 class Walk:
     """칸 하나를 걷는다."""
 
-    def __init__(self, at: World) -> None:
+    def __init__(self, at: World, prices: tuple[float, float] = DEAR) -> None:
         self.at, self.truth = at, Truth()
+        self.own, self.outside = prices
         ledger: Any = at.exchange
         truth = self.truth
         ledger.holdings = lambda: (
@@ -107,7 +116,7 @@ class Walk:
         """증권사에서 체결된다. 아직 통보되지 않는다."""
         if quantity:
             side = self.sides[name]
-            price = PRICE if side == "buy" else SOLD
+            price = self.own if side == "buy" else SOLD
             self.at.exchange.fill(quantity, price, self.numbers[name])
             sign = 1 if side == "buy" else -1
             self.truth.trade(sign * quantity, price, name)
@@ -188,18 +197,27 @@ class Walk:
         return [round(float(row["pnl"]), 2), round(mine, 2)]
 
 
-async def arranged(at: World, cell: Cell) -> Walk:
+async def arranged(
+    at: World,
+    cell: Cell,
+    prices: tuple[float, float] = DEAR,
+    turn: str = TURNS[0],
+) -> Walk:
     """그 칸의 주문과 매매와 까닭을 만들고 대사를 한 번 돌린다."""
     kind, side, (first, later), before, after, other = cell
-    walk = Walk(at)
+    walk = Walk(at, prices)
     way, _, when = other.partition(" ")
     if when:
         await walk.order("다른", way, 4.0, False)
     await walk.order("그", side, 10.0, kind == "UNANSWERED")
-    walk.truth.trade(before, 1100.0 if before > 0 else SOLD)
-    walk.fill("그", first)
+    early: list[Callable[[], None]] = [
+        lambda: walk.truth.trade(before, walk.outside if before > 0 else SOLD),
+        lambda: walk.fill("그", first),
+    ]
     if when in ("앞", "까닭"):
-        walk.fill("다른", 4.0)
+        early.append(lambda: walk.fill("다른", 4.0))
+    for happens in early if turn == TURNS[0] else early[::-1]:
+        happens()
     if when == "까닭":
         await walk.doubt("HELD", "다른")
     await walk.doubt(kind, "그")
@@ -207,7 +225,7 @@ async def arranged(at: World, cell: Cell) -> Walk:
     walk.fill("그", later)
     if when == "뒤":
         walk.fill("다른", 4.0)
-    walk.truth.trade(after, 1100.0 if after > 0 else SOLD)
+    walk.truth.trade(after, walk.outside if after > 0 else SOLD)
     return walk
 
 
@@ -242,8 +260,8 @@ async def ended(walk: Walk) -> None:
 
 async def sold(at: World, cell: Cell) -> dict[str, Any]:
     """전략이 보는 것을 팔고, 적힌 손익을 때마다 적는다."""
-    *cell, when, part = cell
-    walk = await arranged(at, tuple(cell))
+    *cell, when, part, prices, turn = cell
+    walk = await arranged(at, tuple(cell), prices, turn)
     names = [name for name in ("그", "다른") if name in walk.ids]
     if when == "반영한 뒤":
         for name in names:
@@ -279,7 +297,16 @@ def sales(kinds: tuple[str, ...] = KINDS) -> list[Cell]:
     return [
         cell
         for cell in product(
-            kinds, SIDES, FILLS, BEFORE, (0,), OTHERS, SELLS, ("모두", "다섯 주")
+            kinds,
+            SIDES,
+            FILLS,
+            BEFORE,
+            (0, 3),
+            OTHERS,
+            SELLS,
+            PARTS,
+            PRICES,
+            TURNS,
         )
         if "까닭" not in cell[5] or cell[0] in OWNED
     ]
@@ -297,11 +324,12 @@ def sold_unseen(cell: Cell) -> bool:
 
 
 def bought(cell: Cell) -> bool:
-    """자기 매수의 체결이 있는가."""
-    return (cell[1] == "buy" and any(cell[2])) or cell[5].startswith("buy")
+    """처음 산 뒤의 매수가 있는가. 자기 주문이든 외부든이다."""
+    mine = (cell[1] == "buy" and any(cell[2])) or cell[5].startswith("buy")
+    return mine or cell[3] > 0 or cell[4] > 0
 
 
-LOOKS, SALES = looks()[::19], sales()[::29]
+LOOKS, SALES = looks()[::19], sales()[::697]
 "저장소의 표의 칸. 걸음이 축의 크기와 서로소라 모든 축의 값이 든다."
 
 
