@@ -59,6 +59,7 @@ REASON_ONLY = {
 }
 "고치기 전에도 어댑터에 간 것이 없고, 거부의 사유만 앞의 관문의 것으로 바뀐 칸."
 
+HELD = r"이 주문의 예약은 끝이 정해질 때까지 묶입니다.\n"
 CANCEL_REASON = "브로커가 취소 실패(False)를 반환함"
 MODIFY_REASON = "modify_partial_or_terminal_unsupported"
 
@@ -91,8 +92,9 @@ def test_the_table_has_every_cell(before: dict[str, str]) -> None:
 def test_only_the_gated_cells_differ_from_before(
     before: dict[str, str], now: dict[str, str]
 ) -> None:
-    """실전과 읽지 못한 계좌와 새 주문의 칸은 양보의 수까지 같다."""
-    differ = {cell for cell in before if before[cell] != now[cell]}
+    """실전과 읽지 못한 계좌와 새 주문의 칸은 양보의 수까지 같다. 접수 여부를 모르는
+    매수의 알림에 는 줄은 뺀다(#3945)."""
+    differ = {c for c in before if before[c] != now[c].replace(HELD, "")}
     assert differ == {gate.name(cell) for cell in gate.cells() if gated(cell)}
     assert {cell for cell in differ if not calls(before[cell])} == {
         gate.name(cell) for cell in gate.cells() if (cell[0], *cell[2:4]) in REASON_ONLY

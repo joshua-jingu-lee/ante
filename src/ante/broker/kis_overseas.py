@@ -21,6 +21,8 @@ from ante.broker.exceptions import (
 )
 from ante.broker.kis import (
     KISBaseAdapter,
+    _answered_refusal,
+    _order_outcome_unknown,
     _placed_output,
     _StopLimitCall,
     _unsent_as_refused,
@@ -178,6 +180,7 @@ class KISOverseasAdapter(KISBaseAdapter):
     broker_name: str = "한국투자증권 해외"
     broker_short_name: str = "KIS"
     purchasable_probe_symbol: str = "AAPL"
+    history_proofs = frozenset()
 
     def __init__(
         self,
@@ -419,6 +422,10 @@ class KISOverseasAdapter(KISBaseAdapter):
         """취소를 거부한다."""
         raise _refused("취소")
 
+    def refuses_cancel(self, error: Exception) -> bool:
+        """신규 주문의 거부와 같은 정의다. 접수 여부를 모르는 실패는 아니다."""
+        return _answered_refusal(error) and not _order_outcome_unknown(error)
+
     async def modify_order(
         self,
         order_id: str,
@@ -528,7 +535,7 @@ class KISOverseasAdapter(KISBaseAdapter):
         return found
 
     async def cancel_ends(self, since: str) -> list[dict[str, Any]] | None:
-        """``since`` 부터 계좌의 오늘까지의 주문마다 다섯 칸과 날짜와 ``cancelled``.
+        """``since`` 부터 계좌의 오늘까지의 주문마다 다섯 칸과 날짜와 ``cancelled_by``.
 
         체결 내역을 한 번 읽는다. 실패를 차단기와 이어진 횟수에 적지 않고 다시 묻지
         않는다. 끝까지 받지 못했거나 맞지 않는 주문이 있으면 ``IncompleteListError`` 다.
@@ -544,7 +551,7 @@ class KISOverseasAdapter(KISBaseAdapter):
             {
                 **_order(row),
                 "timestamp": row.order_date,
-                "cancelled": cancel_ended(row, found),
+                "cancelled_by": cancel_ended(row, found),
             }
             for row in kept
         ]

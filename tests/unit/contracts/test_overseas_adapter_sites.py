@@ -191,6 +191,7 @@ ANSWERS = {
     "prepare_order",
     "disconnect",
     "cancel_ends",
+    "refuses_cancel",
     "place_order",
 }
 REFUSES = {"cancel_order", "modify_order"}
@@ -208,6 +209,7 @@ LABELS = {
     "broker_name",
     "broker_short_name",
     "purchasable_probe_symbol",
+    "history_proofs",
 }
 
 

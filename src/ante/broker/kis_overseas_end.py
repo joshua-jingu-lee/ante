@@ -15,26 +15,26 @@ DONE, REFUSED = "완료", "거부"
 
 def cancel_ended(
     order: KISOverseasOrderRow, rows: Sequence[KISOverseasOrderRow]
-) -> bool:
-    """그 주문이 취소로 끝났는지. ``rows`` 는 온전한 목록의 접기 전의 모든 행이다.
+) -> frozenset[str]:
+    """그 주문을 끝낸 취소의 번호들. 비었으면 취소로 끝나지 않았다.
 
-    취소는 주문과 날짜가 같은 것만 본다. 주문이든 취소든 번호와 날짜가 같은 행이
-    여럿이면 모두 조건을 채워야 한다. 취소 하나로 읽히지 않는 행이 이 번호를 원주문으로
-    가리키면 정정으로 본다.
+    ``rows`` 는 온전한 목록의 접기 전의 모든 행이다. 취소는 주문과 날짜가 같은 것만
+    본다. 주문이든 취소든 번호와 날짜가 같은 행이 여럿이면 모두 조건을 채워야 한다.
+    취소 하나로 읽히지 않는 행이 이 번호를 원주문으로 가리키면 정정으로 본다. 번호는
+    앞의 0을 뗀 것이다.
     """
     day, number = order.order_date, order_number_key(order.order_id)
     linked = [row for row in rows if order_number_key(row.original_order_id) == number]
     revised = [row for row in linked if not _only_cancels(row)]
-    return (
-        all(_stopped(row) for row in (order, *_same(order, day, rows)))
-        and all(row.status == REFUSED for row in revised)
-        and any(
-            row.order_date == day
-            and all(
-                twin in linked and _cancel_done(twin) for twin in _same(row, day, rows)
-            )
-            for row in linked
-        )
+    if not all(_stopped(row) for row in (order, *_same(order, day, rows))) or any(
+        row.status != REFUSED for row in revised
+    ):
+        return frozenset()
+    return frozenset(
+        order_number_key(row.order_id)
+        for row in linked
+        if row.order_date == day
+        and all(twin in linked and _cancel_done(twin) for twin in _same(row, day, rows))
     )
 
 

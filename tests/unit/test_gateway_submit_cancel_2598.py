@@ -238,12 +238,13 @@ async def test_cancel_during_submit_reports_unknown_once(chain: Chain) -> None:
     assert note.message.splitlines()[-1] == f"사유: `{CANCEL_REASON}`"
     assert "매수 `005930` 10주" in note.message
     assert await chain.tracker.get("ord-1") is None
-    assert chain.budget() == (BUDGET, 0.0)
+    held = chain.budget()
+    assert held[1] > 0 and sum(held) == BUDGET
 
     await chain.stopped()
 
-    assert chain.budget() == (BUDGET, 0.0)
-    assert chain.treasury.get_reservations(BOT) == {}
+    assert chain.budget() == held
+    assert list(chain.treasury.get_reservations(BOT)) == ["ord-1"]
 
 
 async def test_cancel_before_submit_call_ends_as_a_plain_failure(db: Database) -> None:
@@ -586,7 +587,7 @@ async def test_second_cancel_while_reporting_still_cancels(chain: Chain) -> None
 
     await chain.stopped()
 
-    assert chain.budget() == (BUDGET, 0.0)
+    assert chain.budget()[1] > 0
 
 
 # ── 시간 초과 때의 실패와 알림 ─────────────────────────
@@ -616,9 +617,10 @@ async def test_timeout_failure_and_note_text(chain: Chain) -> None:
         "매수 `005930` 10주\n"
         "증권사 응답으로 접수 여부를 확인하지 못해 다시 보내지 않았습니다. "
         "증권사의 미체결·당일 주문 내역에서 접수 여부를 확인하세요.\n"
+        "이 주문의 예약은 끝이 정해질 때까지 묶입니다.\n"
         f"사유: `{reason}`"
     )
-    assert chain.budget() == (BUDGET, 0.0)
+    assert chain.budget()[1] > 0
 
 
 # ── 실제 봇의 정지·서버 종료 ─────────────────────────
@@ -743,8 +745,8 @@ async def test_bot_stop_during_submit_reports_and_finishes(bot_chain: BotChain) 
     assert bot_chain.seen.failed[0].error_code == "order_outcome_unknown"
     assert bot_chain.seen.failed[0].error_message == CANCEL_REASON
     assert len(bot_chain.seen.notes) == 1
-    assert bot_chain.budget() == (BUDGET, 0.0)
-    assert bot_chain.treasury.get_reservations(BOT) == {}
+    assert bot_chain.budget()[1] > 0
+    assert len(bot_chain.treasury.get_reservations(BOT)) == 1
 
 
 async def test_shutdown_during_submit_sends_directly(bot_chain: BotChain) -> None:
@@ -762,7 +764,7 @@ async def test_shutdown_during_submit_sends_directly(bot_chain: BotChain) -> Non
     assert len(sent) == 1
     assert sent[0].splitlines()[-1] == f"사유: `{CANCEL_REASON}`"
     assert len(bot_chain.seen.failed) == 1
-    assert bot_chain.budget() == (BUDGET, 0.0)
+    assert bot_chain.budget()[1] > 0
 
 
 async def test_bot_stop_after_response_cancels_tracked_order(

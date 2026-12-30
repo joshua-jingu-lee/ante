@@ -8,6 +8,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
+from tests.unit._stop_limit_rig import COST
 from tests.unit._unanswered_rig import GONE, TITLE
 from tests.unit._unanswered_table import CELLS, LEDGER, table, unpacked
 
@@ -22,6 +25,8 @@ STUCK = {
 "스스로 끝나지 않는 모름의 전부(받아들이는 대가)."
 
 
+FIXED = [name for name in LEDGER if name not in ("reserved", "budget")]
+"""예약은 기록이 남은 동안 묶인다(이 표는 회수를 돌리지 않는다). 그 밖의 장부는 같다."""
 OVERDUE = {"본 조회만 번호 없는 체결": {"UNREAD"}}
 """날을 넘긴 뒤의 본 조회에 번호 없는 체결이 있어 읽은 폴의 기한이 지난 길(#4000).
 매수는 번호 없는 체결의 까닭이 이미 막는다."""
@@ -36,7 +41,12 @@ async def test_only_the_record_the_notices_and_the_queries_differ(
     for cell, seen in now.items():
         for old, new in zip(before[cell], seen, strict=True):
             where = (cell, old["when"])
-            assert {n: old[n] for n in LEDGER} == {n: new[n] for n in LEDGER}, where
+            assert {n: old[n] for n in FIXED} == {n: new[n] for n in FIXED}, where
+            bound = "매수" in cell and new["record"] and new["budget"]
+            stopped = "끝남" in new["record"] and old["when"] == "정지 뒤의 폴"
+            held = COST if bound and not stopped else 0.0
+            extra_held = sum(new["reserved"]) - sum(old["reserved"])
+            assert extra_held == pytest.approx(held), where
             extra = [a for a in new["asked"] if a not in old["asked"]]
             assert all(start == end for start, end in extra), where
             assert len(new["asked"]) <= len(old["asked"]) + 3, where
@@ -53,7 +63,8 @@ async def test_only_the_record_the_notices_and_the_queries_differ(
             healed = [[], ["끝남"]] if at["when"] == "나은 뒤" else [["모름"]]
             assert at["record"] in healed, (cell, at["when"])
         if cell.startswith("이어서 돎"):
-            assert seen[-1]["record"] == [], cell
+            bound = ["끝남"] if "매수" in cell else []
+            assert seen[-1]["record"] == bound, cell
         path, order, filled = [*cell.split(" / "), "", ""][:3]
         notices = [n for at in seen for n in at["notices"]]
         ended = [n for n in notices if GONE in n or n == FOUND]

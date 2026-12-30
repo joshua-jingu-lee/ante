@@ -322,6 +322,9 @@ _OPEN_STATUS_SQL = ", ".join(f"'{s}'" for s in OPEN_ORDER_STATUSES)
 # R4는 예약에서, R6과 R8은 추적기에서, R1과 R7은 예산에서, R9는 미발행 체결에서
 # 출발한다.
 # R4는 닫혔거나 추적 기록이 없는 주문의 예약을, 그 주문의 미발행 체결이 있으면 받는다.
+# 추적 기록이 없어도 접수 여부를 모르는 채 제출 기록이 남았으면 받는다(#3945). 끝낸
+# 주문의 예약은 받지 않는다 — 실패의 통보 없이 모르게 된 매수면 정당하게 남으므로
+# 그런 시나리오는 이름으로 받는다.
 # 체결의 키는 「주문:누적」이고 누적에는 콜론이 없다.
 # R8은 R4의 반대 방향이다. 부분 체결은 예약을 넘겨 체결되면 남은 예약이 0일 수 있다.
 # R9는 정산을 기다리는 매수에 예약의 행이 있는지 본다. 멱등 표에 키가 있으면 정산은
@@ -373,6 +376,11 @@ LEDGER_QUERIES: dict[str, str] = {
                           AND instr(substr(f.fill_dedup_key, length(r.order_id) + 2),
                                     ':') = 0
                     ) THEN COALESCE(o.status, '추적 없음')
+                    WHEN o.order_id IS NULL AND EXISTS (
+                        SELECT 1 FROM order_submissions s
+                        WHERE s.order_id = r.order_id AND s.account_id = r.account_id
+                          AND s.absent_at IS NULL
+                    ) THEN '추적 없음'
                     ELSE '{"|".join(RESERVED_ORDER_STATUSES)}' END
         FROM treasury_reservations r
         LEFT JOIN order_tracker o

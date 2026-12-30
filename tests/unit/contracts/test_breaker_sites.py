@@ -30,6 +30,8 @@ GATEWAY = ("gateway/gateway.py", "APIGateway.cancel_order")
 MARK, LIMIT_MARK = "_ANSWERED_ATTR", "_LIMITED_ATTR"
 UNKNOWN = (KIS, "_order_outcome_unknown")
 OVERSEAS_REFUSED = (KIS, "_overseas_refused")
+REFUSAL = (KIS, "_answered_refusal")
+ASKED = ("broker/kis_overseas.py", "KISOverseasAdapter.refuses_cancel")
 
 
 def _calls(sources: _Sources, name: str) -> Counter[_Site]:
@@ -81,7 +83,7 @@ def test_the_breaker_counts_in_one_place_and_reads_the_mark() -> None:
         (KIS, ""): 1,
         (KIS, "_marked"): 1,
         REQUEST: 1,
-        OVERSEAS_REFUSED: 1,
+        REFUSAL: 1,
     }
     [guard] = recording_guards(sources)
     assert f"unknown or not getattr(e, {MARK}, False)" in guard
@@ -98,7 +100,7 @@ def test_one_definition_decides_the_overseas_orders() -> None:
     assert _names(sources, "_MAYBE_PLACED_ATTR") == {
         (KIS, ""): 1,
         (KIS, "_marked"): 1,
-        OVERSEAS_REFUSED: 1,
+        REFUSAL: 1,
     }
     assert _names(sources, "_OVERSEAS_NEW_ORDER_TR_IDS") == {
         (KIS, ""): 3,
@@ -106,6 +108,7 @@ def test_one_definition_decides_the_overseas_orders() -> None:
         OVERSEAS_REFUSED: 1,
     }
     assert _calls(sources, "_overseas_refused") == {UNKNOWN: 1, REQUEST: 1}
+    assert _calls(sources, "_answered_refusal") == {OVERSEAS_REFUSED: 1, ASKED: 1}
     codes = {"TTTT1002U", "TTTT1006U", "VTTT1002U", "VTTT1001U"}
     written = [
         site

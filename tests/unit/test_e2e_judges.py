@@ -885,6 +885,40 @@ def test_an_unsettled_fill_covers_a_closed_order(ledger: Path, status: str) -> N
     assert judge_ledger(ledger) == []
 
 
+def test_an_unknown_submission_covers_its_reservation(ledger: Path) -> None:
+    """접수 여부를 모르는 매수의 예약은 R4의 어긋남이 아니고 R10이 찾는다(#3945).
+
+    다른 주문이나 다른 계좌의 기록과 끝낸 기록은 받지 않는다."""
+    _reserve(ledger, "o-lost", "b1", "live")
+    row = (
+        "INSERT INTO order_submissions (order_id, account_id, bot_id, strategy_id,"
+        " symbol, side, order_type, quantity, submitted_at, submitted_date, absent_at)"
+        " VALUES ('{}', 'live', 'b1', 's', '1', 'buy', 'market', 1, '', '', {})"
+    )
+    _change(ledger, row.format("o-los", "NULL"))
+    assert _rules(judge_ledger(ledger)) == ["R4", "R10"]
+    _change(ledger, "UPDATE order_submissions SET order_id='o-lost', account_id='virt'")
+    assert _rules(judge_ledger(ledger)) == ["R4", "R10"]
+    _change(ledger, "DELETE FROM order_submissions")
+    _change(ledger, row.format("o-lost", "NULL"))
+    assert _rules(judge_ledger(ledger)) == ["R10"]
+    _change(ledger, "UPDATE order_submissions SET absent_at = 'x'")
+    (finding,) = judge_ledger(ledger)
+    assert (finding.rule, finding.key) == ("R4", "live/b1/o-lost")
+
+
+def test_a_submission_does_not_cover_a_closed_order(ledger: Path) -> None:
+    """추적 기록이 닫힌 주문의 예약은 제출 기록이 있어도 어긋남이다."""
+    _change(
+        ledger,
+        "UPDATE order_tracker SET status = 'cancelled' WHERE order_id = 'o-part'",
+        "INSERT INTO order_submissions (order_id, account_id, bot_id, strategy_id,"
+        " symbol, side, order_type, quantity, submitted_at, submitted_date)"
+        " VALUES ('o-part', 'live', 'b1', 's', '1', 'buy', 'market', 1, '', '')",
+    )
+    assert _rules(judge_ledger(ledger)) == ["R4", "R10"]
+
+
 NO_RESERVATION = [("R9", "live/b1/o-full:3.0", "예약 없음 != 예약 있음")]
 
 
@@ -1071,7 +1105,7 @@ class TestUnreadableDatabase:
             ("DROP TABLE treasury_reservations", ["R2", "R4", "R8", "R9"]),
             ("DROP TABLE fill_outbox", ["R4", "R7", "R9"]),
             ("DROP TABLE treasury_fill_dedup", ["R9"]),
-            ("DROP TABLE order_submissions", ["R10"]),
+            ("DROP TABLE order_submissions", ["R4", "R10"]),
             ("ALTER TABLE bot_budgets RENAME COLUMN returned TO back", ["R1", "R7"]),
             ("ALTER TABLE trades RENAME COLUMN order_id TO oid", ["R6"]),
         ],

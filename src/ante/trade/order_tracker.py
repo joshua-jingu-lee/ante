@@ -1565,6 +1565,11 @@ class OrderTracker:
             raise HeldFillError(order_id, fills)
         return fills
 
+    def may_live(self, account_id: str, order_id: str) -> bool:
+        """보내는 중이거나 접수 여부를 모르는 주문인지. 기다림이 없다."""
+        found = self.submissions.unanswered(account_id, Stage)
+        return any(order.order_id == order_id for order in found)
+
     def held_fills(
         self, account_id: str, bot_id: str | None = None, symbol: str | None = None
     ) -> list[HeldFill]:

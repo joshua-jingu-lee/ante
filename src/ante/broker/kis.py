@@ -298,9 +298,13 @@ def _order_outcome_unknown(error: Exception, tr_id: str = "") -> bool:
 
 def _overseas_refused(error: Exception, tr_id: str) -> bool:
     """해외의 신규 주문에 증권사가 거부라고 답한 응답인지. 다시 보내지 않는다."""
+    return tr_id in _OVERSEAS_NEW_ORDER_TR_IDS and _answered_refusal(error)
+
+
+def _answered_refusal(error: Exception) -> bool:
+    """해외의 주문의 응답 가운데 거부의 정의. 거래 코드는 부르는 쪽이 본다."""
     return (
-        tr_id in _OVERSEAS_NEW_ORDER_TR_IDS
-        and isinstance(error, APIError)
+        isinstance(error, APIError)
         and bool(getattr(error, _ANSWERED_ATTR, False))
         and not getattr(error, _MAYBE_PLACED_ATTR, False)
         and error.status_code < 500

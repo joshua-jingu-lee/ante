@@ -144,6 +144,10 @@ class _Tracker:
 
     def __init__(self) -> None:
         self.expired: set[str] = set()
+        self.submissions = SimpleNamespace(left=lambda _: [])
+
+    def may_live(self, *_: Any) -> bool:
+        return False
 
     async def get(self, order_id: str) -> Any:
         if order_id in self.expired:

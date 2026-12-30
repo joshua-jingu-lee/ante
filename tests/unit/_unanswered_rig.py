@@ -91,6 +91,8 @@ class World:
     seen: list[dict[str, Any]] = field(default_factory=list)
     asked: int = 0
     repeats: bool = False
+    reclaims: bool = True
+    """폴마다 회수를 돌린다. 앞의 소스로 뜬 표들은 회수 없이 떴으므로 돌리지 않는다."""
 
     def repeat(self) -> None:
         """모르는 주문과 같은 종목의 매수를 잇게 미복구 매수 가드를 끈다."""
@@ -114,11 +116,13 @@ class World:
         self.listen()
 
     async def poll(self) -> None:
-        """폴 하나. 실패는 주기 폴처럼 삼킨다."""
+        """폴 하나와 자금의 만료의 회수. 폴의 실패는 주기 폴처럼 삼킨다."""
         try:
             await self.desk.poll()
         except Exception:
             await within(self.desk.publisher.catch_up_once())
+        if self.reclaims:
+            await self.desk.treasury._release_expired_reservations()
 
     async def note(self, when: str) -> None:
         """그때의 돈과 보유와 기록과, 앞의 기록 뒤의 알림과 조회."""

@@ -184,7 +184,7 @@ async def test_an_exception_at_any_call_ends_the_request_once(
     for fault in early:
         [end], seen = fault.seen.refusals, fault.seen
         if lane == NEW:
-            assert seen.reserved == 0.0, fault.label
+            _assert_reserved(fault, side)
             if fault.sent and not _raised_by_the_broker(fault):
                 assert end.error_code == "order_outcome_unknown", fault.label
                 assert UNKNOWN in seen.titles, fault.label
@@ -192,6 +192,12 @@ async def test_an_exception_at_any_call_ends_the_request_once(
             assert seen.reserved == (COST if side == "buy" else 0.0), fault.label
             assert seen.tracked in ("open", "partially_filled", ""), fault.label
         assert seen.statuses[-1:] == [_status(lane)], fault.label
+
+
+def _assert_reserved(fault: Fault, side: str) -> None:
+    """제출의 기록이 남은 매수의 예약만 남는다(#3945)."""
+    held = COST if side == "buy" and fault.seen.submission is not None else 0.0
+    assert fault.seen.reserved == held, fault.label
 
 
 def _raised_by_the_broker(fault: Fault) -> bool:
@@ -233,7 +239,7 @@ def _assert_cut(fault: Fault, end: Any, lane: str, kind: str, side: str) -> None
     seen: Seen = fault.seen
     if lane == NEW:
         assert seen.tracked in ("", "failed"), fault.label
-        assert seen.reserved == 0.0, fault.label
+        _assert_reserved(fault, side)
         assert seen.rows == ["failed"], fault.label
         if fault.sent or (fault.placing and end.error_code):
             assert end.error_code == "order_outcome_unknown", fault.label
@@ -356,7 +362,7 @@ async def test_an_end_that_cannot_be_made_is_logged(
     assert seen.reserved == COST
     if lane == NEW:
         await made.desk.treasury.reclaim_bot_reservations(BOT)
-        assert made.desk.reserved() == {}
+        assert made.desk.reserved() == ({ORDER: COST} if first == "broker" else {})
 
 
 type Left = tuple[int, bool, str]
@@ -370,7 +376,7 @@ UNSENT_ENDS: dict[tuple[str, str, str], tuple[Left, Left, Left]] = {
         (1, True, "open"),
     ),
     (NEW, "lost", "before"): ((0, True, ""), (0, True, ""), (0, True, "")),
-    (NEW, "lost", "after"): ((1, False, ""), (1, False, ""), (1, False, "")),
+    (NEW, "lost", "after"): ((1, False, ""), (1, False, ""), (1, True, "")),
     (CANCEL, "ok", "before"): ((1, True, "open"), (0, True, "open"), (0, True, "open")),
     (CANCEL, "ok", "after"): (
         (2, False, "cancelled"),

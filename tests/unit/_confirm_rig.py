@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from ante.broker.exceptions import CancelUnconfirmedError
+from ante.broker.kis_overseas import KISOverseasAdapter
 from ante.core import clock
 from ante.eventbus.events import (
     NotificationEvent,
@@ -23,6 +24,7 @@ from ante.eventbus.events import (
     OrderCancelFailedEvent,
     OrderCancelledEvent,
 )
+from ante.gateway.cancel_confirm import NEEDED
 from ante.gateway.rate_limiter import RateLimitConfig
 from tests.conftest import ManualClock
 from tests.unit._async_test_utils import until
@@ -32,6 +34,12 @@ NOW = datetime(2026, 12, 29, 1, 0, tzinfo=UTC)
 DAY = "20261229"
 PRICE, LOT = 100.0, 10.0
 UNSURE = "취소를 보냈으나 확인하지 못함"
+
+
+def cancel_of(number: str) -> str:
+    """그 주문에 처음 보낸 취소의 번호."""
+    return f"C{number}"
+
 
 type Answer = Callable[["Street"], list[dict[str, Any]] | None]
 
@@ -62,7 +70,11 @@ class Naps:
 
 
 class Street(FakeBroker):
-    """보낸 취소와 물음을 때와 함께 적는 증권사. 물음마다 ``answers`` 를 차례로 준다."""
+    """보낸 취소와 물음을 때와 함께 적는 증권사. 물음마다 ``answers`` 를 차례로 준다.
+
+    ``replies`` 를 두면 취소마다 차례로 그 번호를 응답하거나 그 오류를 올린다. 없으면
+    ``cancel_of`` 의 번호다.
+    """
 
     def __init__(self) -> None:
         super().__init__()
@@ -76,6 +88,14 @@ class Street(FakeBroker):
         self.waiting = 0
         self.cut = 0
         self.sure = False
+        self.replies: list[str | Exception] = []
+        self.history_proofs: Any = None
+        self.is_paper = False
+
+    def refuses_cancel(self, error: Exception) -> bool:
+        """해외 어댑터의 판정이다."""
+        adapter: Any = self
+        return KISOverseasAdapter.refuses_cancel(adapter, error)
 
     async def cancel_order(self, order_id: str, **_: Any) -> bool:
         self.flying += 1
@@ -87,7 +107,10 @@ class Street(FakeBroker):
             self.flying -= 1
         if self.sure:
             return True
-        raise CancelUnconfirmedError("주문 전송 완료")
+        reply = self.replies.pop(0) if self.replies else cancel_of(order_id)
+        if isinstance(reply, Exception):
+            raise reply
+        raise CancelUnconfirmedError("주문 전송 완료", number=reply)
 
     async def cancel_ends(self, since: str) -> list[dict[str, Any]] | None:
         self.asked.append((clock.monotonic(), since))
@@ -112,7 +135,10 @@ def nothing(_: Street) -> list[dict[str, Any]]:
 
 
 def rows(*numbers: str, **cells: Any) -> Answer:
-    """그 번호들의 행. 칸을 주지 않으면 취소로 끝난 매수다."""
+    """그 번호들의 행. 칸을 주지 않으면 처음 보낸 취소로 끝난 매수다.
+
+    ``cancelled`` 가 거짓이면 근거가 없고, ``cancelled_by`` 를 주면 그 번호들이 근거다.
+    """
 
     def answer(_: Street) -> list[dict[str, Any]]:
         given = {
@@ -123,7 +149,11 @@ def rows(*numbers: str, **cells: Any) -> Answer:
             "timestamp": DAY,
             "cancelled": True,
         }
-        return [{"order_id": number, **given, **cells} for number in numbers]
+        found = [{"order_id": number, **given, **cells} for number in numbers]
+        for row in found:
+            by = {cancel_of(row["order_id"].zfill(10))} if row["cancelled"] else set()
+            row.setdefault("cancelled_by", frozenset(by))
+        return found
 
     return answer
 
@@ -244,7 +274,7 @@ def confirm_tasks() -> list[asyncio.Task[Any]]:
 async def confirms(
     path: Path, *, confirming: bool = True, opened: bool = True
 ) -> AsyncIterator[Confirms]:
-    """새 DB 위의 자리. ``opened`` 면 확인을 연 계좌다(제품에는 없다).
+    """새 DB 위의 자리. ``opened`` 면 여는 조건이 선 어댑터다(제품에는 없다).
 
     실패해도 붙든 것을 놓고 확인과 DB를 닫는다.
     """
@@ -261,7 +291,7 @@ async def confirms(
         if hasattr(gateway, "_confirm"):
             gateway._confirm._sleep = naps.sleep
             if opened:
-                gateway._confirm.confirmable.add(ACCOUNT)
+                street.history_proofs = NEEDED
         try:
             yield Confirms(stack, naps)
         finally:
