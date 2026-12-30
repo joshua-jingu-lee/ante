@@ -6,6 +6,7 @@ Ante의 Agent용 프로젝트 구조 INDEX를 생성한다.
 현재 Git 추적/비무시 파일 트리에 없는 stale path는 출력하지 않는다.
 한 디렉터리의 자식은 디렉터리 먼저, 그다음 파일, 각각 이름순(대소문자 무시)으로
 정렬하며, 기존 문서의 줄 순서는 읽지 않는다. `tests/` 절은 디렉터리까지만 싣는다.
+스펙 낱말 수 증감 파일의 디렉터리는 싣지 않는다.
 """
 
 from __future__ import annotations
@@ -162,11 +163,11 @@ TREE_LINE_RE = re.compile(
 GENERATED_AT_RE = re.compile(r"^> 마지막 생성 시점: (?P<value>.+)$", re.MULTILINE)
 
 
-def _load_import_guard():
-    guard_path = PROJECT_ROOT / "scripts" / "check_import_path.py"
-    spec = importlib.util.spec_from_file_location("check_import_path", guard_path)
+def _load_script(name: str):
+    path = PROJECT_ROOT / "scripts" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name, path)
     if spec is None or spec.loader is None:
-        raise RuntimeError(f"cannot load import guard: {guard_path}")
+        raise RuntimeError(f"cannot load script: {path}")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
@@ -174,7 +175,7 @@ def _load_import_guard():
 
 
 def _assert_current_worktree_import_path() -> None:
-    guard = _load_import_guard()
+    guard = _load_script("check_import_path")
     try:
         guard.check_import_path(PROJECT_ROOT)
     except guard.ImportPathCheckError as exc:
@@ -192,6 +193,11 @@ def _run_git_ls_files() -> list[str]:
         text=True,
     )
     return sorted(line for line in result.stdout.splitlines() if line)
+
+
+def spec_word_deltas_dir() -> str:
+    """스펙 낱말 수 검사기가 읽는 증감 파일의 디렉터리를 반환한다."""
+    return _load_script("check_spec_word_budget").DELTAS_DIR.as_posix()
 
 
 def _section_base_from_title(title: str) -> str:
@@ -452,7 +458,8 @@ def _render_markdown(
 
 def generate(output_path: Path, *, generated_at: str | None = None) -> str:
     comments, _existing_generated_at = _parse_existing_doc(output_path)
-    files = _run_git_ls_files()
+    deltas = f"{spec_word_deltas_dir()}/"
+    files = [path for path in _run_git_ls_files() if not path.startswith(deltas)]
     generated_at = generated_at or _today_kst()
     return _render_markdown(files, comments, generated_at)
 

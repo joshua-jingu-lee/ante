@@ -49,7 +49,12 @@ file at the repository root. A regular file mode is ``100644`` or ``100755``.
   and passing ``parse_baseline`` of ``check_spec_word_budget.py`` (loaded by
   file path next to this script), and every head key present in base with a
   value not above base. Equal values qualify. A key removed in head is a
-  decrease. A head key missing from base is ``review``.
+  decrease. A head key missing from base is ``review``. Also a spec word delta
+  file (a ``.json`` file directly under ``DELTAS_DIR`` of
+  ``check_spec_word_budget.py`` whose name does not start with ``.``) added as
+  a regular file, decoding as UTF-8 and passing ``parse_delta`` of that script,
+  with every value negative. An added delta file with a positive value is
+  ``review``, and so is modifying, deleting or renaming one, whatever its values.
 - ``review``: anything else, including copies, type changes, symlinks,
   submodules and any rename outside doc paths.
 
@@ -221,6 +226,25 @@ def _modes_ok_for_doc(change: Change) -> bool:
     return change.old_mode == change.new_mode and change.new_mode in REGULAR_MODES
 
 
+def spec_word_deltas_dir() -> str:
+    """Return the delta directory the spec word budget checker reads."""
+    directory: Path = _load_attr(
+        "_check_review_scope_spec_words", CHECK_SPEC_WORD_BUDGET_PATH, "DELTAS_DIR"
+    )
+    return directory.as_posix()
+
+
+def _is_added_spec_word_delta(change: Change) -> bool:
+    folder, _, name = change.path.rpartition("/")
+    added = change.status == "A" and _modes_ok_for_doc(change)
+    if not added or not name.endswith(".json") or name.startswith("."):
+        return False
+    try:
+        return folder == spec_word_deltas_dir()
+    except (Exception, SystemExit):
+        return False
+
+
 def classify_without_content(change: Change) -> str | None:
     """Return DOC/REVIEW when paths and modes decide; None when content must be read."""
     if change.status not in ("A", "M", "D", "R"):
@@ -244,6 +268,8 @@ def classify_without_content(change: Change) -> str | None:
         return REVIEW
     if is_doc_path(change.path):
         return DOC if _modes_ok_for_doc(change) else REVIEW
+    if _is_added_spec_word_delta(change):
+        return None
     if (
         change.status == "M"
         and (
@@ -375,10 +401,26 @@ def spec_word_baseline_lowered(old: bytes, new: bytes) -> bool:
         return False
 
 
+def spec_word_delta_all_negative(new: bytes, name: str) -> bool:
+    """True when ``new`` is a valid spec word delta whose values are all negative."""
+    try:
+        parse = _load_attr(
+            "_check_review_scope_spec_words", CHECK_SPEC_WORD_BUDGET_PATH, "parse_delta"
+        )
+        values = parse(new.decode("utf-8"), name)
+        return bool(values) and all(value < 0 for value in values.values())
+    except (Exception, SystemExit):
+        return False
+
+
 def classify(change: Change) -> str:
     decided = classify_without_content(change)
     if decided is not None:
         return decided
+    if change.status == "A":
+        added = _run_git(["cat-file", "blob", change.new_sha])
+        lowered = spec_word_delta_all_negative(added, change.path)
+        return BASELINE_LOWERED if lowered else REVIEW
     old = _run_git(["cat-file", "blob", change.old_sha])
     new = _run_git(["cat-file", "blob", change.new_sha])
     if change.path == COMMENT_BASELINE_PATH:
