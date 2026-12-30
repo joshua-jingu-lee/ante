@@ -28,6 +28,7 @@ __all__ = ["tracker"]
 def broker() -> MagicMock:
     made = MagicMock()
     made.place_order = AsyncMock(return_value="BRK-001")
+    made.prepare_order = AsyncMock(return_value=False)
     return made
 
 

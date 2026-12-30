@@ -115,10 +115,10 @@ def ready(wire: Wire, **config: Any) -> KISDomesticAdapter:
     return made
 
 
-async def end(call: Call, answer: Outcome) -> list[Any]:
+async def end(call: Call, answer: Outcome, **config: Any) -> list[Any]:
     """[보낸 수, 쉰 초, 적힌 실패, 오류의 종류, 코드, 상태, 글]."""
     wire = AnyWire(answer)
-    made = ready(wire)
+    made = ready(wire, **config)
     waits: list[float] = []
 
     async def wait(attempt: int, *_: Any) -> None:

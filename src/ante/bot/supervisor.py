@@ -205,6 +205,7 @@ class BotSupervisor:
         self._code: str | None = None
         self._task: asyncio.Task[None] | None = None
         self._handled = 0
+        self._stops = 0
         self._editing: _Edit | None = None
         self._edit_task: asyncio.Task[None] | None = None
         self._late_edit: asyncio.Task[None] | None = None
@@ -229,6 +230,11 @@ class BotSupervisor:
     def handled(self) -> int:
         """전이 함수에 넘긴 의도의 수."""
         return self._handled
+
+    @property
+    def stops(self) -> int:
+        """받은 막는 사건(정지, 삭제, 계좌 정지, 종료)의 수."""
+        return self._stops
 
     def _quiet(self) -> bool:
         """막는 사건이 남지 않았고 정지 중이 아니거나, 감독자가 닫혔다."""
@@ -299,6 +305,7 @@ class BotSupervisor:
         blocks = _blocks(event)
         if blocks:
             self._blocking += 1
+            self._stops += 1
         self._queue.put_nowait(_Item(event, blocks=blocks, expect=expect))
         return future
 
