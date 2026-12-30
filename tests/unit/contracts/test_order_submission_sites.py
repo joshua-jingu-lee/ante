@@ -169,14 +169,16 @@ def test_the_record_begins_and_ends_in_one_place() -> None:
 
 ENDS = {
     ("src/ante/broker/unanswered_orders.py", "UnansweredOrders.look"),
+    ("src/ante/broker/unanswered_orders.py", "UnansweredOrders.settle"),
 }
-"끝을 적는 자리: 환수한 봇."
+"끝을 적는 자리: 환수한 봇, 그 날의 목록의 답."
 WRITES_LEFT = [
     ("OrderSubmissions.__init__", "self._left"),
     ("OrderSubmissions.initialize", "self._left"),
     ("OrderSubmissions.tracked", "self._left.pop(order_id, None)"),
     ("OrderSubmissions._keep", "self._left[order_id]"),
     ("OrderSubmissions.end", "self._left[order_id]"),
+    ("OrderSubmissions.end", "self._left.pop(order_id, None)"),
 ]
 "거울을 쓰는 자리."
 
@@ -230,7 +232,8 @@ def commits_before(source: str, function: str) -> bool:
         and isinstance(node.ctx, ast.Store)
         and "_left" in ast.unparse(node)
     ]
-    return max(wait.lineno for wait in _awaits(body)) < min(writes)
+    waits = [node.lineno for node in ast.walk(body) if isinstance(node, ast.Await)]
+    return max(waits) < min(writes)
 
 
 def test_the_mirror_is_written_in_these_places_after_the_commit() -> None:
@@ -242,9 +245,23 @@ def test_the_mirror_is_written_in_these_places_after_the_commit() -> None:
         assert commits_before(sources[SUBMISSIONS], f"OrderSubmissions.{name}")
 
 
+def test_the_nameless_fills_of_a_day_asked_apart_have_one_reader() -> None:
+    """대사와 매수의 관문이 같은 읽기(``doubts``)만 지난다."""
+    sources = _sources()
+    assert calls(sources, "nameless") == [(TRACKER, "OrderTracker.doubts")]
+    assert calls(sources, "saw_nameless_apart") == []
+    kept = [
+        (path, owner)
+        for path, source in sources.items()
+        for node, owner in _walk(ast.parse(source))
+        if isinstance(node, ast.Attribute) and node.attr == "saw_nameless_apart"
+    ]
+    assert kept == [("src/ante/broker/unanswered_orders.py", "UnansweredOrders.settle")]
+
+
 def test_control_a_mirror_moved_before_the_commit_is_found() -> None:
-    first = '        """찾지 못해 끝냈다고 적는다."""\n'
-    moved = _changed(SUBMISSIONS, first, first + "        self._left['x'] = None\n")
+    first = "        async with self._db.transaction():\n"
+    moved = _changed(SUBMISSIONS, first, "        self._left['x'] = None\n" + first)
     assert not commits_before(moved[SUBMISSIONS], "OrderSubmissions.end")
     assert left_writes(moved) != WRITES_LEFT
     sources = _sources()

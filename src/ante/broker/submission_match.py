@@ -67,12 +67,13 @@ class Unanswered:
 class NoticeKind(Enum):
     """알릴 일의 종류. 차례로 찾지 못해 끝냄, 가를 수 없음, 행이나 봇이 여럿이다.
 
-    뒤의 하나는 짝의 함수가 내지 않는다: 아직 모름."""
+    뒤의 둘은 짝의 함수가 내지 않는다: 아직 모름, 체결이 있는 짝이 보임."""
 
     NOT_FOUND = auto()
     UNCLEAR = auto()
     SEVERAL = auto()
     LEFT = auto()
+    APPEARED = auto()
 
 
 @dataclass(slots=True)

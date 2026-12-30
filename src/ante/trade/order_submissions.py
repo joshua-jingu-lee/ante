@@ -103,6 +103,7 @@ class OrderSubmissions:
         self._sleep = sleep
         self._sending: dict[str, _Sending] = {}
         self._left: dict[str, Submission] = {}
+        self._apart: dict[tuple[str, str], Collection[str]] = {}
         self.notices = NoticeInterval()
 
     async def initialize(self) -> None:
@@ -209,16 +210,28 @@ class OrderSubmissions:
             return False
         return True
 
-    async def end(self, orders: Collection[str], at: str) -> None:
-        """찾지 못해 끝냈다고 적는다."""
-        await self._db.execute(
-            """UPDATE order_submissions SET absent_at = ?
-                WHERE absent_at IS NULL
-                  AND order_id IN (SELECT value FROM json_each(?))""",
-            (at, json.dumps([*orders])),
-        )
-        for order_id in self._left.keys() & set(orders):
+    async def end(
+        self, ended: Collection[str], at: str, dropped: Collection[str] = ()
+    ) -> None:
+        """찾지 못해 끝냈다고 적고, ``dropped`` 의 행은 지운다. 커밋 하나다."""
+        if not ended and not dropped:
+            return
+        async with self._db.transaction():
+            await self._db.execute(
+                """UPDATE order_submissions SET absent_at = ?
+                    WHERE absent_at IS NULL
+                      AND order_id IN (SELECT value FROM json_each(?))""",
+                (at, json.dumps([*ended])),
+            )
+            await self._db.execute(
+                """DELETE FROM order_submissions
+                    WHERE order_id IN (SELECT value FROM json_each(?))""",
+                (json.dumps([*dropped]),),
+            )
+        for order_id in self._left.keys() & set(ended):
             self._left[order_id] = replace(self._left[order_id], absent_at=at)
+        for order_id in dropped:
+            self._left.pop(order_id, None)
 
     def left(self, account_id: str) -> list[Submission]:
         """그 계좌의 보내기를 마치고 남은 주문. 보낸 차례다. 끝낸 것도 든다."""
@@ -228,3 +241,20 @@ class OrderSubmissions:
     def unknown(self, account_id: str) -> list[Submission]:
         """그 계좌의 접수 여부를 모르는 주문. ``absent_at`` 이 있는 것은 뺀다."""
         return [s for s in self.left(account_id) if s.absent_at is None]
+
+    def sending(self, account_id: str) -> list[Submission]:
+        """그 계좌의 보내는 중인 주문. 끝나고 지움만 남은 것은 뺀다."""
+        found = [s.submission for s in self._sending.values() if not s.over]
+        return [s for s in found if s.account_id == account_id]
+
+    def saw_nameless_apart(
+        self, account_id: str, day: str, symbols: Collection[str], *, whole: bool
+    ) -> None:
+        """따로 물은 그 날의 번호 없는 체결의 종목. 끊긴 목록이면 앞의 것에 더한다."""
+        before = () if whole else self._apart.get((account_id, day), ())
+        self._apart[account_id, day] = {*before, *symbols}
+
+    def nameless(self, account_id: str) -> set[str]:
+        """모르는 주문이 남은 날들의 번호 없는 체결의 종목."""
+        days = {(account_id, s.submitted_date) for s in self.unknown(account_id)}
+        return {name for day in days for name in self._apart.get(day, ())}

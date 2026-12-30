@@ -142,12 +142,19 @@ class World:
                 [names.get(t["order_id"], ""), t["status"], t["recorded_filled_qty"]]
                 for t in tracked
             ],
+            "sent": [
+                [body.get(k, "") for k in ("PDNO", "ORGN_ODNO", "RVSE_CNCL_DVSN_CD")]
+                for _, body in self.exchange.sent
+            ],
+            "updates": self.desk.script.statuses(),
             "doubts": sorted({d.kind.name for d in self.desk.tracker.doubts(ACCOUNT)}),
             "record": ["모름" if r["absent_at"] is None else "끝남" for r in rows],
             "notices": [f"{n.level}: {n.title}" for n in self.told],
             "asked": [list(a) for a in self.exchange.asked[self.asked :]],
         }
         self.told.clear()
+        self.exchange.sent.clear()
+        self.desk.script.updates.clear()
         self.asked = len(self.exchange.asked)
         self.seen.append(found)
 
@@ -204,7 +211,7 @@ def kill(at: World, where: str, title: str = "") -> list[str]:
     """그 자리에 처음 닿으면 죽는다. 자리는 알림이나 문장의 앞과 뒤다.
 
     ``notice`` 는 제목에 ``title`` 이 든 알림이고, ``end`` 와 ``drop`` 은 제출 기록의
-    끝을 적는 문장과 지우는 문장이다. 닿은 자리를 준다.
+    끝을 적는 문장과 지우는 문장, ``close`` 는 그 저장의 커밋이다. 닿은 자리를 준다.
     """
     side, what = where.split(" ")
     died: list[str] = []
@@ -232,6 +239,15 @@ def kill(at: World, where: str, title: str = "") -> list[str]:
         return done
 
     db.execute = execute
+    if what == "close":
+        store: Any = at.desk.tracker.submissions
+        close = store.end
+
+        async def closed(*given: Any) -> Any:
+            await close(*given)
+            die()
+
+        store.end = closed
     if what == "notice":
         priority = 100 if side == "앞" else -1
         at.desk.bus.subscribe(NotificationEvent, noticed, priority=priority)
