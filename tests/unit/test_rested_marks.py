@@ -196,12 +196,15 @@ async def test_a_difference_an_open_order_explains_keeps_the_mark(
     assert (marks(ready), await judged(ready.desk, SAME)) == ([], "")
 
 
-@pytest.mark.parametrize("how", ["멈춘 봇", "--fix 없는 대사"])
-@pytest.mark.parametrize("why", [False, True])
+@pytest.mark.parametrize(
+    ("how", "why"),
+    [("멈춘 봇", False), ("--fix 없는 대사", False), ("--fix 없는 대사", True)],
+)
 async def test_a_round_that_only_looks_neither_sets_nor_clears(
     ready: Bench, how: str, why: bool
 ) -> None:
-    """받아들이는 대가: 멈춘 봇의 차이에는 까닭이 있어도 세우지 않는다."""
+    """받아들이는 대가: 멈춘 봇의 까닭 없는 차이에는 세우지 않는다. 보기만 하는 명령은
+    까닭이 있어도 세우지 않는다."""
 
     async def look() -> None:
         if how == "멈춘 봇":
@@ -225,6 +228,42 @@ async def test_a_round_that_only_looks_neither_sets_nor_clears(
     clear(ready)
     ready.exchange.positions = {SYMBOL: HELD}
     await look()
+    assert marks(ready) == []
+
+
+@pytest.mark.parametrize("shape", [WHOLE, NO_KEYS])
+async def test_a_stopped_bot_rests_for_a_reason_as_a_running_one_does(
+    ready: Bench, shape: str
+) -> None:
+    """멈춘 봇의 까닭으로 쉰 종목에도 선다. 장부는 고치지 않고, 까닭이 끝나도 봇이
+    도는 대사까지 남는다(#3945)."""
+    ready.bots = "stopped"
+    doubt(ready)
+    await ready.reconcile(shape)
+    clear(ready)
+    await ready.reconcile(shape)
+    assert marks(ready) == [MARK]
+    assert await judged(ready.desk, SAME) == PENDING
+    assert (await ready.book())[0] == HELD
+    ready.bots = "running"
+    await ready.reconcile(shape)
+    assert (marks(ready), (await ready.book())[0]) == ([], HELD + 3)
+
+
+async def test_a_stopped_bot_rests_for_the_shrinking_too(ready: Bench) -> None:
+    """줄이는 보정의 예외로 쉰 종목도 같다. 체결을 다 확인하지 못한 것이다."""
+    await ready.order("sell", "failed")
+    ready.desk.tracker._history_whole.clear()
+    ready.exchange.positions = {SYMBOL: 3.0}
+    ready.bots = "stopped"
+    await ready.reconcile(NO_KEYS)
+    assert marks(ready) == [(BOT, SYMBOL, REASON_SELL_UNCONFIRMED)]
+
+
+async def test_an_outside_buy_of_a_stopped_bot_is_not_put_off(ready: Bench) -> None:
+    """기동의 첫 대사가 미루는 외부 매수는 까닭이 아니다. 멈춘 봇에는 서지 않는다."""
+    ready.bots = "stopped"
+    await ready.reconcile(skip_external_buy=True)
     assert marks(ready) == []
 
 
@@ -669,8 +708,8 @@ async def test_the_notice_of_an_order_is_unchanged(ready: Bench) -> None:
 
 
 async def test_a_mark_does_not_survive_a_restart(ready: Bench, hands: Hands) -> None:
-    """받아들이는 대가: 표지는 메모리에 있다. 다시 띄우면 까닭이 남은 종목은 봇이
-    실행된 뒤의 첫 대사가 다시 세우고, 끝난 종목은 고친다. 그 앞은 판정대로다."""
+    """받아들이는 대가: 표지는 메모리에 있다. 다시 띄우면 대사가 다시 세울 때까지
+    판정대로다. 기동의 차례는 ``test_restart_rests.py`` 가 본다."""
     await rested(ready)
     await ready.desk.shut()
     again = Bench(await hands.boot(start=False), ready.exchange)
@@ -683,10 +722,8 @@ async def test_a_mark_does_not_survive_a_restart(ready: Bench, hands: Hands) -> 
     again.bots = "stopped"
     doubt(again)
     await again.reconcile()
-    assert marks(again) == []
-    again.bots = "running"
-    await again.reconcile()
     assert marks(again) == [MARK]
     clear(again)
+    again.bots = "running"
     await again.reconcile()
     assert (marks(again), (await again.book())[0]) == ([], HELD + 3)

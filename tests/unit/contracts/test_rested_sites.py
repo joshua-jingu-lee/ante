@@ -3,6 +3,7 @@
 - 표지를 세우고 내리는 자리는 대사뿐이고, 읽는 자리는 까닭의 읽기와 앞당김뿐이다.
 - 까닭을 안 뒤와 막힌 쓰기의 뒤에 기다림 없이 세운다. 발행을 기다리는 사이에 까닭이
   풀리면 틈이 난다.
+- ``--fix`` 의 답은 대사의 바로 뒤에 표지를 한 번 더 읽는다(#3945).
 - 보유를 물어 대사를 부르는 자리는 둘이고, 둘 다 묻기 앞에 표지의 목록을 떠서 두 갈래에
   넘긴다. 물은 뒤에 뜨면 그 사이에 다른 회가 세운 표지를 낡은 보유로 내린다.
 - 내리는 것은 회의 끝의 한 번이다. 예외로 끝난 회는 닿지 않는다.
@@ -32,7 +33,7 @@ OFFLINE = ("cli/commands/broker.py", "reconcile._run_reconcile")
 HOLDS = {(TRACKER, f"OrderTracker.{name}") for name in ("rest", "rests", "rejudged")}
 CALLS: dict[str, list[_Site]] = {
     "rest": [ROUND, ROUND],
-    "rests": [(TRACKER, "OrderTracker.doubts"), HANDED, PERIODIC, MANUAL],
+    "rests": [(TRACKER, "OrderTracker.doubts"), HANDED, PERIODIC, MANUAL, MANUAL],
     "rejudged": [DETECT, ROUND],
     "only_rested": [LOOP, (RECONCILER, "PositionReconciler.only_rested")],
 }
@@ -42,7 +43,7 @@ ANSWERS = {
     "delayed": "세운다: 첫 대사가 외부 매수를 미룬다",
     "doubt is not None": "세운다: 까닭으로 쉰다",
     "is_detect_only": "내린다: 미귀속 보유. 줄이는 보정의 예외는 세운다",
-    "dry_run": "남긴다: 보기만 한다",
+    "dry_run": "남긴다: 보기만 한다. 멈춘 봇의 까닭은 위의 갈래가 세운다",
 }
 "대사의 반복을 넘기는 갈래의 조건과, 그때 표지의 답."
 
@@ -99,8 +100,9 @@ def test_the_marks_are_taken_before_the_holdings_are_asked() -> None:
     )
     for name in ("reconcile", "detect_account_level"):
         assert called(sources, name) == sorted([PERIODIC, MANUAL]), name
-    for site in (PERIODIC, MANUAL):
-        assert [name for _, name in asked(sources, site)] == IN_ORDER
+    answer = [*IN_ORDER[:3], "rests", IN_ORDER[3]]
+    for site, order in ((PERIODIC, IN_ORDER), (MANUAL, answer)):
+        assert [name for _, name in asked(sources, site)] == order
         kept = [
             ast.unparse(node)
             for where, node in _nodes({site[0]: sources[site[0]]})
@@ -115,11 +117,11 @@ def test_control_marks_taken_after_the_holdings_are_found() -> None:
     take = "    began = svc.reconciler.rests(account_id)\n"
     ask = "    broker_positions = one_row_each(await broker.get_account_positions())\n"
     late = _changed(MANUAL[0], take + ask, ask + take)
-    assert [name for _, name in asked(late, MANUAL)] != IN_ORDER
+    assert [name for _, name in asked(late, MANUAL)][:2] != IN_ORDER[:2]
     dropped = _changed(
         MANUAL[0], "account_id=account_id, began=began\n", "account_id=account_id\n"
     )
-    assert [name for _, name in asked(dropped, MANUAL)] != IN_ORDER
+    assert [name for _, name in asked(dropped, MANUAL)][-1] != IN_ORDER[-1]
 
 
 def body(sources: _Sources) -> list[ast.stmt]:

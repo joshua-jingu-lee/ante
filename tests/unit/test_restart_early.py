@@ -1,0 +1,54 @@
+"""멈춘 봇의 표지가 있는 동안 주기 대사는 앞당겨 돌지 않는다 (#3945 PR 3c-1).
+
+다시 띄운 뒤의 표지는 봇이 멈춘 채 선다. 멈춘 봇의 대사는 그것을 내리지 못하므로,
+앞당긴 회를 그때 쓰면 봇을 다시 실행한 뒤 온 주기를 막는다.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from tests.unit._received_rows_table import HELD, Bench
+from tests.unit._stop_limit_rig import hands
+from tests.unit._unfinished_rig import ACCOUNT
+from tests.unit.test_rested_early import STEP, Then, _clear, ready, rounds
+
+__all__ = ["hands", "ready"]
+
+
+@pytest.mark.parametrize("started", [90.0, 700.0, 1700.0])
+async def test_the_round_comes_forward_after_the_bot_is_started(
+    ready: Bench, monkeypatch: pytest.MonkeyPatch, started: float
+) -> None:
+    """봇을 실행한 뒤의 확인과 읽은 폴 하나의 뒤에 돌아 푼다. 온 주기가 아니다."""
+    ready.bots = "stopped"
+    _clear(ready)
+
+    def start() -> None:
+        ready.bots = "running"
+
+    then: Then = {started: start}
+    ran = await rounds(ready, monkeypatch, started + 3 * STEP, then=then)
+    assert started < ran[0] <= min(started + 3 * STEP, 1800.0)
+    assert (await ready.book())[0] == HELD + 3
+    assert ready.desk.tracker.rests(ACCOUNT) == []
+
+
+async def test_a_stopped_bot_brings_no_early_round(
+    ready: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready.bots = "stopped"
+    _clear(ready)
+    assert await rounds(ready, monkeypatch, 3700.0) == [1800.0, 3600.0]
+    assert len(ready.desk.tracker.rests(ACCOUNT)) == 1
+
+
+async def test_a_running_bot_of_another_account_does_not_count(
+    ready: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready.bots = "stopped"
+    _clear(ready)
+    listed = ready._listed
+    other = {"bot_id": "x", "account_id": "other", "status": "running"}
+    monkeypatch.setattr(ready, "_listed", lambda: [*listed(), other])
+    assert await rounds(ready, monkeypatch, 1900.0) == [1800.0]

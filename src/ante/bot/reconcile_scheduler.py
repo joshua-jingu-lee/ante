@@ -184,6 +184,7 @@ class ReconcileScheduler:
                     account_id=account_id,
                     skip_external_buy=skip_external_buy,
                     dry_run=not is_running,
+                    rest_stopped=not is_running,
                     received_only=received_only,
                     began=began,
                 )
@@ -223,7 +224,11 @@ class ReconcileScheduler:
         return all_corrections
 
     async def _loop(self) -> None:
-        """interval 간격으로 run_once()를 부른다. 미룬 종목만 남으면 한 번 앞당긴다."""
+        """interval 간격으로 run_once()를 부른다. 미룬 종목만 남으면 한 번 앞당긴다.
+
+        도는 봇이 없으면 앞당기지 않는다. 멈춘 봇의 대사는 표지를 내리지 못해, 앞당긴
+        회를 쓰고 나면 다시 실행한 뒤 온 주기를 막는다.
+        """
         early = False
         while True:
             left, once, early, first = self._interval, early, False, None
@@ -231,6 +236,10 @@ class ReconcileScheduler:
                 await asyncio.sleep(EARLY_CHECK_SECONDS)
                 left -= EARLY_CHECK_SECONDS
                 read = self._reconciler.only_rested(self._broker_account_id)
+                bots = self._bot_manager.list_bots()
+                now = {(b.get("account_id"), b.get("status")) for b in bots}
+                if (self._broker_account_id, "running") not in now:
+                    read = None
                 first = read if read is None or first is None else first
                 early = first is not None and read is not None and read > first
             if not early:

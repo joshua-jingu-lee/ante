@@ -1292,6 +1292,11 @@ class OrderTracker:
             logger.exception("추적기를 읽지 못해 대사가 쉼: %s %s", account_id, symbol)
         return FillDoubt.UNSEEN if account_id in asked else FillDoubt.UNREAD
 
+    def may_rest(self, account_id: str) -> bool:
+        """대사가 쉴 까닭이 계좌에 있는지. 어느 종목인지는 ``fill_doubt`` 가 답한다."""
+        unread = self._history_since.keys() - self._history_seen | self._unread
+        return account_id in unread or bool(self.doubts(account_id, Stage))
+
     def rest(self, account_id: str, bot_id: str, symbol: str, reason: str) -> None:
         """대사가 그 종목을 미뤘다. 다시 판정할 때까지 매수의 관문이 열리지 않는다."""
         found = [d.record for d in self._doubts_on(account_id, symbol)]

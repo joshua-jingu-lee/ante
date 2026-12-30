@@ -95,6 +95,7 @@ class PositionReconciler:
         account_id: str,
         skip_external_buy: bool = False,
         dry_run: bool = False,
+        rest_stopped: bool = False,
         received_only: bool = False,
         began: Collection[Rested] = (),
     ) -> list[dict[str, Any]]:
@@ -105,6 +106,7 @@ class PositionReconciler:
                 발행을 **건너뛴다**(경고 로그만). 체결 복구(fill catch-up)가
                 성공하지 못한 계좌에서, 미복구 ante 체결을 "외부 매수" 로
                 오분류하는 것을 막는다. 다른 분류는 영향받지 않는다.
+            rest_stopped: 멈춘 봇의 대사다. ``dry_run`` 이어도 까닭의 표지는 세운다.
             received_only: 끝까지 오지 않은 보유다. 받은 행에 있는 종목만 견준다.
             began: 보유를 묻기 앞의 :meth:`rests`. 이 회는 여기 있는 표지만 내린다.
         """
@@ -223,9 +225,11 @@ class PositionReconciler:
                 reason, is_external_buy = doubt.value, False
 
             delayed = is_external_buy and skip_external_buy
-            if dry_run and reason != REASON_UNATTRIBUTED_HOLDING:
+            unsure = doubt is not None or reason == REASON_SELL_UNCONFIRMED
+            looks = dry_run and not (rest_stopped and unsure)
+            if looks and reason != REASON_UNATTRIBUTED_HOLDING:
                 stay.add(sent_symbol(symbol))
-            elif doubt is not None or delayed or reason == REASON_SELL_UNCONFIRMED:
+            elif unsure or delayed:
                 rest(account_id, bot_id, symbol, reason)
 
             if delayed:
