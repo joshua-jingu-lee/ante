@@ -98,8 +98,9 @@ TRACKED = {
 async def test_the_real_answers_end_only_the_named_cells(raw: None) -> None:
     """원주문의 칸을 하나씩 바꾼 것과 다른 행의 모든 꼴과 추적의 꼴의 곱.
 
-    한국의 날짜로 적힌 답은 제출일과 달라 하나도 취소가 아니다. 일부 체결된 채 끝난
-    행이 둘이면 어댑터가 맞지 않는 주문으로 보고 목록 전체를 오류로 올린다.
+    한국의 날짜로 적힌 답은 제출일과 달라 취소가 아니다. 같은 번호의 전날의 행과 그
+    취소가 제출일의 것인 칸만 취소다. 일부 체결된 채 끝난 행이 둘이면 어댑터가 맞지 않는
+    주문으로 보고 목록 전체를 오류로 올린다.
     """
     wrong, tally = [], Counter[bool]()
     variants = [(axis, name) for axis, given in FIRST_SIX.items() for name in given]
@@ -113,12 +114,13 @@ async def test_the_real_answers_end_only_the_named_cells(raw: None) -> None:
             )
             twins = {"하나": [], "같은 행이 둘": [order], "다른 행이 둘": [open_twin]}
             for sent, changed, twin, again in itertools.product(
-                ends.CANCELS, ends.CHANGES, ends.TWINS, ("없음", "다음 날에")
+                ends.CANCELS, ends.CHANGES, ends.TWINS, ends.REUSED
             ):
                 rows: list[Any] = [*twins[twin], order, *cancels[sent]]
                 rows += changes[changed]
                 if again != "없음":
-                    rows.append(ends.row(ends.ORDER, ord_dt=days[2]))
+                    day = days[0] if again == "전날에" else days[2]
+                    rows.append(ends.row(ends.ORDER, ord_dt=day))
                 try:
                     found = await Orders(pages_of(rows)).adapter.cancel_ends(DAY)
                 except IncompleteListError:
@@ -134,6 +136,12 @@ async def test_the_real_answers_end_only_the_named_cells(raw: None) -> None:
                     and (name, twin) != ("일부", "같은 행이 둘")
                 )
                 filled = float(cells["filled"])
+                right |= (basis, again, sent, filled) == (
+                    "한국",
+                    "전날에",
+                    "전날",
+                    0.0,
+                ) and changed in ends.ENDED["정정의 행"]
                 for tracked, given in TRACKED.items():
                     now = replace(ORDER, recorded_filled_qty=filled)
                     ended = doubt(replace(now, **given), found) == ""
@@ -142,4 +150,4 @@ async def test_the_real_answers_end_only_the_named_cells(raw: None) -> None:
                         wrong.append((basis, axis, name, sent, changed, twin, again))
     assert wrong[:5] == []
     assert tally[True] > 0
-    assert tally.total() == 2 * len(variants) * 18 * 5 * 3 * 2 * len(TRACKED)
+    assert tally.total() == 2 * len(variants) * 18 * 5 * 3 * 3 * len(TRACKED)

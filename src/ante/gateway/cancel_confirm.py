@@ -80,6 +80,7 @@ class CancelConfirm:
         self._sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep
         self._lines: dict[str, _Line] = {}
         self._ends: set[asyncio.Task[Any]] = set()
+        self._limit = inf
         self.closed = False
 
     @contextmanager
@@ -102,17 +103,18 @@ class CancelConfirm:
             line.task = asyncio.create_task(run, context=Context())
 
     async def close(self) -> None:
-        """더 맡지 않고 맡은 것을 모두 끝낸다. 나간 물음과 끝은 기한까지만 기다린다."""
+        """더 맡지 않고 맡은 것을 모두 끝낸다. 여러 번 불러도 기한은 처음의 하나다."""
         self.closed = True
-        limit = asyncio.get_running_loop().time() + ANSWER_SECONDS
-        lines = self._lines.values()
+        now = asyncio.get_running_loop().time()
+        self._limit = min(self._limit, now + ANSWER_SECONDS)
+        lines = list(self._lines.values())
         runs = {line.task for line in lines if line.task is not None}
         for run in runs:
             run.cancel()
-        await _wait(runs, limit)
+        await self._wait(runs)
         for line in lines:
             await self._give_up(line)
-        await _wait(self._ends | {x.asking for x in lines if x.asking}, limit)
+        await self._wait(self._ends | {x.asking for x in lines if x.asking})
 
     async def _run(self, account_id: str, line: _Line) -> None:
         """맡은 것이 없어질 때까지 묻는다. 예외와 취소에서도 모두 끝낸 뒤 나간다."""
@@ -149,7 +151,7 @@ class CancelConfirm:
             await asyncio.wait({line.asking}, timeout=ANSWER_SECONDS)
             rows = line.asking.result() if line.asking.done() else None
         line.due = clock.monotonic() + AGAIN_SECONDS
-        await self._each(self._settle(line, one, rows) for one in batch)
+        await self._each(self._settle(line, x, x.asked, rows) for x in batch)
 
     async def _query(self, account_id: str, since: str) -> Rows:
         """증권사에 묻는다. 실패는 경고만 남긴다."""
@@ -161,7 +163,7 @@ class CancelConfirm:
             logger.warning("취소의 확인의 조회 실패: %s", account_id, exc_info=True)
             return None
 
-    async def _settle(self, line: _Line, one: _Sent, rows: Rows) -> None:
+    async def _settle(self, line: _Line, one: _Sent, asked: int, rows: Rows) -> None:
         """지금의 추적과 답으로 하나를 가른다. 처리 중일 수 있으면 한 번 더 둔다."""
         why: str | None = "추적이나 목록을 읽지 못했다"
         with suppress(Exception):
@@ -172,7 +174,7 @@ class CancelConfirm:
                 )
             elif rows is not None:
                 why = doubt(order, rows)
-        if why is not None or one.asked > 1:
+        if why is not None or asked > 1:
             await self._end(line, one, "취소로 끝나지 않았다" if why is None else why)
 
     async def _latest(self, order_id: str) -> OrderTrackerRecord:
@@ -193,7 +195,13 @@ class CancelConfirm:
         self._ends |= tasks
         for task in tasks:
             task.add_done_callback(self._ends.discard)
-        await _wait(tasks, asyncio.get_running_loop().time() + ANSWER_SECONDS)
+        await self._wait(tasks)
+
+    async def _wait(self, tasks: set[asyncio.Task[Any]]) -> None:
+        """끊지 않고 기다린다. 한 번의 기한과 닫기의 기한을 넘기지 않는다."""
+        if tasks:
+            left = self._limit - asyncio.get_running_loop().time()
+            await asyncio.wait(tasks, timeout=max(0.0, min(left, ANSWER_SECONDS)))
 
     async def _end(self, line: _Line, one: _Sent, why: str) -> None:
         """맡은 끝을 한 번 내는 하나뿐인 자리. 발행의 예외는 ``Ending`` 이 남긴다."""
@@ -205,10 +213,3 @@ class CancelConfirm:
             logger.warning("%s (order_id=%s)", why, one.order.order_id)
         with suppress(Exception):
             await one.end(why)
-
-
-async def _wait(tasks: set[asyncio.Task[Any]], limit: float) -> None:
-    """그때까지만 기다린다. 끊지 않는다."""
-    if tasks:
-        left = limit - asyncio.get_running_loop().time()
-        await asyncio.wait(tasks, timeout=max(0.0, left))

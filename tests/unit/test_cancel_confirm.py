@@ -6,6 +6,7 @@ import asyncio
 import itertools
 import logging
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import UTC, timedelta
 from pathlib import Path
 from typing import Any
@@ -384,6 +385,136 @@ async def test_a_stuck_subscriber_holds_neither_the_next_nor_the_close(
     assert desk.ended() == {(order_id, end): 1 for order_id, _ in opened}
 
 
+@pytest.mark.parametrize("what", ["subscriber", "question", "both", "unstarted"])
+async def test_both_exits_together_wait_only_one_limit(
+    desk: Confirms, monkeypatch: pytest.MonkeyPatch, what: str
+) -> None:
+    """정상 종료는 두 출구를 모두 지난다. 답하지 않는 것이 있어도 기한은 하나다.
+
+    ``unstarted`` 는 멈춘 구독자에 시작하기 전에 끊긴 확인이 겹친 때다.
+    """
+    opened = [await desk.open() for _ in range(2)]
+    stuck = asyncio.Event()
+    monkeypatch.setattr(cancel_confirm, "ANSWER_SECONDS", 0.5)
+    if what in ("question", "both"):
+        desk.street.stuck = asyncio.Event()
+
+    async def hang(_: Any) -> None:
+        await stuck.wait()
+
+    if what != "question":
+        desk.stack.bus.subscribe(OrderCancelFailedEvent, hang, priority=-5)
+    await desk.cancel(opened[0][0])
+    await desk.rest()
+    if desk.street.stuck is not None:
+        desk.naps.wake()
+        await until(lambda: desk.street.waiting == 1)
+    if what == "unstarted":
+        record = await desk.tracker.get(opened[1][0])
+        assert record is not None
+        desk.gateway._confirm.hand(replace(record, account_id="other"), hang)
+    loop = asyncio.get_running_loop()
+    began = loop.time()
+    try:
+        await asyncio.wait_for(_shutdown(desk.stack.services()), 10.0)
+        await asyncio.wait_for(_close_db_on_exit(desk.stack.services()), 10.0)
+        took = loop.time() - began
+        assert 0.5 <= took < 0.9
+        assert desk.ended() == {(opened[0][0], FAILED): 1}
+    finally:
+        stuck.set()
+        if desk.street.stuck is not None:
+            desk.street.stuck.set()
+    await until(lambda: confirm_tasks() == [])
+    assert desk.street.cut == 0
+
+
+async def test_a_close_cut_short_is_finished_by_the_next(desk: Confirms) -> None:
+    """서버의 종료의 기한이 닫기를 끊어도 다음 출구가 남은 것을 끝낸다."""
+    order_id, _ = await desk.open()
+    told: list[str] = []
+
+    async def end(why: str) -> None:
+        told.append(why)
+
+    record = await desk.tracker.get(order_id)
+    assert record is not None
+    confirm = desk.gateway._confirm
+    first = asyncio.create_task(confirm.close())
+    confirm.hand(record, end)
+    await asyncio.sleep(0)
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    assert told == []
+    await confirm.close()
+    assert told == [f"{UNSURE}: 확인이 끊겼다"]
+
+
+async def test_a_cancel_of_a_new_account_does_not_break_the_close(
+    desk: Confirms,
+) -> None:
+    opened = [await desk.open() for _ in range(2)]
+    told: list[str] = []
+    confirm = desk.gateway._confirm
+
+    async def end(why: str) -> None:
+        with confirm.underway(f"new-{len(told)}"):
+            told.append(why)
+
+    for (order_id, _), account_id in zip(opened, ("a", "b"), strict=True):
+        record = await desk.tracker.get(order_id)
+        assert record is not None
+        confirm.hand(replace(record, account_id=account_id), end)
+    await confirm.close()
+    assert told == [f"{UNSURE}: 확인이 끊겼다"] * 2
+
+
+async def test_a_late_read_of_the_first_round_waits_for_the_second_answer(
+    desk: Confirms, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cancel_confirm, "ANSWER_SECONDS", 0.05)
+    order_id, number = await desk.open()
+    await desk.cancel(order_id)
+    await desk.rest()
+    held, read, reads = asyncio.Event(), desk.tracker.get, []
+
+    async def late(wanted: str) -> Any:
+        reads.append(wanted)
+        if len(reads) == 1:
+            await held.wait()
+        return await read(wanted)
+
+    desk.tracker.get = late  # type: ignore[method-assign]
+    desk.street.answers = [nothing, rows(number)]
+    desk.naps.wake()
+    await until(lambda: len(desk.street.asked) == 1 and desk.naps.parked)
+    monkeypatch.setattr(cancel_confirm, "ANSWER_SECONDS", 5.0)
+    desk.street.stuck = asyncio.Event()
+    while desk.street.waiting == 0:
+        await desk.rest_or_asking()
+        if desk.street.waiting == 0:
+            desk.naps.wake()
+    held.set()
+    await until(lambda: len(confirm_tasks()) == 2)
+    assert desk.ended() == {}
+    desk.street.stuck.set()
+    await desk.settle()
+    assert desk.ended() == {(order_id, CANCELLED): 1}
+
+
+async def test_a_request_that_never_left_starts_the_calm_again(desk: Confirms) -> None:
+    """증권사에 닿지 않고 실패한 취소도 나가 있는 취소로 센다."""
+    order_id, _ = await desk.open()
+    start = clock.monotonic()
+    await desk.cancel(order_id)
+    await desk.pass_time(0.5)
+    await desk.cancel("없는 주문")
+    await desk.settle()
+    assert desk.street.asked[0][0] == start + 1.5
+    assert len(desk.street.sent) == 1
+
+
 BETWEEN = {
     "일부 체결": ("fill", 4.0, FAILED, "partially_filled"),
     "전량 체결": ("fill", LOT, FAILED, "filled"),
@@ -418,6 +549,37 @@ async def test_what_the_poll_wrote_while_the_record_was_read_wins(
     assert changed == [order_id]
     assert desk.ended() == {(order_id, kind): 1}
     assert await desk.status(order_id) == status
+
+
+async def test_the_compared_fills_are_the_ones_at_the_end(desk: Confirms) -> None:
+    """추적을 읽을 때마다 폴이 더 반영한다. 끝의 때의 누적이 견준 누적과 같다."""
+    order_id, number = await desk.open()
+    desk.street.answers = [rows(number, filled_quantity=4.0)]
+    await desk.cancel(order_id)
+    read, fills = desk.tracker.get, [4.0, 6.0, 8.0]
+    seen: list[float] = []
+    inside: list[str] = []
+
+    async def late(wanted: str) -> Any:
+        found = await read(wanted)
+        if desk.street.asked and fills and not inside:
+            inside.append(wanted)
+            await desk.stack.fill(number, fills.pop(0), 100.0)
+            inside.clear()
+        return found
+
+    def ending(_: Any) -> None:
+        seen.extend(
+            record.recorded_filled_qty
+            for record in desk.tracker._open_cache.values()
+            if record.order_id == order_id
+        )
+
+    desk.tracker.get = late  # type: ignore[method-assign]
+    desk.stack.bus.subscribe(OrderCancelledEvent, ending, priority=200)
+    await desk.settle()
+    assert desk.ended() == {(order_id, CANCELLED): 1}
+    assert seen == [4.0]
 
 
 async def test_a_fill_that_comes_with_the_end_is_kept(desk: Confirms) -> None:

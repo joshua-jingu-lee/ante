@@ -195,6 +195,9 @@ class Confirms:
     async def rest(self) -> None:
         await until(lambda: self.at_rest, "확인이 쉬기를")
 
+    async def rest_or_asking(self) -> None:
+        await until(lambda: self.at_rest or self.street.waiting > 0)
+
     async def settle(self, before: Callable[[], Any] | None = None) -> None:
         """확인이 끝날 때까지 시각을 보낸다."""
         while True:
