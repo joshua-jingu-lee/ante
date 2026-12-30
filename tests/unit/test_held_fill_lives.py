@@ -38,6 +38,7 @@ from tests.unit._unfit_rig import (
     FREED,
     HELD,
     PRICE,
+    READ,
     TOLD,
     UNREAD,
     place,
@@ -321,7 +322,7 @@ async def test_a_cut_answer_does_not_end_the_day(hands: Hands) -> None:
     at.desk.broker.get_order_history = AsyncMock(side_effect=cut)
     for _ in range(2):
         await polled(at)
-    assert reasons(at) == ["다시 띄운 뒤 그 날의 내역을 보지 못했다"]
+    assert reasons(at) == ["그 날의 내역을 끝까지 보지 못했다"]
     assert at.desk.reserved() == {at.order_id: RESERVED}
 
 
@@ -336,7 +337,7 @@ async def test_a_day_seen_unfit_is_held_by_its_number(hands: Hands) -> None:
 async def test_a_delete_ends_a_day_never_seen(hands: Hands) -> None:
     at, _, _ = await _blind(hands)
     await polled(at)
-    assert reasons(at) == ["다시 띄운 뒤 그 날의 내역을 보지 못했다"]
+    assert reasons(at) == ["그 날의 내역을 끝까지 보지 못했다"]
     await _delete(at)
     assert reasons(at) == [] and at.desk.reserved() == {}
 
@@ -522,7 +523,10 @@ async def test_a_delete_ends_the_orders_of_a_nameless_day(hands: Hands) -> None:
 # ── 알림의 끝 ──
 
 
-async def test_the_parse_error_is_not_told_when_nothing_is_asked(hands: Hands) -> None:
+async def test_a_day_that_never_parses_is_asked_and_told_past_the_watch(
+    hands: Hands,
+) -> None:
+    """읽지 못한 채 감시의 창을 지난 날은 따로 묻고, 읽을 때까지 알림이 이어진다."""
     at = await revised(hands)
     row = await place(at, "limit")
     row["tot_ccld_amt"] = "많음"
@@ -537,8 +541,14 @@ async def test_the_parse_error_is_not_told_when_nothing_is_asked(hands: Hands) -
     for _ in range(4):
         hands.clock.advance(7 * 60 * 60.0)
         assert await polled(at) == ""
+    assert at.exchange.queries == asked + 4
+    assert at.desk.titles().count(UNREAD) > told
+    row["tot_ccld_amt"] = "0"
+    await at.poll()
+    assert at.desk.titles()[-1] == READ
+    asked = at.exchange.queries
+    await at.poll()
     assert at.exchange.queries == asked
-    assert at.desk.titles().count(UNREAD) == told
 
 
 async def test_the_stop_of_the_poller_does_not_wait_for_a_notice(hands: Hands) -> None:

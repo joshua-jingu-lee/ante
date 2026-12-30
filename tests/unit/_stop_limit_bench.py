@@ -165,7 +165,8 @@ class Bench:
 
 
 def told(events: list[NotificationEvent]) -> Alerts:
-    """알림의 제목과, 그것이 우리 주문으로 적은 번호."""
+    """알림의 제목과, 그것이 우리 주문으로 적은 번호. 읽기의 회복은 뺀다."""
+    events = [event for event in events if event.title != "체결 내역의 읽기 회복"]
     for event in events:
         assert (event.level, event.category) == ("error", "trade")
         assert f"계좌 `{ACCT}`" in event.message

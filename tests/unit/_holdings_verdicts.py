@@ -112,6 +112,7 @@ async def verdicts(made: Hands, rule: str, shape: str, cell: Cell) -> tuple[str,
     for period in range(PERIODS[-1] + 1):
         if period:
             made.clock.advance(started + 300 * period - made.clock.monotonic())
+            await desk.poll()
             await _sync(desk)
         if period in PERIODS:
             wanted = target if rule == "size" else next(fresh)

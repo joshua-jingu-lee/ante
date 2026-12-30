@@ -268,6 +268,8 @@ async def test_10_the_polls_go_on_from_the_day_of_the_order(
 
     exchange.cut = {}
     await poll_through(desk)
+    hands.clock.advance(DAY)
+    await poll_through(desk)
     starts.clear()
     hands.clock.advance(2 * DAY)
     await poll_through(desk)

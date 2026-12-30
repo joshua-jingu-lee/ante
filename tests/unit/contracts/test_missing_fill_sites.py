@@ -204,6 +204,14 @@ def test_the_doubts_are_looked_at_twice_and_nothing_waits_before_the_judgment() 
     assert waits == []
 
 
+def test_the_two_deadlines_are_one_formula() -> None:
+    """총 노출의 입력의 기한과 체결 내역의 읽기의 기한이 같은 함수에 묻는다."""
+    assert looks(_sources(), "overdue") == [
+        (TRACKER, "OrderTracker.doubts"),
+        ("treasury/treasury.py", "Treasury._sync_overdue"),
+    ]
+
+
 def test_control_a_wait_before_the_judgment_is_found() -> None:
     line = "        result = self.evaluate(context, strategy_context)\n"
     changed = _changed(ENGINE, line, "        await asyncio.sleep(0)\n" + line)
