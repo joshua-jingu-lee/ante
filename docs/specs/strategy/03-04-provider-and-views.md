@@ -23,6 +23,7 @@ StrategyContext에 주입되는 인터페이스. 라이브/백테스트/모의�
 공개 메서드: `src/ante/strategy/base.py`의 `PortfolioView`(시그니처와 설명은 소스의 독스트링이 정본이다).
 
 - **모드 간 키 parity 미보장 (known-limitation)**: Live/Virtual은 sync API이며 PortfolioView 단에 시세 소스가 없어 `current_price`/`unrealized_pnl`을 동기 제공하지 않는다. Live/Virtual 전략은 보유 포지션의 평가손익이 필요하면 `get_current_price(symbol)`(모드 공통)로 현재가를 조회해 직접 계산한다. Backtest는 step 가격 캐시(#2074)로 평가 키를 합성하므로 별도 조회가 불필요하다. 모드 간 키 명칭/표면 통일(parity)은 후속 #2272 범위다.
+- **대사가 미룬 종목 (Live)**: [잠정 보유](../trade/03-07-position-reconciler.md#쉬는-동안의-잠정-보유-3945)가 있으면 장부 대신 그 수량과 평단을 준다. 수량이 0이면 그 종목이 없다.
 
 #### OrderView 메서드 시그니처
 
