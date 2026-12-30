@@ -1023,6 +1023,10 @@ async def _register_fill_scheduler_for_account(s: Services, account: Any) -> boo
                 exc_info=True,
             )
 
+    try:
+        treasury = s.treasury_manager.get(account_id) if s.treasury_manager else None
+    except KeyError:
+        treasury = None
     scheduler = FillReconcileScheduler(
         broker=broker,
         order_tracker=s.order_tracker,
@@ -1034,6 +1038,7 @@ async def _register_fill_scheduler_for_account(s: Services, account: Any) -> boo
         instrument_service=s.instrument_service,
         sync_interval=sync_interval,
         previous=existing,
+        treasury=treasury,
     )
     result = await scheduler.catch_up_once()
     if not result.succeeded:

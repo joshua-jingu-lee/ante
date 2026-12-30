@@ -53,6 +53,58 @@ _SAVE = """INSERT INTO order_submissions
 "행을 적는 하나뿐인 문장. 추적 기록이 있는 주문은 적지 않는다."
 
 
+async def untracked_reservations(
+    db: Database, account_id: str
+) -> dict[str, list[dict[str, Any]]]:
+    """그 계좌의 추적 기록이 없는 예약. 봇마다 낸 차례다. DB만 읽는다.
+
+    제출 기록을 추적 기록보다 먼저 읽어, 그 사이에 추적된 주문을 싣지 않는다. 서버가
+    아직 만들지 않은 표는 빈 것으로 본다.
+    """
+    rows = await db.fetch_all(
+        """SELECT bot_id, order_id, remaining FROM treasury_reservations
+            WHERE account_id = ? ORDER BY order_id""",
+        (account_id,),
+    )
+    if not rows:
+        return {}
+    tables = await db.fetch_all("SELECT name FROM sqlite_master WHERE type = 'table'")
+    made, orders = (
+        {t["name"] for t in tables},
+        json.dumps([r["order_id"] for r in rows]),
+    )
+    sent = tracked = []
+    if "order_submissions" in made:
+        sent = await db.fetch_all(
+            """SELECT order_id, symbol, submitted_at, absent_at FROM order_submissions
+                WHERE order_id IN (SELECT value FROM json_each(?))""",
+            (orders,),
+        )
+    if "order_tracker" in made:
+        tracked = await db.fetch_all(
+            """SELECT order_id FROM order_tracker
+                WHERE order_id IN (SELECT value FROM json_each(?))""",
+            (orders,),
+        )
+    of, known = {s["order_id"]: s for s in sent}, {t["order_id"] for t in tracked}
+    found: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        if (order_id := row["order_id"]) not in known:
+            record = of.get(order_id)
+            state = "ended" if record and record["absent_at"] else "unanswered"
+            line = {
+                "order_id": order_id,
+                "symbol": record and record["symbol"],
+                "amount": row["remaining"],
+                "submitted_at": record and record["submitted_at"],
+                "state": state if record else "unrecorded",
+            }
+            found.setdefault(row["bot_id"], []).append(line)
+    for lines in found.values():
+        lines.sort(key=lambda line: line["submitted_at"] or "")
+    return found
+
+
 @dataclass(frozen=True, slots=True)
 class Submission:
     """제출 하나. 값은 증권사로 보낸 그대로다."""

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterable, Sequence
+from contextlib import ExitStack
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -20,6 +21,7 @@ from ante.broker.unfinished_lists import NAMELESS_FILLS, logged
 from ante.broker.unfit_fills import _nowhere, _shown
 from ante.core import clock
 from ante.core.fill_report import order_number_key
+from ante.core.money import money
 from ante.core.time import business_date
 from ante.eventbus.events import NotificationEvent
 
@@ -29,8 +31,12 @@ if TYPE_CHECKING:
     from ante.eventbus.bus import EventBus
     from ante.trade.order_submissions import Submission
     from ante.trade.order_tracker import OrderTracker
+    from ante.treasury.treasury import Treasury
 
 type Answer = tuple[list[SeenRow], IncompleteListError | None]
+
+TOLD_AT_ONCE = 10
+"이어지는 알림 하나에 싣는 주문의 수. 글이 텔레그램의 4,096자를 넘지 않게 한다."
 
 
 _UNSURE = (
@@ -88,28 +94,30 @@ class UnansweredOrders:
         tracker: OrderTracker,
         eventbus: EventBus | None,
         label: Callable[[str, str | None], str],
+        treasury: Treasury | None = None,
     ) -> None:
         self._account_id = account_id
         self._tracker = tracker
         self._send = _nowhere if eventbus is None else eventbus.publish
         self._label = label
+        self._treasury = treasury
         self._asked_day = ""
         self._found: set[tuple[str, str]] = set()
         self._bound: set[str] = set()
 
     async def look(self) -> None:
         """모르는 주문을 알리고, 예산을 환수한 봇의 것은 목록 없이 끝낸다."""
-        store = self._tracker.submissions
+        store, left = self._tracker.submissions, []
         for order in store.unknown(self._account_id):
             with logged("접수 여부를 모르는 주문의 확인", self._account_id):
                 if not await self._tracker.is_refunded(order.bot_id):
-                    notice = self._notice(NoticeKind.LEFT, [order])
-                    await self._told((order.order_id,), notice)
+                    left.append(order)
                     continue
                 why = "봇이 지워져 예산이 환수됐습니다."
                 notice = self._notice(NoticeKind.NOT_FOUND, [order], why=why)
                 if await self._told((notice.title, order.order_id), notice):
                     await store.end([order.order_id], clock.now(UTC).isoformat())
+        await self._remind(left)
         with logged("예약이 남은 끝낸 주문의 확인", self._account_id):
             await self._drop(self._bound)
 
@@ -119,9 +127,29 @@ class UnansweredOrders:
         bound = await store.reserved(last) if last else set()
         await store.end(ended, clock.now(UTC).isoformat(), last - bound)
         self._bound = self._bound - last | bound
-        for order in [o for o in store.left(self._account_id) if o.order_id in bound]:
-            notice = self._notice(NoticeKind.LEFT, [order], why=_BOUND)
-            await self._told((order.order_id,), notice)
+        left = store.left(self._account_id)
+        await self._remind([o for o in left if o.order_id in bound], _BOUND)
+
+    async def _remind(self, orders: list[Submission], why: str = "") -> None:
+        """이어지는 알림. 6시간이 지난 주문을 봇마다 묶고, 많으면 나눈다."""
+        submissions = self._tracker.submissions
+        for bot in dict.fromkeys(order.bot_id for order in orders):
+            waiting = [order for order in orders if order.bot_id == bot]
+            while waiting:
+                with (
+                    logged("모르는 주문의 알림", self._account_id),
+                    ExitStack() as told,
+                ):
+                    due: list[Submission] = []
+                    while waiting and len(due) < TOLD_AT_ONCE:
+                        order = waiting.pop(0)
+                        if told.enter_context(
+                            submissions.notices.claim((order.order_id,))
+                        ):
+                            due.append(order)
+                    if due:
+                        notice = self._notice(NoticeKind.LEFT, due, why=why)
+                        await self._send(_shown(notice))
 
     def next_day(self) -> str:
         """이번에 물을 지난 날. 여럿이면 돌아가며 준다. 없으면 빈 글이다."""
@@ -191,9 +219,8 @@ class UnansweredOrders:
                 told |= dict.fromkeys(ids, (notice, left))
             elif waiting := [here[i] for i in ids if i in unknown]:
                 await self._told(("가름", *ids), self._notice(kind, waiting, left))
-        for order_id in () if whole else last:
-            notice = self._notice(NoticeKind.LEFT, [here[order_id]], why=_UNREAD)
-            await self._told((order_id,), notice)
+        if not whole:
+            await self._remind([o for i, o in here.items() if i in last], _UNREAD)
         for order_id in unsure if whole else ():
             left = vague.get(order_id, [])
             notice = self._notice(NoticeKind.UNCLEAR, [here[order_id]], left, _UNSURE)
@@ -225,14 +252,20 @@ class UnansweredOrders:
     ) -> NotificationEvent:
         """주문들과 내역의 주문번호와 할 일을 적은 알림. ``why`` 는 끝낸 까닭이다."""
         level, end = "error", _todo({o.bot_id: None for o in orders})
+        held: dict[str, str] = {}
         lost = (
             "내역에서 체결을 찾았습니다. 장부에 붙이지 않고 끝냈고, 거래와 예산에 "
             "반영하지 않았습니다. 증권사 앱에서 확인하세요."
         )
         if kind is NoticeKind.LEFT:
             title, end = "주문 접수 여부 미상", why or end
-            if not why and orders[0].side == "buy":
-                end = f"이 주문의 예약은 적어도 끝이 정해질 때까지 묶입니다. {end}"
+            if not why and any(o.side == "buy" for o in orders):
+                end = f"매수의 예약은 적어도 끝이 정해질 때까지 묶입니다. {end}"
+            if (t := self._treasury) is not None:
+                held = {
+                    order_id: f" · 묶인 예약 {money(amount, t.currency)}"
+                    for order_id, amount in t.get_reservations(orders[0].bot_id).items()
+                }
         elif kind is NoticeKind.NOT_FOUND:
             title = "접수 여부를 모르던 주문을 내역에서 찾지 못해 끝냄"
             sure = not (why or rows or orders[0].broker_order_id)
@@ -247,6 +280,7 @@ class UnansweredOrders:
             f"주문번호 {o.broker_order_id or '모름'}\n"
             f"{'매수' if o.side == 'buy' else '매도'} "
             f"{self._label(o.symbol, o.exchange)} {o.quantity:g}주 · {o.submitted_date}"
+            f"{held.get(o.order_id, '')}"
             for o in orders
         ]
         if rows:
