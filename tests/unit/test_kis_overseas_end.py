@@ -377,6 +377,20 @@ def test_an_original_number_of_zeros_is_empty() -> None:
     assert cancel_ended(order, [order, cancel()])
 
 
+def test_an_order_that_outlives_its_day_lends_its_cancel_to_todays() -> None:
+    """스펙의 전제 「주문은 현지의 하루를 넘겨 살지 않는다」가 틀리는 때.
+
+    하루를 넘겨 사는 주문이 있고 산 주문의 남은 수량을 앞서 0으로도 적으면 전날의 주문의
+    취소가 같은 번호의 오늘의 주문의 것으로 읽힌다. 둘 가운데 하나만이면 읽히지 않는다.
+    """
+    yesterday = row(ORDER, ord_dt=LOCAL[0])
+    early, honest = row(ORDER), row(ORDER, left=10)
+    outlived, within = cancel(), cancel(ord_dt=LOCAL[0])
+    assert cancel_ended(early, [yesterday, early, outlived])
+    assert not cancel_ended(honest, [yesterday, honest, outlived])
+    assert not cancel_ended(early, [yesterday, early, within])
+
+
 def test_a_number_that_is_not_finite_is_not_a_cancel() -> None:
     order = row(ORDER, nccs_qty="nan")
     assert math.isnan(order.remaining_quantity)

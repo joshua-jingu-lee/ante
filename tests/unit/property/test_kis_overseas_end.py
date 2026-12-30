@@ -198,7 +198,10 @@ def test_an_order_that_lives_over_the_night_is_not_read_as_cancelled(
 ) -> None:
     """주문이 하루를 넘겨 살고 번호가 날마다 다시 쓰이는 세계.
 
-    남은 수량을 앞서 0으로 보이는 것은 첫날의 주문뿐이다.
+    남은 수량을 앞서 0으로 보이는 것은 첫날의 주문뿐이다. 뒷날의 주문까지 그러면 스펙의
+    전제(주문은 현지의 하루를 넘겨 살지 않는다)가 틀리는 때이고, 그 칸은
+    ``test_an_order_that_outlives_its_day_lends_its_cancel_to_todays`` 가
+    잠근다.
     """
     book, rows = market
     for order in rows:
