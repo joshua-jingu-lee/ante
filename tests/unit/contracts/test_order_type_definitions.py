@@ -45,6 +45,7 @@ READERS = {
     "accepted_order_types": {
         _ANSWER,
         ("broker/kis.py", "KISDomesticAdapter._build_order_data"),
+        ("broker/kis_overseas.py", "KISOverseasAdapter.place_order"),
         ("broker/mock.py", "MockBrokerAdapter.place_order"),
         ("broker/test.py", "TestBrokerAdapter.place_order"),
     },

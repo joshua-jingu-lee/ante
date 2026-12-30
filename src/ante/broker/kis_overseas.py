@@ -1,4 +1,4 @@
-"""한국투자증권 해외(미국) 주식 어댑터. 조회만 답하고 주문은 거부한다."""
+"""한국투자증권 해외(미국) 주식 어댑터. 지정가의 신규 주문만 보낸다."""
 
 from __future__ import annotations
 
@@ -12,14 +12,19 @@ from dataclasses import dataclass
 from datetime import UTC
 from typing import TYPE_CHECKING, Any
 
-from ante.broker.base import ensure_order_side
+from ante.broker.base import ensure_order_side, ensure_order_type
 from ante.broker.exceptions import (
     BrokerError,
     IncompleteListError,
     ModifyNotAppliedError,
     OrderNotFoundError,
 )
-from ante.broker.kis import KISBaseAdapter, _StopLimitCall
+from ante.broker.kis import (
+    KISBaseAdapter,
+    _placed_output,
+    _StopLimitCall,
+    _unsent_as_refused,
+)
 from ante.broker.kis_overseas_end import cancel_ended
 from ante.broker.kis_overseas_listing import (
     US_EXCHANGES,
@@ -126,6 +131,30 @@ OPEN_ORDERS = OverseasQuery(
     paper_tr_id=None,
     live_page_limit=40,
 )
+
+
+@dataclass(frozen=True)
+class OverseasOrder:
+    """증권사에 보내는 지정가의 신규 주문의 한 방향."""
+
+    path: str
+    live_tr_id: str
+    paper_tr_id: str
+    sell_type: str
+
+
+BUY = OverseasOrder(
+    path="/uapi/overseas-stock/v1/trading/order",
+    live_tr_id="TTTT1002U",
+    paper_tr_id="VTTT1002U",
+    sell_type="",
+)
+SELL = OverseasOrder(
+    path="/uapi/overseas-stock/v1/trading/order",
+    live_tr_id="TTTT1006U",
+    paper_tr_id="VTTT1001U",
+    sell_type="00",
+)
 HISTORY_MISMATCH = "order-history-mismatch"
 OPEN_ORDERS_MISMATCH = "open-orders-mismatch"
 SHOWN_ORDERS = 3
@@ -139,9 +168,9 @@ MINUTE_ROWS = 120
 class KISOverseasAdapter(KISBaseAdapter):
     """한국투자증권 해외주식(미국) 전용 어댑터.
 
-    증권사에 보내는 조회는 이 파일의 ``OverseasQuery`` 의 행뿐이다. 주문과 정정과
-    취소는 아무것도 보내지 않고 ``BrokerError`` 로 거부한다. 설정의 ``day_zone`` 은
-    계좌의 하루의 시간대이고 없으면 만들지 못한다.
+    증권사에 보내는 조회는 이 파일의 ``OverseasQuery`` 의 행뿐이고 신규 주문은
+    ``OverseasOrder`` 의 행뿐이다. 정정과 취소는 아무것도 보내지 않고 ``BrokerError``
+    로 거부한다. 설정의 ``day_zone`` 은 계좌의 하루의 시간대이고 없으면 만들지 못한다.
     """
 
     broker_id: str = "kis-overseas"
@@ -338,8 +367,45 @@ class KISOverseasAdapter(KISBaseAdapter):
         price: float | None = None,
         stop_price: float | None = None,
     ) -> str:
-        """신규 주문을 거부한다."""
-        raise _refused("신규")
+        """지정가의 매수나 매도를 보내고 주문번호를 돌려준다.
+
+        받지 않는 유형과 수량과 가격, ``prepare_order`` 가 거래소를 정해 두지 않은
+        주문은 보내지 않고 ``BrokerError`` 다. 보내기 전의 실패도 그렇다.
+        """
+        self._ensure_connected()
+        ensure_order_side(side)
+        ensure_order_type(order_type, self.accepted_order_types(self.config))
+        order = BUY if side == "buy" else SELL
+        count, unit = _count_text(quantity), price_text(price)
+        place = self._ready.get((symbol, side))
+        if place is None:
+            raise BrokerError(f"주문의 거래소를 정하지 못했습니다: {symbol!r}")
+        data = {
+            **self._account(),
+            "OVRS_EXCG_CD": place.exchange,
+            "PDNO": place.broker_symbol,
+            "ORD_QTY": count,
+            "OVRS_ORD_UNPR": unit,
+            "SLL_TYPE": order.sell_type,
+            "ORD_SVR_DVSN_CD": "0",
+            "ORD_DVSN": "00",
+        }
+        number = await self._send_order(order, data)
+        logger.info("주문 접수: %s %s %s주 %s → %s", side, symbol, count, unit, number)
+        return number
+
+    async def _send_order(self, order: OverseasOrder, data: dict[str, str]) -> str:
+        """주문의 표의 행 하나를 보낸다. 읽지 못한 주문번호는 접수 여부 미상이다."""
+        call = _StopLimitCall()
+        with _unsent_as_refused(call, self._timeout_auth):
+            body = await self._request(
+                "POST",
+                f"{self.base_url}{order.path}",
+                order.paper_tr_id if self.is_paper else order.live_tr_id,
+                json_data=data,
+                stop_limit=call,
+            )
+        return _placed_output(body)[0]
 
     async def cancel_order(
         self,
@@ -705,7 +771,14 @@ class KISOverseasAdapter(KISBaseAdapter):
             raise BrokerError("해외 어댑터가 증권사에 연결되지 않았습니다")
 
 
-def price_text(price: float) -> str:
+def _count_text(quantity: float) -> str:
+    """주문 수량의 글. 유한한 양의 정수가 아니면 자르지 않고 ``BrokerError`` 다."""
+    if not is_valid_price(quantity) or quantity % 1 != 0:
+        raise BrokerError(f"주문 수량은 양의 정수여야 합니다: {quantity!r}")
+    return str(int(quantity))
+
+
+def price_text(price: float | None) -> str:
     """요청에 싣는 단가의 글. 지수 표기 없이 소수 여덟째 자리까지다.
 
     유한한 양수가 아니거나 그 자리에서 0이 되는 단가는 ``BrokerError`` 다.
@@ -891,5 +964,5 @@ def _log_held_failure(task: asyncio.Task[None]) -> None:
 
 
 def _refused(what: str) -> BrokerError:
-    """주문의 거부. 주문을 보내는 길이 아직 없다."""
+    """취소와 정정의 거부. 보내는 길이 아직 없다."""
     return BrokerError(f"해외 어댑터는 주문을 받지 않습니다: {what}")

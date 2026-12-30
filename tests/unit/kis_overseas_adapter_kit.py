@@ -25,6 +25,7 @@ BALANCE_PATH = "/uapi/overseas-stock/v1/trading/inquire-balance"
 BUYABLE_PATH = "/uapi/overseas-stock/v1/trading/inquire-psamount"
 FILLS_PATH = "/uapi/overseas-stock/v1/trading/inquire-ccnl"
 OPEN_ORDERS_PATH = "/uapi/overseas-stock/v1/trading/inquire-nccs"
+ORDER_PATH = "/uapi/overseas-stock/v1/trading/order"
 CONFIG: dict[str, Any] = {
     "app_key": "fake-key",
     "app_secret": "fake-secret",
