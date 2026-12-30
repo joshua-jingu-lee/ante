@@ -101,6 +101,7 @@ class UnansweredOrders:
     async def settle(self, day: str, answer: Answer | None) -> None:
         """그 날의 답으로 모르는 주문을 끝내고, 앞서 끝낸 주문의 행을 지운다."""
         store, account_id = self._tracker.submissions, self._account_id
+        zone = self._tracker.day_zone(self._account_id)
         rows, error = answer or ([], None)
         whole = answer is not None and (error is None or error.query == NAMELESS_FILLS)
         nameless = error.nameless if error else frozenset[str]()
@@ -117,7 +118,7 @@ class UnansweredOrders:
             sending=[_asked(o).terms for o in store.sending(account_id)],
             changed=(),
             day=day,
-            today=business_date(clock.now(UTC), self._tracker.day_zone(account_id)),
+            today=business_date(clock.now(UTC), zone),
         )
         found = match(
             [_asked(o) for i, o in here.items() if i not in gone], known=known
@@ -161,8 +162,7 @@ class UnansweredOrders:
         why: str = "",
     ) -> NotificationEvent:
         """주문들과 내역의 주문번호와 할 일을 적은 알림. ``why`` 는 끝낸 까닭이다."""
-        bots = dict.fromkeys(order.bot_id for order in orders)
-        level, end = "error", "\n".join(_todo(bot_id) for bot_id in bots)
+        level, end = "error", "\n".join({_todo(o.bot_id): None for o in orders})
         lost = (
             "내역에서 체결을 찾았습니다. 장부에 붙이지 않고 끝냈고, 거래와 예산에 "
             "반영하지 않았습니다. 증권사 앱에서 확인하세요."
@@ -187,7 +187,7 @@ class UnansweredOrders:
         ]
         if rows:
             numbers = dict.fromkeys(f"`{row.number}`" for row in rows)
-            lines.append(f"내역의 주문번호 {', '.join(numbers)}")
+            lines.append(f"내역에 있는 모르는 주문번호 {', '.join(numbers)}")
         message = "\n".join([*lines, end.strip()]).rstrip()
         return NotificationEvent(
             level=level, title=title, message=message, category="trade"

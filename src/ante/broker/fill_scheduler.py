@@ -315,7 +315,8 @@ class FillReconcileScheduler:
         with self._logging_watch_failure("접수 여부를 모르는 주문의 대조 실패"):
             if not (day := self._unanswered.next_day()):
                 return
-            zone, answer = self._tracker.day_zone(self._account_id), None
+            answer = None
+            zone = self._tracker.day_zone(self._account_id)
             with self._logging_watch_failure(
                 "접수 여부를 모르는 주문의 날의 조회 실패"
             ):
