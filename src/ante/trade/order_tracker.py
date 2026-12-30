@@ -1305,8 +1305,10 @@ class OrderTracker:
         """그 계좌의 대사가 미룬 종목."""
         return [*self._rested.get(account_id, {}).values()]
 
-    def rejudged(self, account_id: str, began: list[Rested], stay: set[str]) -> None:
-        """대사의 한 회가 끝났다. ``stay`` 의 종목과 시작한 뒤에 세운 것은 남긴다."""
+    def rejudged(
+        self, account_id: str, began: Collection[Rested], stay: set[str]
+    ) -> None:
+        """대사의 한 회가 끝났다. ``stay`` 의 종목과 보유를 물은 뒤에 선 것은 남긴다."""
         marks = self._rested.get(account_id, {})
         for mark in began:
             if marks.get(mark.symbol) is mark and sent_symbol(mark.symbol) not in stay:

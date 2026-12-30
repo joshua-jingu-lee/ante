@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections.abc import AsyncIterator
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -32,13 +33,15 @@ from tests.unit._async_test_utils import until
 from tests.unit._fill_verdicts import SAME, judged
 from tests.unit._received_rows_table import HELD, NEW, WHOLE, Bench, bench
 from tests.unit._stop_limit_rig import BOT, SYMBOL, Hands, hands
-from tests.unit._unfinished_rig import ACCOUNT, NO_KEYS
+from tests.unit._unanswered_readers import NAMELESS, SENDING, _written
+from tests.unit._unfinished_rig import ACCOUNT, HOLDINGS, NO_KEYS
 from tests.unit.ipc.test_broker_commands import _Harness
 
 __all__ = ["hands"]
 
 PENDING = "fills_unsettled: reconcile_pending"
 DAY_ = "20261229"
+LOST = "모르는 주문"
 
 
 @pytest.fixture
@@ -396,6 +399,75 @@ async def test_a_round_clears_only_the_marks_it_began_with(
     assert marks(ready) == [MARK]
     clear(ready)
     assert await judged(ready.desk, SAME) == PENDING
+
+
+async def _round(ready: Bench, how: str) -> None:
+    """주기 대사(보유가 끊기면 받은 행)나 서버의 수동 대사 한 회."""
+    ready.exchange.cut = {HOLDINGS: NO_KEYS} if how == "받은 행" else {}
+    if how == "수동":
+        await manual(ready, fix=True)
+        return
+    await ready.scheduler().run_once()
+
+
+@pytest.mark.parametrize("why", [NAMELESS, SENDING, LOST])
+@pytest.mark.parametrize("newer", ["주기", "수동"])
+@pytest.mark.parametrize("older", ["주기", "수동", "받은 행", "봇이 둘"])
+@pytest.mark.parametrize("before", [False, True])
+async def test_a_round_that_asked_first_does_not_clear_a_later_mark(
+    ready: Bench,
+    monkeypatch: pytest.MonkeyPatch,
+    older: str,
+    newer: str,
+    why: str,
+    before: bool,
+) -> None:
+    """앞의 회가 보유의 답을 기다리는 사이에 뒤의 회가 표지를 세우거나(``before`` 면
+    다시) 세운다. 앞의 회는 낡은 보유로 같다고 보지만 그 표지를 내리지 않는다."""
+    if before:
+        await rested(ready)
+    broker: Any = ready.desk.broker
+    store = ready.desk.tracker.submissions
+    real, reached, go = broker.get_account_positions, asyncio.Event(), asyncio.Event()
+
+    async def held() -> Any:
+        if reached.is_set():
+            return await real()
+        try:
+            return await real()
+        finally:
+            reached.set()
+            await go.wait()
+
+    monkeypatch.setattr(broker, "get_account_positions", held)
+    ready.exchange.positions = {SYMBOL: HELD}
+    ready.bots = "two" if older == "봇이 둘" else "running"
+    first = asyncio.ensure_future(_round(ready, older))
+    try:
+        await until(reached.is_set, "앞의 회가 보유를 물음")
+        ready.bots = "running"
+        ready.exchange.positions = {SYMBOL: HELD + 3}
+        at: Any = SimpleNamespace(desk=ready.desk, order_id="")
+        if why == NAMELESS:
+            doubt(ready)
+        else:
+            await _written(at, BOT, sent=why == LOST)
+        await _round(ready, newer)
+        [mark] = ready.desk.tracker.rests(ACCOUNT)
+        go.set()
+        await asyncio.wait_for(first, 10)
+    finally:
+        go.set()
+        await asyncio.wait({first}, timeout=10)
+    clear(ready)
+    if why == SENDING:
+        await store.close(at.order_id, alive=False, number=None)
+    if why == LOST:
+        await store.end([at.order_id], "2026-12-29T01:00:00")
+    assert ready.desk.tracker.rests(ACCOUNT) == [mark]
+    assert await judged(ready.desk, SAME) == PENDING
+    await _round(ready, newer)
+    assert (marks(ready), await judged(ready.desk, SAME)) == ([], "")
 
 
 # ── 알림과 수동 대사 ──

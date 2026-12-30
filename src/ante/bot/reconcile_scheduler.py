@@ -147,6 +147,7 @@ class ReconcileScheduler:
             return all_corrections
 
         received_only = False
+        began = self._reconciler.rests(account_id)
         try:
             broker_positions = await self._broker.get_account_positions()
         except IncompleteListError as exc:
@@ -184,6 +185,7 @@ class ReconcileScheduler:
                     skip_external_buy=skip_external_buy,
                     dry_run=not is_running,
                     received_only=received_only,
+                    began=began,
                 )
                 all_corrections.extend(corrections)
             except Exception:
@@ -199,6 +201,7 @@ class ReconcileScheduler:
                     broker_positions,
                     account_id=account_id,
                     received_only=received_only,
+                    began=began,
                 )
             except Exception:
                 logger.exception("계좌 단위 대사 실패 [%s]", account_id)

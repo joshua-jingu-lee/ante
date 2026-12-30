@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from ante.account.service import AccountService
     from ante.eventbus.bus import EventBus
     from ante.instrument.service import InstrumentService
-    from ante.trade.order_tracker import OrderTracker, OrderTrackerRecord
+    from ante.trade.order_tracker import OrderTracker, OrderTrackerRecord, Rested
     from ante.trade.service import TradeService
 
 logger = logging.getLogger(__name__)
@@ -96,6 +96,7 @@ class PositionReconciler:
         skip_external_buy: bool = False,
         dry_run: bool = False,
         received_only: bool = False,
+        began: Collection[Rested] = (),
     ) -> list[dict[str, Any]]:
         """포지션을 대조해 보정. 실제로 적용한 보정만 반환(감지만·dry-run·건너뜀 제외).
 
@@ -106,6 +107,7 @@ class PositionReconciler:
                 오분류하는 것을 막기 위한 barrier 안전장치다.
                 다른 분류(외부 청산·일부 매도)는 영향받지 않는다.
             received_only: 끝까지 오지 않은 보유다. 받은 행에 있는 종목만 견준다.
+            began: 보유를 묻기 앞의 :meth:`rests`. 이 회는 여기 있는 표지만 내린다.
         """
         from ante.account.scoping import require_account_id
         from ante.eventbus.events import (
@@ -116,7 +118,6 @@ class PositionReconciler:
 
         account_id = require_account_id(account_id, context="reconciler.reconcile")
         tracker = self._order_tracker
-        began = tracker.rests(account_id) if tracker is not None else []
 
         internal = await self._trade_service.get_positions(
             bot_id, account_id=account_id
@@ -401,6 +402,7 @@ class PositionReconciler:
         *,
         account_id: str,
         received_only: bool = False,
+        began: Collection[Rested] = (),
     ) -> list[dict[str, Any]]:
         """계좌 단위 불일치 **detect-only** — 탐지 + account-scoped 알림.
 
@@ -418,7 +420,6 @@ class PositionReconciler:
             account_id, context="reconciler.detect_account_level"
         )
         tracker = self._order_tracker
-        began = tracker.rests(account_id) if tracker is not None else []
 
         mismatches = await self.compute_account_diff(
             broker_positions, account_id=account_id, received_only=received_only
@@ -459,6 +460,11 @@ class PositionReconciler:
                 len(mismatches),
             )
         return mismatches
+
+    def rests(self, account_id: str) -> list[Rested]:
+        """지금 미룬 종목의 표지. 대사를 부르는 쪽이 보유를 묻기 앞에 떠서 넘긴다."""
+        tracker = self._order_tracker
+        return tracker.rests(account_id) if tracker is not None else []
 
     def only_rested(self, account_id: str) -> bool:
         """까닭이 모두 끝나 이 대사가 미룬 종목만 남았는가. 대사를 앞당길 때다."""

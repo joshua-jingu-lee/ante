@@ -1,9 +1,9 @@
 """대사가 미룬 종목의 표지의 속성 (#4000 W6, 스펙 trade/03-07).
 
 까닭의 섬과 끝, 외부의 매매, 자기 매수의 제출과 끝, 봇의 수와 상태, 주기 대사와 수동
-대사, 다시 띄움의 임의의 열을 실제 추적기와 대사와 규칙 엔진에 태우고, 제품을 읽지 않는
-모형의 표지와 견준다. 표지가 선 동안 그 종목의 매수는 통과하지 않고, 까닭이 모두 끝난
-뒤의 온전한 대사의 뒤에는 표지가 없다.
+대사, 보유의 답을 늦게 받는 대사와의 겹침, 다시 띄움의 임의의 열을 실제 추적기와
+대사와 규칙 엔진에 태우고, 제품을 읽지 않는 모형의 표지와 견준다. 표지가 선 동안 그
+종목의 매수는 통과하지 않고, 까닭이 모두 끝난 뒤의 온전한 대사의 뒤에는 표지가 없다.
 """
 
 from __future__ import annotations
@@ -11,10 +11,11 @@ from __future__ import annotations
 import asyncio
 import tempfile
 from collections.abc import Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, NamedTuple
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -33,6 +34,19 @@ DAY_ = "20261229"
 NAMELESS, KEPT, LOST, SENDING = "번호 없음", "보류", "모름", "보내는 중"
 STOPPED, RUNNING, TWO, NOBODY = "stopped", "running", "two", "none"
 FIX, LOOK = "수동 --fix", "수동 보기"
+type Gates = tuple[asyncio.Event, asyncio.Event]
+GATES: ContextVar[Gates | None] = ContextVar("gates", default=None)
+"답을 늦게 받는 대사의 두 신호: 보유를 물었다, 이제 받는다."
+
+
+class Asked(NamedTuple):
+    """한 회가 보유를 물은 때의 것. ``began`` 은 그때 있던 표지다."""
+
+    kind: str
+    hidden: bool
+    bots: str
+    actual: float
+    began: int
 
 
 @dataclass
@@ -44,32 +58,41 @@ class Model:
     doubts: set[str] = field(default_factory=set)
     buys: int = 0
     bots: str = RUNNING
-    marked: bool = False
+    mark: int = 0
     booted: bool = False
+    sets: int = 0
 
-    def reconcile(self, kind: str, *, hidden: bool) -> None:
-        by_hand = kind in (FIX, LOOK)
-        if self.bots == NOBODY and not by_hand:
+    def asks(self, kind: str, *, hidden: bool) -> Asked:
+        """대사가 보유를 묻는다. 수동 대사의 대역에는 도는 봇이 하나다."""
+        bots = RUNNING if kind in (FIX, LOOK) else self.bots
+        return Asked(kind, hidden, bots, self.actual, self.mark)
+
+    def judge(self, asked: Asked) -> None:
+        """그 답으로 판정한다. 물은 뒤에 선 표지는 내리지 않는다."""
+        kind, hidden, bots, actual, began = asked
+        if bots == NOBODY:
             return
-        if self.bots in (TWO, NOBODY):
-            self.marked = self.marked and kind == NO_KEYS
+        cleared = 0 if self.mark == began else self.mark
+        if bots == TWO:
+            self.mark = self.mark if kind == NO_KEYS else cleared
             return
         if kind == NO_KEYS and hidden:
             return
-        looks = kind == LOOK or (not by_hand and self.bots == STOPPED)
-        gap = self.actual - self.book
+        looks = kind == LOOK or bots == STOPPED
+        gap = actual - self.book
         if gap == 0:
-            self.marked = False
+            self.mark = cleared
         elif 0 < gap <= self.buys * SIZE:
             return
         elif self.book == 0 and not self.buys:
-            self.marked = False
+            self.mark = cleared
         elif looks:
             return
         elif self.doubts:
-            self.marked = True
+            self.sets += 1
+            self.mark = self.sets
         else:
-            self.book, self.marked = self.actual, False
+            self.book, self.mark = actual, cleared
 
 
 type Step = tuple[Any, ...]
@@ -86,6 +109,8 @@ STEPS: st.SearchStrategy[Step] = st.one_of(
     ),
     st.tuples(st.just("reconcile"), KINDS, st.booleans()),
     st.tuples(st.just("reconcile"), KINDS, st.just(False)),
+    st.tuples(st.just("begin"), KINDS, st.booleans()),
+    st.tuples(st.just("finish")),
     st.tuples(st.just("restart")),
 )
 FIRST: st.SearchStrategy[Step] = st.tuples(
@@ -100,6 +125,7 @@ class Run:
         self.ready, self.made, self.model = ready, made, Model()
         self.sent: list[str] = []
         self.open: list[str] = []
+        self.late: tuple[Asked, asyncio.Event, asyncio.Task[None]] | None = None
         self.bind()
 
     def bind(self) -> None:
@@ -108,6 +134,19 @@ class Run:
         self.ready.desk.treasury.get_synced_price = lambda _: (1000.0, None)  # type: ignore[method-assign]
         rule = PositionSizeRule("r", {"max_position_amount": 1e9})
         engine.add_account_rule(rule)
+        broker: Any = self.ready.desk.broker
+        real = broker.get_account_positions
+
+        async def asked() -> Any:
+            gates = GATES.get()
+            try:
+                return await real()
+            finally:
+                if gates is not None:
+                    gates[0].set()
+                    await gates[1].wait()
+
+        broker.get_account_positions = asked
         ready, listed = self.ready, self.ready._listed
         ready._listed = lambda: [] if self.model.bots == NOBODY else listed()  # type: ignore[method-assign]
 
@@ -154,11 +193,12 @@ class Run:
 
     async def restart(self) -> None:
         """표지와 메모리의 까닭은 사라지고, 보내는 중이던 것은 모르는 주문이 된다."""
+        await self.finish()
         await self.ready.desk.shut()
         self.ready = Bench(await self.made.boot(start=False), self.ready.exchange)
         kept = self.model.doubts & {LOST, SENDING}
         self.model.doubts = {LOST} if kept else set()
-        self.model.marked, self.model.bots = False, STOPPED
+        self.model.mark, self.model.bots = 0, STOPPED
         self.model.booted = True
         self.bind()
 
@@ -186,10 +226,45 @@ class Run:
                 model.bots = bots
             case ("restart",):
                 await self.restart()
+            case ("begin", kind, hidden):
+                await self.begin(kind, hidden=hidden)
+            case ("finish",):
+                await self.finish()
             case ("reconcile", kind, hidden):
                 await self.reconcile(kind, hidden=hidden)
 
+    async def begin(self, kind: str, *, hidden: bool) -> None:
+        """대사 하나가 보유를 묻고 답을 기다린다. 봇이 없으면 묻지 않는다."""
+        if self.late is not None or (
+            self.model.bots == NOBODY and kind not in (FIX, LOOK)
+        ):
+            return
+        asked, answered, go = (
+            self.model.asks(kind, hidden=hidden),
+            asyncio.Event(),
+            asyncio.Event(),
+        )
+        token = GATES.set((answered, go))
+        task = asyncio.create_task(self._round(kind, hidden=hidden))
+        GATES.reset(token)
+        self.late = (asked, go, task)
+        await asyncio.wait_for(answered.wait(), 10)
+
+    async def finish(self) -> None:
+        """그 대사가 낡은 답으로 판정을 마친다."""
+        if self.late is None:
+            return
+        (asked, go, task), self.late = self.late, None
+        go.set()
+        await asyncio.wait_for(task, 10)
+        self.model.judge(asked)
+
     async def reconcile(self, kind: str, *, hidden: bool) -> None:
+        asked = self.model.asks(kind, hidden=hidden)
+        await self._round(kind, hidden=hidden)
+        self.model.judge(asked)
+
+    async def _round(self, kind: str, *, hidden: bool) -> None:
         ready, model = self.ready, self.model
         ready.bots = model.bots
         ready.exchange.positions = {SYMBOL: model.actual, NEW: 0.0}
@@ -199,26 +274,20 @@ class Run:
             await manual(ready, fix=kind == FIX)
         else:
             await ready.reconcile(kind)
-        if kind in (FIX, LOOK) and model.bots in (TWO, NOBODY):
-            """수동 대사의 대역에는 봇이 늘 하나다."""
-            bots, model.bots = model.bots, RUNNING
-            model.reconcile(kind, hidden=hidden)
-            model.bots = bots
-        else:
-            model.reconcile(kind, hidden=hidden)
 
     async def check(self, step: Step) -> None:
         model, tracker = self.model, self.ready.desk.tracker
         assert (await self.ready.book())[0] == model.book, step
-        assert bool(tracker.rests(ACCOUNT)) is model.marked, step
+        assert bool(tracker.rests(ACCOUNT)) is bool(model.mark), step
         answer = await judged(self.ready.desk, SAME)
-        if model.marked:
+        if model.mark:
             assert answer.startswith("fills_unsettled: "), (step, answer)
         elif not model.doubts and not model.booted:
             assert answer == "", (step, answer)
 
     async def settle(self) -> None:
         steps: list[Step] = [
+            ("finish",),
             ("end",),
             ("close",),
             ("bots", RUNNING),
@@ -234,6 +303,7 @@ async def _run(steps: Sequence[Step]) -> None:
     with tempfile.TemporaryDirectory() as path:
         made = Hands(Path(path) / "ledger.db")
         with clock.use_clock(made.clock):
+            run: Run | None = None
             try:
                 run = Run(await bench(made), made)
                 for step in steps:
@@ -241,6 +311,9 @@ async def _run(steps: Sequence[Step]) -> None:
                     await run.check(step)
                 await run.settle()
             finally:
+                if run is not None and run.late is not None:
+                    run.late[1].set()
+                    await asyncio.wait({run.late[2]}, timeout=10)
                 for desk in made.opened:
                     if desk.db._writer is not None:
                         await desk.shut()

@@ -187,6 +187,35 @@ async def test_an_early_round_that_judges_nothing_waits_the_whole_period(
     assert ready.desk.tracker.rests(ACCOUNT) == []
 
 
+@pytest.mark.parametrize("applied_first", [False, True])
+async def test_an_early_round_before_the_fill_is_applied_waits_the_whole_period(
+    ready: Bench, monkeypatch: pytest.MonkeyPatch, applied_first: bool
+) -> None:
+    """앞당긴 회가 그 체결의 반영보다 먼저 돌면 차이가 열린 자기 주문으로 설명돼
+    표지가 남고, 다음 주기의 대사가 내린다."""
+    _clear(ready)
+    odno = await ready.order("buy")
+    ready.exchange.fill(3.0, odno=odno)
+    polled = STEP / 2 if applied_first else STEP * 1.5
+    then: Then = {polled: ready.poll}
+    ran = await rounds(ready, monkeypatch, STEP + 1900.0, then=then)
+    assert ran == [STEP, STEP + 1800]
+    assert (await ready.book())[0] == HELD + 3
+    assert ready.desk.tracker.rests(ACCOUNT) == []
+
+
+async def test_the_mark_stays_between_the_early_round_and_the_next(
+    ready: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear(ready)
+    odno = await ready.order("buy")
+    ready.exchange.fill(3.0, odno=odno)
+    then: Then = {STEP * 1.5: ready.poll}
+    ran = await rounds(ready, monkeypatch, STEP + 1700.0, then=then)
+    assert (ran, (await ready.book())[0]) == ([STEP], HELD + 3)
+    assert len(ready.desk.tracker.rests(ACCOUNT)) == 1
+
+
 @pytest.mark.parametrize("interval", [0.05, 30.0, STEP])
 async def test_a_short_period_is_slept_at_once(
     ready: Bench, monkeypatch: pytest.MonkeyPatch, interval: float

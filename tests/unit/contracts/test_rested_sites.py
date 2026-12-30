@@ -3,6 +3,8 @@
 - 표지를 세우고 내리는 자리는 대사뿐이고, 읽는 자리는 까닭의 읽기와 앞당김뿐이다.
 - 까닭을 안 뒤와 막힌 쓰기의 뒤에 기다림 없이 세운다. 발행을 기다리는 사이에 까닭이
   풀리면 틈이 난다.
+- 보유를 물어 대사를 부르는 자리는 둘이고, 둘 다 묻기 앞에 표지의 목록을 떠서 두 갈래에
+  넘긴다. 물은 뒤에 뜨면 그 사이에 다른 회가 세운 표지를 낡은 보유로 내린다.
 - 내리는 것은 회의 끝의 한 번이다. 예외로 끝난 회는 닿지 않는다.
 - 대사의 반복을 넘기는 갈래마다 표지의 답이 있다.
 """
@@ -23,10 +25,14 @@ TRACKER, RECONCILER = "trade/order_tracker.py", "trade/reconciler.py"
 ROUND = (RECONCILER, "PositionReconciler.reconcile")
 DETECT = (RECONCILER, "PositionReconciler.detect_account_level")
 LOOP = ("bot/reconcile_scheduler.py", "ReconcileScheduler._loop")
+HANDED = (RECONCILER, "PositionReconciler.rests")
+PERIODIC = ("bot/reconcile_scheduler.py", "ReconcileScheduler.run_once")
+MANUAL = ("ipc/registry.py", "_handle_broker_reconcile")
+OFFLINE = ("cli/commands/broker.py", "reconcile._run_reconcile")
 HOLDS = {(TRACKER, f"OrderTracker.{name}") for name in ("rest", "rests", "rejudged")}
 CALLS: dict[str, list[_Site]] = {
     "rest": [ROUND, ROUND],
-    "rests": [(TRACKER, "OrderTracker.doubts"), DETECT, ROUND],
+    "rests": [(TRACKER, "OrderTracker.doubts"), HANDED, PERIODIC, MANUAL],
     "rejudged": [DETECT, ROUND],
     "only_rested": [LOOP, (RECONCILER, "PositionReconciler.only_rested")],
 }
@@ -66,6 +72,54 @@ def test_the_marks_are_written_by_the_reconcile_and_read_by_the_doubts() -> None
     assert {name: called(sources, name) for name in CALLS} == {
         name: sorted(sites) for name, sites in CALLS.items()
     }
+
+
+def asked(sources: _Sources, site: _Site) -> list[tuple[int, str]]:
+    """그 자리에서 표지를 뜨고 보유를 묻고 대사를 부르는 차례와, 넘기는 표지."""
+    names = ("rests", "get_account_positions", "reconcile", "detect_account_level")
+    found = []
+    for where, node in _nodes({site[0]: sources[site[0]]}):
+        if where != site or not isinstance(node, ast.Call):
+            continue
+        name = ast.unparse(node.func).rpartition(".")[2]
+        if name in names:
+            given = [ast.unparse(k.value) for k in node.keywords if k.arg == "began"]
+            found.append((node.lineno, " ".join([name, *given])))
+    return sorted(found)
+
+
+IN_ORDER = ["rests", "get_account_positions", "reconcile began"]
+IN_ORDER += ["detect_account_level began"]
+
+
+def test_the_marks_are_taken_before_the_holdings_are_asked() -> None:
+    sources = _sources()
+    assert called(sources, "get_account_positions") == sorted(
+        [PERIODIC, MANUAL, OFFLINE]
+    )
+    for name in ("reconcile", "detect_account_level"):
+        assert called(sources, name) == sorted([PERIODIC, MANUAL]), name
+    for site in (PERIODIC, MANUAL):
+        assert [name for _, name in asked(sources, site)] == IN_ORDER
+        kept = [
+            ast.unparse(node)
+            for where, node in _nodes({site[0]: sources[site[0]]})
+            if where == site
+            and isinstance(node, ast.Assign)
+            and ast.unparse(node.targets[0]) == "began"
+        ]
+        assert len(kept) == 1 and kept[0].endswith("econciler.rests(account_id)")
+
+
+def test_control_marks_taken_after_the_holdings_are_found() -> None:
+    take = "    began = svc.reconciler.rests(account_id)\n"
+    ask = "    broker_positions = one_row_each(await broker.get_account_positions())\n"
+    late = _changed(MANUAL[0], take + ask, ask + take)
+    assert [name for _, name in asked(late, MANUAL)] != IN_ORDER
+    dropped = _changed(
+        MANUAL[0], "account_id=account_id, began=began\n", "account_id=account_id\n"
+    )
+    assert [name for _, name in asked(dropped, MANUAL)] != IN_ORDER
 
 
 def body(sources: _Sources) -> list[ast.stmt]:

@@ -8,7 +8,7 @@ import logging
 from collections import Counter
 from collections.abc import Awaitable, Callable, Collection, Iterable
 from enum import IntEnum, StrEnum
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple, cast
 
 from ante.broker.unfinished_lists import logged
 from ante.core.fill_report import sent_symbol
@@ -130,15 +130,16 @@ def missing_notice(event: OrderRequestEvent, missing: MissingFill) -> Notificati
             "내역으로 끝나면 풀립니다. 더 기다리지 않으려면 앱에서 이 주문과 보유를 "
             f"정리한 뒤 봇을 정지하고 지우세요: {_removal(record.bot_id)}"
         )
-    if record is not None and hasattr(record, "order_ids"):
+    if record is not None and missing.detail == _DETAILS["RESTED"]:
         why = (
             f"봇 `{record.bot_id}` · 종목 `{record.symbol}`\n대사가 이 종목의 보유를 "
             "아직 맞추지 못했습니다. 다음 대사가 다시 판정하면 풀립니다. 바로 하려면 "
             f"`ante broker reconcile --account {event.account_id} --fix`."
         )
     elif record is not None:
-        end = _todo(record.bot_id) if missing.held else why
-        why = f"봇 `{record.bot_id}` · 주문 `{record.order_id}`\n{end}"
+        order = cast("OrderTrackerRecord | Submission", record)
+        end = _todo(order.bot_id) if missing.held else why
+        why = f"봇 `{order.bot_id}` · 주문 `{order.order_id}`\n{end}"
     return NotificationEvent(
         level="warning",
         title="체결을 다 반영하지 못해 매수를 내지 않음",

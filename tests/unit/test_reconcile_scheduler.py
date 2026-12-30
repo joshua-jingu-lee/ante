@@ -21,7 +21,7 @@ from ante.bot.reconcile_scheduler import ReconcileScheduler
 
 @pytest.fixture
 def reconciler():
-    mock = AsyncMock()
+    mock = AsyncMock(rests=MagicMock(return_value=[]))
     mock.reconcile = AsyncMock(return_value=[])
     mock.detect_account_level = AsyncMock(return_value=[])
     return mock
