@@ -34,6 +34,7 @@ from tests.unit._stop_limit_bench import (
     stranger,
     told,
 )
+from tests.unit._unfit_rig import UNREAD
 
 __all__ = ["bench"]
 
@@ -431,7 +432,7 @@ async def test_limit_2_the_watch_rests_while_the_poll_fails(
             with pytest.raises(RuntimeError, match="fake"):
                 await bench.poll(*rows)
     bench.broker.error = None
-    assert bench.alerts == []
+    assert [told.title for told in bench.alerts] == [UNREAD]
     assert await bench.poll(*rows) == [(ENDED, ("1",))]
 
 

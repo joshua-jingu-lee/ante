@@ -22,6 +22,11 @@ STUCK = {
 "스스로 끝나지 않는 모름의 전부(받아들이는 대가)."
 
 
+OVERDUE = {"본 조회만 번호 없는 체결": {"UNREAD"}}
+"""날을 넘긴 뒤의 본 조회에 번호 없는 체결이 있어 읽은 폴의 기한이 지난 길(#4000).
+매수는 번호 없는 체결의 까닭이 이미 막는다."""
+
+
 async def test_only_the_record_the_notices_and_the_queries_differ(
     tmp_path: Path,
 ) -> None:
@@ -39,7 +44,10 @@ async def test_only_the_record_the_notices_and_the_queries_differ(
                 old["notices"] and TITLE in old["notices"][0]
             ), where
             assert set(old["doubts"]) <= set(new["doubts"]), where
-            assert set(new["doubts"]) - set(old["doubts"]) <= {"NAMELESS"}, where
+            more = set(new["doubts"]) - set(old["doubts"])
+            assert more <= {"NAMELESS"} | OVERDUE.get(cell.split(" / ")[0], set()), (
+                where
+            )
         for at in seen if "나음" in cell else ():
             healed = [[], ["끝남"]] if at["when"] == "나은 뒤" else [["모름"]]
             assert at["record"] in healed, (cell, at["when"])

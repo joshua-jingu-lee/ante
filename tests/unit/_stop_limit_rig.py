@@ -338,6 +338,7 @@ class Desk(Stack):
             account_id=ACCOUNT,
             trade_service=self.trades,
             eventbus=self.bus,
+            sync_interval=300.0,
         )
         for kind in WATCHED:
             self.bus.subscribe(kind, self._record, priority=0)

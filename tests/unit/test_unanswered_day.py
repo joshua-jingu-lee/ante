@@ -493,7 +493,10 @@ async def test_a_failure_of_the_day_keeps_the_poll_read_and_expiring(
     tracker: Any = at.desk.tracker
     done: list[str] = []
     real = tracker.expiry_done
-    tracker.expiry_done = lambda account: (done.append(account), real(account))
+    tracker.expiry_done = lambda account, *read: (
+        done.append(account),
+        real(account, *read),
+    )
     await at.poll()
     assert done == [ACCOUNT]
     assert ACCOUNT in tracker._history_whole

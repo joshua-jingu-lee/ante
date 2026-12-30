@@ -7,7 +7,7 @@
 - 장부의 캐시는 체결이 푸는 보류보다 먼저 고쳐진다 (#4000).
 - 새 주문의 문맥의 총 노출과 총 자산은 ``_exposure_inputs`` 에서만 오고, 그 함수가
   매수에 주는 것은 ``get_exposure_inputs`` 뿐이다.
-- 기한의 식은 ``_sync_overdue`` 하나에만 있다.
+- 기한의 식은 ``clock.overdue`` 이고 ``_sync_overdue`` 하나만 부른다.
 - 동기화는 계좌마다 루프 하나에서만 돌아 겹치지 않는다.
 - 스냅샷의 두 저장이 ``_snapshot_assets`` 의 값을 적는다.
 
@@ -188,7 +188,9 @@ def check_deadline(source: str) -> None:
             for side in (node.left, node.right)
         )
     }
-    assert doubled == {"_sync_overdue"}
+    assert doubled == set(), "기한의 식은 clock.overdue 하나다"
+    asked = {where for where, f in functions.items() if "overdue" in _calls(f)}
+    assert asked == {"_sync_overdue"}
     readers = {
         where
         for where, function in functions.items()

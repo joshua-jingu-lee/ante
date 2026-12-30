@@ -241,7 +241,7 @@ ORIGINS = Counter(
         (POLLER, "_poll", ASKED): 1,
         (POLLER, "_poll", f"zone = {ASKED}"): 1,
         (POLLER, "_poll", "business_date <- zone"): 1,
-        (POLLER, "_poll", "_late_fill_watch_since <- zone"): 1,
+        (POLLER, "_poll", "_late_fill_watch_since <- zone"): 2,
         (POLLER, "_poll", "_ask <- zone"): 1,
         (POLLER, "_poll", "_ask_held_day <- zone"): 2,
         (POLLER, "_ask_held_day", "_ask <- zone"): 1,

@@ -73,7 +73,9 @@ async def _asked_no_more(at: Revised, hands: Hands) -> None:
     for _ in range(3):
         assert await polled(at) == "IncompleteListError"
     await at.cancel()
-    hands.clock.advance(3 * DAY)
+    hands.clock.advance(DAY)
+    await polled(at)
+    hands.clock.advance(2 * DAY)
 
 
 LIMITS: dict[str, tuple[Any, str]] = {
