@@ -13,20 +13,16 @@ from collections import Counter
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, timedelta
-from decimal import Decimal
 from itertools import product
 from typing import Any
 from unittest.mock import patch
 
 import pytest
-from hypothesis import given
-from hypothesis import strategies as st
 
 from ante.broker.exceptions import ORDER_OUTCOME_UNKNOWN, APIError, BrokerError
 from ante.broker.kis import _reset_token_cache
 from ante.broker.kis_response import KISOverseasPlace
 from ante.core import clock
-from ante.core.market_data_vocab import quantity_fits
 from tests.unit._breaker_matrix import AnyWire
 from tests.unit._kis_wire import ACCEPTED as NUMBERED
 from tests.unit.kis_overseas_adapter_kit import (
@@ -240,7 +236,7 @@ async def test_the_values_go_out_as_given_or_not_at_all() -> None:
 
 
 @contextmanager
-def _sending() -> Iterator[tuple[Any, AnyWire]]:
+def sending() -> Iterator[tuple[Any, AnyWire]]:
     """준비를 마친 어댑터와 각본의 연결."""
     made, _ = overseas()
     wire = AnyWire(NUMBERED)
@@ -254,37 +250,13 @@ def _sending() -> Iterator[tuple[Any, AnyWire]]:
     yield made, wire
 
 
-@given(
-    units=st.integers(min_value=1, max_value=10**14),
-    places=st.integers(min_value=0, max_value=8),
-    count=st.floats(min_value=1e-3, max_value=1e9) | st.integers(1, 10**9),
-)
-def test_a_price_within_eight_places_is_sent_exactly(
-    units: int, places: int, count: float
-) -> None:
-    """여덟 자리 안의 값은 정확히 같다. 규칙이 받는 수량은 다 받고 나머지는 거부한다."""
-    exact = Decimal(units).scaleb(-places)
-    with _sending() as (made, wire):
-        order = made.place_order("AAPL", "buy", count, "limit", float(exact))
-        if quantity_fits("US", count):
-            asyncio.run(order)
-            [body] = wire.bodies
-            assert float(body["ORD_QTY"]) == count and body["ORD_QTY"].isdigit()
-            assert set(body["OVRS_ORD_UNPR"]) <= set("0123456789.")
-            assert Decimal(body["OVRS_ORD_UNPR"]) == exact
-        else:
-            with pytest.raises(BrokerError, match="수량은 양의 정수"):
-                asyncio.run(order)
-            assert wire.sent == []
-
-
 # ── 한 번만 나간다 ──
 
 
 async def _place(tr_id: str, script: Sequence[Outcome]) -> dict[str, Any]:
     """실제 ``place_order`` 로 보낸 주문의 끝."""
     [(is_paper, side)] = [key for key, code in CODES.items() if code == tr_id]
-    with _sending() as (made, wire):
+    with sending() as (made, wire):
         made.is_paper = is_paper
         wire.script, waits = list(script), []
 
@@ -352,7 +324,7 @@ async def test_only_a_readable_number_is_a_success() -> None:
 async def test_a_failure_before_sending_is_a_refusal() -> None:
     """토큰의 확인이 실패하거나 차단기가 열렸으면 요청이 없고 미상이 아니다."""
     for error in (TimeoutError(), ConnectionResetError(), RuntimeError("closed")):
-        with _sending() as (made, wire):
+        with sending() as (made, wire):
 
             async def fails(error: Exception = error) -> None:
                 raise error
@@ -362,7 +334,7 @@ async def test_a_failure_before_sending_is_a_refusal() -> None:
                 await made.place_order("AAPL", "buy", 1, "limit", 1.5)
             assert not isinstance(caught.value, APIError)
             assert wire.sent == []
-    with _sending() as (made, wire):
+    with sending() as (made, wire):
         for _ in range(5):
             made.circuit_breaker.record_failure()
         with pytest.raises(BrokerError) as opened:
@@ -373,7 +345,7 @@ async def test_a_failure_before_sending_is_a_refusal() -> None:
 
 async def test_an_unforeseen_error_after_sending_is_not_a_refusal() -> None:
     """보낸 뒤의 모르는 예외는 거부의 꼴로 나가지 않는다."""
-    with _sending() as (made, wire):
+    with sending() as (made, wire):
         wire.script = [lambda: RuntimeError("fake")]
         with pytest.raises(APIError) as caught:
             await made.place_order("AAPL", "buy", 1, "limit", 1.5)
