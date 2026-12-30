@@ -63,7 +63,7 @@ def _todo(bots: Iterable[str]) -> str:
 
 
 class UnansweredOrders:
-    """계좌 하나의 접수 여부를 모르는 주문의 알림과 끝."""
+    """계좌 하나의 모르는 주문의 알림과 끝. ``_found`` 는 이미 알린 주문과 행이다."""
 
     def __init__(
         self,
@@ -78,7 +78,6 @@ class UnansweredOrders:
         self._label = label
         self._asked_day = ""
         self._found: set[tuple[str, str]] = set()
-        "체결이 있는 짝을 알린 주문의 (ID, 빈 글)과 그 행의 (견주는 번호, 날짜)."
 
     async def look(self) -> None:
         """모르는 주문을 알리고, 예산을 환수한 봇의 것은 목록 없이 끝낸다."""
