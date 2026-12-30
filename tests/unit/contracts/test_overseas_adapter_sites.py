@@ -666,7 +666,7 @@ def test_the_models_read_only_the_fields_of_the_spec() -> None:
     assert len(_read_fields(source, "KISOverseasHolding")) == 14
     assert len(_read_fields(source, "KISOverseasBuyable")) == 4
     assert len(_read_fields(source, "KISOverseasOrderRow")) == 16
-    assert len(_read_fields(source, "KISOverseasPlace")) == 2
+    assert len(_read_fields(source, "KISOverseasPlace")) == 3
     assert _unknown_fields(source) == set()
     changed = _replaced(source, '"ovrs_ord_psbl_amt"', '"ovrs_ord_psbl_amt1"')
     assert _unknown_fields(changed) == {"ovrs_ord_psbl_amt1"}

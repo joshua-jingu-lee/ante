@@ -290,13 +290,18 @@ class KISOverseasAdapter(KISBaseAdapter):
     async def _find_place(
         self, symbol: str, side: str, loading: asyncio.Task[None] | None
     ) -> KISOverseasPlace | None:
-        """기한까지 기다린다. 기다리던 쪽만 떠나고 조회와 받기는 끊지 않는다."""
+        """기한까지 기다린다. 조회와 받기를 끊지 않고, 합류한 조회면 한 번 더 묻는다."""
+        before = self._asking
         rows, asking = self._ask_held() if side == "sell" else ([], None)
+        joined = asking is not None and self._asking is before
         with suppress(TimeoutError):
             async with asyncio.timeout(PREPARE_SECONDS):
                 if asking is not None:
                     await asyncio.wait({asking}, timeout=HELD_SECONDS)
                 while self._known_place(symbol, rows) is None:
+                    if joined and asking is not None and asking.done():
+                        joined = False
+                        rows, asking = self._ask_held()
                     going = {t for t in (asking, loading) if t and not t.done()}
                     if not going:
                         break
