@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -91,7 +92,7 @@ def test_a_cancel_is_counted_until_it_leaves(
     error: BaseException | None, manual_clock: ManualClock
 ) -> None:
     """겹친 취소를 저마다 세고, 어떻게 나가도 줄이며 그때를 적는다."""
-    count = CancelConfirm()
+    count = CancelConfirm(None, AsyncMock())
     with count.underway("acc"):
         manual_clock.advance(1.0)
         try:

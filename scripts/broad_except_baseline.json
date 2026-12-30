@@ -53,6 +53,7 @@
   "src/ante/feed/pipeline/dart_collector.py": 1,
   "src/ante/feed/pipeline/data_go_kr_collector.py": 1,
   "src/ante/feed/pipeline/indicator_calculator.py": 1,
+  "src/ante/gateway/cancel_confirm.py": 2,
   "src/ante/gateway/data_provider.py": 1,
   "src/ante/gateway/gateway.py": 5,
   "src/ante/ipc/client.py": 1,

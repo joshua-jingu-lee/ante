@@ -2,7 +2,7 @@
 
 - 정의는 함수 하나이고 시계도 기다림도 바깥의 모듈도 모른다.
 - 그 함수를 부르는 자리는 해외 어댑터의 물음 하나이고, 그 물음을 부르는 제품의 자리는
-  아직 없다. 뒤의 PR이 이 표를 고친다.
+  게이트웨이의 취소의 확인 하나다.
 - 두 칸을 읽는 것은 행을 읽는 함수이고, 견주는 것은 정의뿐이다.
 - 주문번호를 견주는 자리는 앞의 0을 떼는 함수를 지난다.
 
@@ -25,6 +25,7 @@ from tests.unit.contracts.test_order_type_definitions import (
 
 END, ADAPTER = "broker/kis_overseas_end.py", "broker/kis_overseas.py"
 ASK = (ADAPTER, "KISOverseasAdapter.cancel_ends")
+CONFIRM = ("gateway/cancel_confirm.py", "CancelConfirm._query")
 IMPORTS = {
     "__future__",
     "collections.abc",
@@ -106,8 +107,9 @@ def test_only_the_question_reads_the_definition() -> None:
     assert users(_sources(), "cancel_ended") == {ASK}
 
 
-def test_no_product_code_asks_yet() -> None:
-    assert users(_sources(), "cancel_ends") == set()
+def test_only_the_confirm_asks() -> None:
+    """묻기 앞에 나가 있는 취소가 없음을 보는 것은 ``test_cancel_confirm_sites`` 다."""
+    assert users(_sources(), "cancel_ends") == {CONFIRM}
 
 
 @pytest.mark.parametrize("cell", ["status", "reject_reason", "revises"])

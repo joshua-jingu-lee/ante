@@ -7,6 +7,7 @@ import logging
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from ante.account.gate import (
@@ -18,6 +19,7 @@ from ante.broker.exceptions import (
     ORDER_OUTCOME_UNKNOWN,
     APIError,
     BrokerError,
+    CancelUnconfirmedError,
     ModifyNotAppliedError,
     ModifyOrgnoUnavailableError,
 )
@@ -40,7 +42,7 @@ from ante.eventbus.events import (
     OrderSubmittedEvent,
 )
 from ante.gateway.cache import ResponseCache
-from ante.gateway.cancel_confirm import CancelConfirm
+from ante.gateway.cancel_confirm import UNCONFIRMED, CancelConfirm
 from ante.gateway.rate_limiter import RateLimitConfig, RateLimiter
 
 if TYPE_CHECKING:
@@ -332,7 +334,7 @@ class APIGateway:
         self._submits: set[_Submit] = set()
         self._modifies: dict[str, _Modify] = {}
         self._stop_failures_told = NoticeInterval()
-        self._confirm = CancelConfirm()
+        self._confirm = CancelConfirm(order_tracker, self._get_broker)
 
     async def _get_broker(self, account_id: str) -> BrokerAdapter:
         """AccountService에서 브로커 인스턴스를 획득한다."""
@@ -476,6 +478,10 @@ class APIGateway:
         """중지."""
         self._running = False
         logger.info("APIGateway 중지")
+
+    async def close(self) -> None:
+        """확인을 기다리는 취소를 모두 끝낸다. 버스와 DB를 닫기 전에 부른다."""
+        await self._confirm.close()
 
     def _subscribe_events(self) -> None:
         """EventBus 이벤트 구독."""
@@ -1050,7 +1056,7 @@ class APIGateway:
     @always_ends(OrderCancelEvent, _refuse_cancel)
     async def _on_order_cancel(self, event: OrderCancelEvent, ending: Ending) -> None:
         """주문 취소 요청 → BrokerAdapter 전달 (룰 검증 생략)."""
-        exch = "KRX"
+        exch, record = "KRX", None
         try:
             with self._confirm.underway(event.account_id):
                 if self._order_tracker is not None:
@@ -1071,14 +1077,30 @@ class APIGateway:
                 )
                 return
             await self._end_cancel(event, ending, exch)
+        except CancelUnconfirmedError as sent:
+            logger.warning("취소를 보냄 — 확인이 끝낸다: %s — %s", event.order_id, sent)
+            if record is None or self._confirm.closed or self._blind(record):
+                await self._fail_cancel(event, ending, f"{UNCONFIRMED}: {sent}")
+            else:
+                end = partial(self._end_cancel, event, ending, exch)
+                ending.entrust()
+                self._confirm.hand(record, end)
         except Exception as e:
             logger.error("주문 취소 실패: %s — %s", event.order_id, e)
             await self._fail_cancel(event, ending, str(e))
 
+    def _blind(self, record: OrderTrackerRecord) -> bool:
+        """살아 있는 번호를 모르는 채 보낸 취소라 맡기지 않는지."""
+        assert self._order_tracker is not None
+        return self._unsure(self._order_tracker.current(record))
+
     async def _end_cancel(
-        self, event: OrderCancelEvent, ending: Ending, exch: str
+        self, event: OrderCancelEvent, ending: Ending, exch: str, refusal: str = ""
     ) -> None:
-        """취소를 취소됨으로 끝낸다."""
+        """취소를 취소됨으로 끝낸다. 사유가 있으면 실패다."""
+        if refusal:
+            await self._fail_cancel(event, ending, refusal)
+            return
         await ending.tell(
             OrderCancelledEvent(
                 account_id=event.account_id,
