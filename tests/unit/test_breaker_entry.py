@@ -6,16 +6,32 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections import Counter
+from collections.abc import Callable
 from typing import Any
 
+import aiohttp
+import pytest
+
+from ante.broker.exceptions import (
+    AuthenticationError,
+    BrokerError,
+    CircuitOpenError,
+)
+from tests.conftest import ManualClock
 from tests.unit._breaker_entry import (
+    ANSWERS,
     BEFORE,
     BUSY,
+    CALLS,
+    DOWN,
     GONE,
+    LATE,
     LIMITED,
     NEXT,
+    OK,
     ONCE,
     OPENED,
     PASSING,
@@ -25,6 +41,7 @@ from tests.unit._breaker_entry import (
     TOKEN,
     TOKEN_LATER,
     Cell,
+    Line,
     Told,
     table,
     unpack,
@@ -89,3 +106,75 @@ async def test_only_the_sells_and_cancels_that_pass_differ_from_before() -> None
 
 def _kept(found: list[Any]) -> bool:
     return bool(found[0][0][3].startswith(OPENED))
+
+
+def _opened(manual: ManualClock) -> Line:
+    """조회의 실패만으로 차단기가 열린 어댑터."""
+    line = Line(manual)
+    while line.made.circuit_breaker._state != "open":
+        line.made.circuit_breaker.record_failure()
+    return line
+
+
+@pytest.mark.parametrize("kind", PASSING)
+@pytest.mark.parametrize("answer", [OK, DOWN, LATE, BUSY, GONE])
+async def test_what_passed_is_not_counted_after_the_breaker_half_opens(
+    manual_clock: ManualClock, kind: str, answer: str
+) -> None:
+    """지나감은 입구에서 정한다. 답이 오기 전에 반쯤 열려도 그 답은 시험이 아니다."""
+    line = _opened(manual_clock)
+    breaker, given = line.made.circuit_breaker, ANSWERS[answer]
+
+    def late() -> Any:
+        if breaker._state == "open":
+            manual_clock.advance(RECOVERY)
+            assert breaker.state == "half_open"
+        return given()
+
+    line.wire.script = [late]
+    before = (breaker.failure_count, breaker._last_failure_time)
+    try:
+        await CALLS[kind](line.made)
+    except BrokerError:
+        assert answer != OK
+    assert line.wire.sent
+    after = (breaker.failure_count, breaker._last_failure_time)
+    assert (breaker._state, after) == ("half_open", before)
+
+
+@pytest.mark.parametrize("place", ["_ensure_authenticated", "_rate_limit_wait"])
+@pytest.mark.parametrize(
+    "error",
+    [
+        TimeoutError,
+        RuntimeError,
+        AttributeError,
+        lambda: AuthenticationError("fake"),
+        aiohttp.ClientError,
+        asyncio.CancelledError,
+    ],
+)
+async def test_any_failure_before_sending_is_told_and_a_cut_is_not(
+    manual_clock: ManualClock, place: str, error: Callable[[], BaseException]
+) -> None:
+    """보내기 전의 실패는 종류와 상관없이 때를 적는다. 끊긴 것은 실패가 아니다."""
+    line = _opened(manual_clock)
+    fine = getattr(line.made, place)
+
+    async def fails() -> None:
+        raise error()
+
+    setattr(line.made, place, fails)
+    raised = error()
+    with pytest.raises(type(raised)):
+        await line.made.cancel_order("777")
+    setattr(line.made, place, fine)
+    assert line.wire.sent == []
+    if isinstance(raised, asyncio.CancelledError):
+        assert await line.made.cancel_order("777")
+        return
+    with pytest.raises(CircuitOpenError):
+        await line.made.cancel_order("777")
+    manual_clock.advance(RECOVERY - 0.1)
+    with pytest.raises(CircuitOpenError):
+        await line.made.cancel_order("777")
