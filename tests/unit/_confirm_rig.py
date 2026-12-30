@@ -161,7 +161,6 @@ class Confirms:
             ordered_qty=LOT,
             order_price=PRICE,
             submitted_date=DAY,
-            submitted_at=clock.now(UTC).isoformat(),
         )
         return order_id, number
 
@@ -242,8 +241,13 @@ def confirm_tasks() -> list[asyncio.Task[Any]]:
 
 
 @asynccontextmanager
-async def confirms(path: Path, *, confirming: bool = True) -> AsyncIterator[Confirms]:
-    """새 DB 위의 자리. 실패해도 붙든 것을 놓고 확인과 DB를 닫는다."""
+async def confirms(
+    path: Path, *, confirming: bool = True, local: bool = True
+) -> AsyncIterator[Confirms]:
+    """새 DB 위의 자리. ``local`` 이면 날짜의 기준을 현지로 안다.
+
+    실패해도 붙든 것을 놓고 확인과 DB를 닫는다.
+    """
     hand = ManualClock(NOW)
     with clock.use_clock(hand):
         stack = Stack(path, LIVE)
@@ -256,6 +260,8 @@ async def confirms(path: Path, *, confirming: bool = True) -> AsyncIterator[Conf
         gateway._default_rate_config = RateLimitConfig(100_000, 60)
         if hasattr(gateway, "_confirm"):
             gateway._confirm._sleep = naps.sleep
+            if local:
+                gateway._confirm.local_dates.add(ACCOUNT)
         try:
             yield Confirms(stack, naps)
         finally:

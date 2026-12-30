@@ -10,13 +10,11 @@ from collections.abc import Awaitable, Callable, Coroutine, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from contextvars import Context
 from dataclasses import dataclass, field
-from datetime import datetime
 from math import inf
 from typing import TYPE_CHECKING, Any
 
 from ante.core import clock
 from ante.core.fill_report import order_number_key
-from ante.core.time import business_date_kst
 
 if TYPE_CHECKING:
     from ante.trade.order_tracker import OrderTrackerRecord
@@ -55,9 +53,6 @@ class _Line:
 
 def doubt(order: OrderTrackerRecord, rows: list[dict[str, Any]]) -> str | None:
     """취소로 끝났다고 하지 못하는 까닭. 끝났으면 빈 글, 처리 중일 수 있으면 없다."""
-    placed = datetime.fromisoformat(order.submitted_at or "")
-    if business_date_kst(placed) != order.submitted_date:
-        return "제출의 때가 현지의 날짜와 한국의 날짜에서 다르다"
     key = order_number_key(order.broker_order_id), order.submitted_date
     mine = [r for r in rows if (order_number_key(r["order_id"]), r["timestamp"]) == key]
     if order.number_unknown or len(mine) > 1:
@@ -77,7 +72,11 @@ def doubt(order: OrderTrackerRecord, rows: list[dict[str, Any]]) -> str | None:
 
 
 class CancelConfirm:
-    """계좌마다 태스크 하나로, 취소가 멎은 뒤 증권사의 목록을 물어 끝을 낸다."""
+    """계좌마다 태스크 하나로, 취소가 멎은 뒤 증권사의 목록을 물어 끝을 낸다.
+
+    ``local_dates`` 는 체결 내역의 날짜의 기준이 현지로 알려진 계좌다. 없으면 모름이고
+    묻지 않는다.
+    """
 
     def __init__(self, tracker: Any, get_broker: Callable[[str], Awaitable[Any]]):
         self._tracker = tracker
@@ -86,6 +85,7 @@ class CancelConfirm:
         self._lines: dict[str, _Line] = {}
         self._ends: set[asyncio.Task[Any]] = set()
         self._limit = inf
+        self.local_dates: set[str] = set()
         self.closed = False
 
     @contextmanager
@@ -148,7 +148,8 @@ class CancelConfirm:
         batch, rows = list(line.waiting), None
         for one in batch:
             one.asked += 1
-        if line.asking is None or line.asking.done():
+        known = account_id in self.local_dates
+        if known and (line.asking is None or line.asking.done()):
             query = self._query(account_id, min(x.order.submitted_date for x in batch))
             line.asking = asyncio.create_task(query)
             await asyncio.wait({line.asking}, timeout=ANSWER_SECONDS)
@@ -168,7 +169,7 @@ class CancelConfirm:
 
     async def _settle(self, line: _Line, one: _Sent, asked: int, rows: Rows) -> None:
         """지금의 추적과 답으로 하나를 가른다. 처리 중일 수 있으면 한 번 더 둔다."""
-        why: str | None = "추적이나 목록을 읽지 못했다"
+        why: str | None = "추적이나 목록을 읽지 못했거나 날짜의 기준을 모른다"
         with suppress(Exception):
             order = await self._latest(one.order.order_id)
             if not order.is_open:

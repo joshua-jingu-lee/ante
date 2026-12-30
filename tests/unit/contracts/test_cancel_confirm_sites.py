@@ -7,6 +7,8 @@
 - 맡은 끝을 내는 자리는 ``_end`` 하나이고, 맡은 것에서 뺀 것을 확인한 뒤 낸다.
 - 증권사에 묻는 자리는 ``_query`` 하나다. 한 회차에서만 띄우고, 그 회차는 나가 있는
   취소가 없는지 본 ``_calm`` 이 참일 때만 돌며 사이에 기다림이 없다.
+- 체결 내역의 날짜의 기준을 현지로 세우는 자리는 아직 없다. 읽는 자리는 묻기 앞의
+  하나다. #3966이 세우는 자리 하나를 이 목록에 더한다.
 - 확인을 닫는 자리는 서버의 두 출구이고, 증권사의 연결과 DB를 닫기 앞이다.
 
 뒤쪽 대조군은 실제 소스를 한 곳 바꿔 판정이 달라지는지 본다.
@@ -139,6 +141,41 @@ def closers(source: str) -> list[str]:
         if len(at) == 1:
             found.append(name if at[0] < min(after) else f"{name}: 늦다")
     return found
+
+
+def basis_sites(sources: dict[str, str]) -> list[tuple[str, str]]:
+    """날짜의 기준을 아는 계좌의 모음에 닿는 (파일, 함수). 만드는 줄도 든다."""
+    return sorted(
+        (path, owner)
+        for path, source in sources.items()
+        if "local_dates" in source
+        for node, owner in _walk(ast.parse(source))
+        if (isinstance(node, ast.Attribute) and node.attr == "local_dates")
+        or (isinstance(node, ast.Constant) and node.value == "local_dates")
+    )
+
+
+BASIS = [
+    (CONFIRM, "CancelConfirm.__init__"),
+    (CONFIRM, "CancelConfirm._round"),
+]
+
+
+def test_nothing_says_the_dates_are_local_yet() -> None:
+    source = _sources()[CONFIRM]
+    assert basis_sites(_sources()) == BASIS
+    assert "self.local_dates: set[str] = set()" in source
+    assert "known = account_id in self.local_dates\n        if known and (" in source
+
+
+def test_control_another_place_that_sets_the_basis_is_caught() -> None:
+    line = '        logger.info("APIGateway 중지")\n'
+    for way in (
+        "self._confirm.local_dates.add('a')",
+        "getattr(self._confirm, 'local_dates').add('a')",
+    ):
+        changed = _changed(_GATEWAY, line, f"{line}        {way}\n")
+        assert (_GATEWAY, "APIGateway.stop") in basis_sites(changed)
 
 
 def test_the_error_is_caught_in_one_place_and_raised_nowhere_yet() -> None:
