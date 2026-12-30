@@ -129,6 +129,16 @@ async def test_a_mark_an_open_order_keeps_is_told_too(ready: Bench) -> None:
     assert ("unfixed" in answer, answer["corrections"]) == (False, 1)
 
 
+async def test_a_mark_kept_on_an_equal_holding_is_told_too(ready: Bench) -> None:
+    """까닭이 선 채 수량이 같아져 표지가 남으면, 불일치가 없어도 싣는다."""
+    doubt(ready)
+    await ready.reconcile()
+    ready.exchange.positions = {SYMBOL: HELD}
+    answer = (await manual(ready, fix=True))["result"]
+    assert answer["unfixed"] == [{"symbol": SYMBOL, "reason": FillDoubt.NAMELESS.value}]
+    assert (answer["match"], answer["corrections"]) == (True, 0)
+
+
 @pytest.mark.parametrize(
     "how", ["까닭 없음", "보기만 함", "봇이 둘", "표지 없이 열린 주문"]
 )

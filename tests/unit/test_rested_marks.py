@@ -250,6 +250,29 @@ async def test_a_stopped_bot_rests_for_a_reason_as_a_running_one_does(
     assert (marks(ready), (await ready.book())[0]) == ([], HELD + 3)
 
 
+@pytest.mark.parametrize("shape", [WHOLE, NO_KEYS])
+async def test_a_stopped_bot_keeps_its_mark_while_the_reason_stands(
+    ready: Bench, shape: str
+) -> None:
+    """까닭이 선 채 수량이 같으면 멈춘 봇에서도 새로 세우지 않고, 선 것은 남긴다. 까닭이
+    끝난 뒤의 같음은 봇이 멈춰 있어도 내린다."""
+    ready.bots = "stopped"
+    doubt(ready)
+    ready.exchange.positions = {SYMBOL: HELD}
+    await ready.reconcile(shape)
+    assert marks(ready) == []
+    ready.exchange.positions = {SYMBOL: HELD + 3}
+    await ready.reconcile(shape)
+    [mark] = ready.desk.tracker.rests(ACCOUNT)
+    ready.exchange.positions = {SYMBOL: HELD}
+    await ready.reconcile(shape)
+    assert ready.desk.tracker.rests(ACCOUNT) == [mark]
+    clear(ready)
+    assert await judged(ready.desk, SAME) == PENDING
+    await ready.reconcile(shape)
+    assert (marks(ready), await judged(ready.desk, SAME)) == ([], "")
+
+
 async def test_a_stopped_bot_rests_for_the_shrinking_too(ready: Bench) -> None:
     """줄이는 보정의 예외로 쉰 종목도 같다. 체결을 다 확인하지 못한 것이다."""
     await ready.order("sell", "failed")

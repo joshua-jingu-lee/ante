@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 
 from tests.unit._received_rows_table import HELD, Bench
-from tests.unit._stop_limit_rig import hands
+from tests.unit._stop_limit_rig import SYMBOL, hands
 from tests.unit._unfinished_rig import ACCOUNT
 from tests.unit.test_rested_early import STEP, Then, _clear, ready, rounds
 
@@ -31,6 +31,25 @@ async def test_the_round_comes_forward_after_the_bot_is_started(
     ran = await rounds(ready, monkeypatch, started + 3 * STEP, then=then)
     assert started < ran[0] <= min(started + 3 * STEP, 1800.0)
     assert (await ready.book())[0] == HELD + 3
+    assert ready.desk.tracker.rests(ACCOUNT) == []
+
+
+async def test_a_mark_kept_on_an_equal_holding_is_freed_after_the_start(
+    ready: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """멈춘 동안 까닭이 선 채 수량이 같아져 남은 표지도, 까닭이 끝나고 봇을 실행한 뒤
+    세 확인 안에 풀린다."""
+    ready.bots = "stopped"
+    ready.exchange.positions = {SYMBOL: HELD}
+    await ready.reconcile()
+    assert len(ready.desk.tracker.rests(ACCOUNT)) == 1
+    _clear(ready)
+
+    def start() -> None:
+        ready.bots = "running"
+
+    ran = await rounds(ready, monkeypatch, 700 + 3 * STEP, then={700.0: start})
+    assert len(ran) == 1 and 700 < ran[0] <= 700 + 3 * STEP
     assert ready.desk.tracker.rests(ACCOUNT) == []
 
 
