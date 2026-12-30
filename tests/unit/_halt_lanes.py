@@ -19,6 +19,8 @@ from itertools import product
 from pathlib import Path
 from typing import Any
 
+import aiohttp
+
 from ante.account.service import AccountService
 from ante.bot import BotConfig
 from ante.bot.providers.live import LiveOrderView, LivePortfolioView
@@ -51,6 +53,8 @@ FULL = ("stop", "delete", "account", STRATEGY)
 OK, REFUSED, COLD, CUT, SILENT = "ok", "refused", "cold", "cut", "silent"
 """그 주문의 취소가 받는 답. 거부는 등록되지 않은 코드이고 ``cold`` 는 HTTP 500에
 붙은 것이다. 답이 없으면 10초가 간다."""
+LOST = "lost"
+"9초 뒤에 끊기는 답. 차단기는 세지 않는다."
 UNREACHED = (CUT, SILENT)
 CLOSED, HALF, NEARLY = None, "half", 58.0
 "차단기의 처음. 수를 주면 그 초만큼 앞에 열렸다."
@@ -97,6 +101,8 @@ class Seen:
     "남은 주문의 회차가 시작한 때."
     left: int = 0
     "끝난 뒤 남은 줄의 태스크."
+    sent: list[float] = field(default_factory=list)
+    "증권사가 취소의 요청을 받은 때."
 
 
 async def _bots(desk: Desk, count: int) -> tuple[list[Any], list[Script]]:
@@ -242,11 +248,14 @@ class _Cell:
 
         def post(url: str, headers: Mapping[str, str], json: Any, **_: Any) -> Any:
             index = self.numbers.index(json["ORGN_ODNO"])
+            self.seen.sent.append(self.now())
             if self.ids[index] not in self.retried and self.seen.first[index] is None:
                 self.seen.first[index] = self.now()
             answer = OK if self.now() >= self.back else self.orders[index][1]
             if answer == SILENT:
                 return _Slow(self.sleeps, TimeoutError, 10.0)
+            if answer == LOST:
+                return _Slow(self.sleeps, aiohttp.ServerDisconnectedError, 9.0)
             if answer == CUT:
                 return _Slow(self.sleeps, ConnectionResetError, 0.1)
             if answer != OK:
@@ -275,7 +284,11 @@ class _Cell:
         manager = self.desk.manager
         assert manager is not None
         if self.how in ("account", "kill"):
-            await (self.desk.suspend() if self.how == "account" else self._kill())
+            self.desk.swept = self._swept  # type: ignore[method-assign]
+            try:
+                await (self.desk.suspend() if self.how == "account" else self._kill())
+            finally:
+                del self.desk.swept
             self.seen.ended = self.now()
             return
         works = []
@@ -290,6 +303,13 @@ class _Cell:
         # 남은 주문이 있어 멈춘 삭제는 거부로 끝난다
         await asyncio.gather(*works, return_exceptions=self.how == "delete")
         self.seen.ended = self.now()
+
+    async def _swept(self) -> None:
+        """계좌의 정리의 끝을 가상의 시계로 기다린다. 실제 시간이면 그 때가 흔들린다."""
+        manager = self.desk.manager
+        assert manager is not None
+        while manager._settling or manager._suspension_cleanups:
+            await self.sleeps.sleep(0.1)
 
     async def _kill(self) -> None:
         desk = self.desk

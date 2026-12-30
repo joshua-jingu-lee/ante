@@ -74,6 +74,7 @@ class CircuitBreaker:
         self._state = CircuitState.CLOSED
         self._failure_count = 0
         self._last_failure_time: float = 0.0
+        self._order_failed_at: float | None = None
         self._account_id = ""
         self._interval = NoticeInterval()
         self._told = False
@@ -105,6 +106,23 @@ class CircuitBreaker:
                 f"Circuit breaker OPEN — {self._failure_count}회 연속 실패, "
                 f"{self._recovery_timeout:.0f}초 후 재시도"
             )
+
+    def opened_by_queries(self) -> bool:
+        """열려 있고, 주문의 길이 회복의 시간 안에 실패하지 않았는지."""
+        if self.state != CircuitState.OPEN:
+            return False
+        failed_at = self._order_failed_at
+        return (
+            failed_at is None or clock.monotonic() - failed_at >= self._recovery_timeout
+        )
+
+    def record_order_failure(self) -> None:
+        """주문의 길이 실패한 때를 적는다. 상태와 횟수는 그대로다."""
+        self._order_failed_at = clock.monotonic()
+
+    def forget_order_failure(self) -> None:
+        """주문의 길이 성공해 실패한 때를 지운다."""
+        self._order_failed_at = None
 
     def record_success(self) -> None:
         """성공 기록 → HALF_OPEN이면 CLOSED로 복귀, OPEN이면 무시."""
