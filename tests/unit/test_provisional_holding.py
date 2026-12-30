@@ -609,14 +609,17 @@ async def test_a_fill_in_another_spelling_is_the_same_symbol(walk: Walk) -> None
 async def test_a_kept_value_keeps_its_orders(walk: Walk) -> None:
     """앞의 값을 두면, 그 표지의 뒤에 낸 주문은 다시 쉰 뒤에도 새것이다."""
     await walk.order("그", "sell", 10.0, False)
-    walk.truth.trade(-13.0, SOLD)
+    walk.truth.trade(-20.0, SOLD)
     await walk.doubt("NAMELESS")
     await reconcile(walk.at)
     await walk.order("다른", "sell", 4.0, False)
+    [mark] = walk.at.desk.tracker.rests(ACCOUNT)
     await reconcile(walk.at)
+    [again] = walk.at.desk.tracker.rests(ACCOUNT)
+    assert again is not mark and again.held is mark.held
     walk.fill("다른", 4.0)
     await walk.report("다른")
-    assert view(walk.at)["quantity"] == walk.truth.quantity == 13.0
+    assert view(walk.at)["quantity"] == walk.truth.quantity == 6.0
 
 
 async def test_the_quantity_stops_at_nothing(walk: Walk) -> None:
