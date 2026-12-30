@@ -388,7 +388,8 @@ class _StopLimitCall:
     """요청 하나의 표지. ``refused``인 실패는 재시도와 차단기 기록 없이 끝난다.
 
     ``no_resend``면 접수 여부를 모르는 실패를 다시 보내지 않는다. ``in_doubt``는 보낸
-    것이 들어갔는지 모르는지다.
+    것이 들어갔는지 모르는지다. ``past_queries``면 조회의 실패만으로 열린 차단기를
+    지나간다.
     """
 
     refused: Callable[[Exception], bool] = lambda _: False
@@ -396,6 +397,7 @@ class _StopLimitCall:
     past_breaker: bool = False
     no_resend: bool = False
     in_doubt: bool = False
+    past_queries: bool = False
 
 
 class KISErrorClassifier:
@@ -863,10 +865,45 @@ class KISBaseAdapter(BrokerAdapter):
         )
         return body
 
-    def _check_breaker(self, call: _StopLimitCall) -> None:
-        """차단기가 열려 있으면 요청을 막는다. 건너뛰는 요청이면 보지 않는다."""
+    def _check_breaker(self, call: _StopLimitCall) -> bool:
+        """차단기가 열려 있으면 요청을 막는다. 열린 것을 지나간 요청이면 참이다."""
+        if call.past_queries and self._circuit_breaker.opened_by_queries():
+            return True
         if not call.past_breaker:
             self._circuit_breaker.check()
+        return False
+
+    async def _before_sending(
+        self, tr_id: str, cont_header: str, *, first: bool
+    ) -> dict[str, str]:
+        """토큰과 요청의 창을 기다려 머리말을 준다. 첫 시도는 토큰을 먼저 확인한다."""
+        if first:
+            await self._ensure_authenticated()
+        with order_place(tr_id in _ORDER_TR_IDS):
+            await self._rate_limit_wait()
+        headers = self._get_headers(tr_id)
+        if cont_header:
+            headers["tr_cont"] = cont_header
+        return headers
+
+    def _count_success(self, tr_id: str, passed: bool) -> None:
+        """성공을 적는다. 열린 차단기를 지나간 것은 차단기에 적지 않는다."""
+        if not passed:
+            self._circuit_breaker.record_success()
+        if tr_id in _ORDER_TR_IDS:
+            self._circuit_breaker.forget_order_failure()
+
+    def _count_failure(self, tr_id: str, passed: bool) -> None:
+        """세는 실패를 적는다. 열린 차단기를 지나간 것은 차단기에 적지 않는다."""
+        if not passed:
+            self._circuit_breaker.record_failure()
+        if tr_id in _ORDER_TR_IDS:
+            self._circuit_breaker.record_order_failure()
+
+    def _record_lost(self, passed: bool, lost: bool = True) -> None:
+        """열린 차단기를 지나간 요청이 답을 받지 못했으면 주문의 길의 실패로 적는다."""
+        if passed and lost:
+            self._circuit_breaker.record_order_failure()
 
     async def _request_with_cont(
         self,
@@ -882,30 +919,33 @@ class KISBaseAdapter(BrokerAdapter):
     ) -> tuple[dict[str, Any], str]:
         """API 요청 공통 래퍼. ``past_breaker``면 차단기를 보지도 실패를 적지도 않음."""
         call = stop_limit or _StopLimitCall()
-        self._check_breaker(call)
-        await self._ensure_authenticated()
+        passed = self._check_breaker(call)
+        first = call.retries_used
 
         max_retries = self._get_max_retries(url, tr_id)
         timeout = self._timeout_order if tr_id in _ORDER_TR_IDS else self._timeout_query
         last_error: Exception | None = None
 
-        for attempt in range(call.retries_used, max_retries + 1):
+        for attempt in range(first, max_retries + 1):
             call.retries_used = attempt
-            with order_place(tr_id in _ORDER_TR_IDS):
-                await self._rate_limit_wait()
-            headers = self._get_headers(tr_id)
-            if cont_header:
-                headers["tr_cont"] = cont_header
+            sending = False
             try:
-                call.in_doubt = True
+                headers = await self._before_sending(
+                    tr_id, cont_header, first=attempt == first
+                )
+                sending = call.in_doubt = True
                 result = await self._send_http(
                     method, url, headers, params, json_data, timeout
                 )
-                self._circuit_breaker.record_success()
+                self._count_success(tr_id, passed)
                 return result
             except Exception as e:
+                if not sending:
+                    self._record_lost(passed)
+                    raise
                 doubtful = _order_outcome_unknown(e, tr_id)
                 call.in_doubt = doubtful or not isinstance(e, APIError)
+                self._record_lost(passed, call.in_doubt)
                 if call.refused(e):
                     raise
                 retryable, record_failure = KISErrorClassifier.classify(e)
@@ -921,7 +961,7 @@ class KISBaseAdapter(BrokerAdapter):
                     and (unknown or not getattr(e, _ANSWERED_ATTR, False))
                     and not (cb_exempt_timeout and isinstance(e, TimeoutError))
                 ):
-                    self._circuit_breaker.record_failure()
+                    self._count_failure(tr_id, passed)
                 if unknown:
                     cause = str(last_error) or type(e).__name__
                     raise APIError(
@@ -929,11 +969,10 @@ class KISBaseAdapter(BrokerAdapter):
                         status_code=e.status_code if isinstance(e, APIError) else 0,
                         error_code=ORDER_OUTCOME_UNKNOWN,
                     ) from e
-                if self._retry_handler.should_retry(attempt, max_retries):
-                    await self._retry_handler.wait_and_log(
-                        attempt, max_retries, tr_id, e
-                    )
-                    continue
+                more = self._retry_handler.should_retry(attempt, max_retries)
+                if not more or (passed and not once):
+                    break
+                await self._retry_handler.wait_and_log(attempt, max_retries, tr_id, e)
 
         raise last_error  # type: ignore[misc]
 
@@ -1363,7 +1402,9 @@ class KISDomesticAdapter(KISBaseAdapter):
         )
 
         stop_limit = order_type == "stop_limit"
-        call = _StopLimitCall(_clearly_refused) if stop_limit else _StopLimitCall()
+        call = _StopLimitCall(past_queries=side == "sell")
+        if stop_limit:
+            call.refused = _clearly_refused
         with _unsent_as_refused(call, self._timeout_auth):
             result = await self._request(
                 "POST", url, tr_id, json_data=order_data, stop_limit=call
@@ -1481,7 +1522,10 @@ class KISDomesticAdapter(KISBaseAdapter):
         if once:
             await self._cancel_once(url, tr_id, cancel_data, stop_limit)
         elif stop_limit is None:
-            await self._request("POST", url, tr_id, json_data=cancel_data)
+            call = _StopLimitCall(past_queries=True)
+            await self._request(
+                "POST", url, tr_id, json_data=cancel_data, stop_limit=call
+            )
         else:
             await self._cancel_stop_limit(url, tr_id, cancel_data, stop_limit)
         logger.info("주문 취소 성공: %s", order_id)
@@ -1499,7 +1543,7 @@ class KISDomesticAdapter(KISBaseAdapter):
             if terms is not None:
                 await self._cancel_stop_limit(url, tr_id, plain, terms, once=True)
                 return
-            call = _StopLimitCall(lambda _: True)
+            call = _StopLimitCall(lambda _: True, past_queries=True)
             await self._request("POST", url, tr_id, json_data=plain, stop_limit=call)
         except BrokerError:
             raise

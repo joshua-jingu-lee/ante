@@ -24,7 +24,7 @@ from ante.broker.kis import DEFAULT_BACKOFF_BASE, KISDomesticAdapter, _StopLimit
 from ante.broker.models import StopLimitTerms
 from ante.core.time import business_date_kst
 from tests.conftest import ManualClock
-from tests.unit._kis_wire import ACCEPTED, Wire, adapter, refused
+from tests.unit._kis_wire import ACCEPTED, Wire, adapter, refused, trip
 from tests.unit.test_kis_order_outcome_unknown import Outcome, _Ctx, _status
 
 NAN, INF = float("nan"), float("inf")
@@ -121,7 +121,10 @@ async def test_both_cancel_bodies_carry_the_exchange_office() -> None:
 
 
 async def test_other_types_call_the_request_as_before() -> None:
-    """시장가와 지정가의 주문과 취소는 요청의 규칙을 바꾸는 표지를 넘기지 않는다."""
+    """시장가와 지정가의 주문과 취소는 거부의 규칙을 바꾸는 표지를 넘기지 않는다.
+
+    매도와 취소는 조회의 실패만으로 열린 차단기를 지나가는 표지를 넘긴다(#4010).
+    """
     made = adapter(Wire())
     calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
 
@@ -138,10 +141,14 @@ async def test_other_types_call_the_request_as_before() -> None:
     market = {**ORDER, "ORD_DVSN": "01", "ORD_UNPR": "0"}
     limit = {**ORDER, "ORD_DVSN": "00", "ORD_UNPR": "69000"}
     plain = {"stop_limit": _StopLimitCall()}
+    passing = {"stop_limit": _StopLimitCall(past_queries=True)}
     assert calls == [
         (("POST", f"{root}/order-cash", "TTTC0012U"), {"json_data": market, **plain}),
-        (("POST", f"{root}/order-cash", "TTTC0011U"), {"json_data": limit, **plain}),
-        (("POST", f"{root}/order-rvsecncl", "TTTC0013U"), {"json_data": OLD}),
+        (("POST", f"{root}/order-cash", "TTTC0011U"), {"json_data": limit, **passing}),
+        (
+            ("POST", f"{root}/order-rvsecncl", "TTTC0013U"),
+            {"json_data": OLD, **passing},
+        ),
     ]
 
 
@@ -355,7 +362,7 @@ async def test_a_stop_limit_cancel_ignores_the_breaker(
     assert breaker_values(made) == (("closed", 0, before[2]) if recorded else before)
 
     wire.script, sent = [ACCEPTED], len(wire.sent)
-    order = made.place_order("005930", "sell", 3)
+    order = made.place_order("005930", "buy", 3)
     if state == "open":
         with pytest.raises(CircuitOpenError):
             await order
@@ -426,12 +433,11 @@ CALLS = {
 
 
 @pytest.mark.parametrize("call", CALLS.values(), ids=CALLS.keys())
-async def test_an_open_breaker_lets_nothing_out(call: Any) -> None:
+async def test_a_breaker_opened_by_the_orders_lets_nothing_out(call: Any) -> None:
     wire = Wire()
     made = adapter(wire)
     made._krx_fwdg_orgno_cache["777"] = ("00950", business_date_kst())
-    for _ in range(5):
-        made.circuit_breaker.record_failure()
+    trip(made.circuit_breaker)
     with pytest.raises((CircuitOpenError, ModifyNotAppliedError)) as caught:
         await call(made)
     error: BaseException | None = caught.value

@@ -69,6 +69,8 @@ class Sent(NamedTuple):
     letters: str
     doubts: list[tuple[str, str] | None]
     excess: float
+    today: bool
+    "취소할 주문이 오늘 낸 것인지."
 
 
 def _use(desk: Desk, name: str) -> None:
@@ -161,13 +163,14 @@ async def _asked(at: Revised, hands: Hands, cell: str) -> Sent:
             made = signal("limit", side=side, quantity=1.0)
             await desk.give(replace(made, symbol=symbol))
             letters += str(len(exchange.placed) - placed)
+    day = (await at.record()).submitted_date
     cancels = len(exchange.cancel_bodies)
     await at.cancel()
     letters += str(len(exchange.cancel_bodies) - cancels)
     orders = [
         None if d.record is None else (d.record.bot_id, d.record.symbol) for d in doubts
     ]
-    return Sent(letters, orders, excess)
+    return Sent(letters, orders, excess, day == business_date_kst(clock.now(UTC)))
 
 
 def cells(day: str) -> list[str]:
@@ -203,7 +206,11 @@ def _blocked(name: str, symbol: str, sent: Sent) -> bool:
 
 
 def compared(day: str, found: dict[str, Sent]) -> tuple[list[str], int, set[str]]:
-    """앞의 두 소스와의 어긋남, 다시 나가게 된 매수의 수, 가용이 사실보다 큰 칸."""
+    """앞의 두 소스와의 어긋남, 다시 나가게 된 매수의 수, 가용이 사실보다 큰 칸.
+
+    매도는 모두 나간다. 취소는 전에 나가던 것은 그대로고, 막히던 것은 오늘 낸 주문이면
+    한 번 나간다(#4010). 지난 날의 주문의 취소는 증권사에 보내지 않는다(#3933).
+    """
     before = json.loads(TABLE.read_text(encoding="utf-8"))
     asked = [(name, *order) for name in OPEN_LIMITS for order in ORDERS]
     asked.append(("없음", ORDERED, "cancel"))
@@ -216,10 +223,13 @@ def compared(day: str, found: dict[str, Sent]) -> tuple[list[str], int, set[str]
         ):
             at = f"{cell} / {name} / {symbol} / {side}: {was}{had}{now}"
             blocked = side == "buy" and _blocked(name, symbol, sent)
-            if now != ("0" if blocked else had):
+            if side == "sell" and now != "1":
+                wrong.append(f"{at} 막혔다")
+            freed = "1" if sent.today else "0"
+            if side == "cancel" and now != (freed if had == "0" else had):
+                wrong.append(f"{at} 취소의 수가 다르다")
+            if side == "buy" and now != ("0" if blocked else had):
                 wrong.append(at)
-            if side != "buy" and was > now:
-                wrong.append(f"{at} 나갔던 것이 막혔다")
             if side == "buy" and was < now:
                 restored += 1
                 if sent.excess > ROUNDING:

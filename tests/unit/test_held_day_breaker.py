@@ -141,7 +141,10 @@ async def test_the_orders_leave_while_a_past_day_fails(
 async def test_an_ordinary_order_of_yesterday_is_recorded(
     hands: Hands, late: str, side: str
 ) -> None:
-    """서버가 켜진 채 날이 바뀐 보통의 주문의 조회는 실패를 적어 차단기가 열린다."""
+    """서버가 켜진 채 날이 바뀐 보통의 주문의 조회는 실패를 적어 차단기가 열린다.
+
+    그 차단기는 매수를 막고 매도는 지나가게 한다(#4010).
+    """
     at = await revised(hands)
     await at.desk.hold()
     if late == "sell":
@@ -161,7 +164,7 @@ async def test_an_ordinary_order_of_yesterday_is_recorded(
     assert breaker.state == CircuitState.OPEN
     placed = len(at.exchange.placed)
     await at.desk.give(signal("market", side=side))
-    assert len(at.exchange.placed) == placed
+    assert len(at.exchange.placed) == placed + (side == "sell")
 
 
 async def test_a_boot_that_cannot_read_is_not_ready(hands: Hands) -> None:
@@ -237,18 +240,24 @@ NEVER_ASKED = _past(("기동 뒤 못 본 날",), ALONE) | _past(
 async def test_only_the_excused_questions_differ_from_before(
     tmp_path: Path, hands: Hands
 ) -> None:
+    """까닭이 있는 칸 말고는, 막히던 매도가 이제 나가는 것만 다르다(#4010)."""
     before = json.loads(BEFORE.read_text())
     assert before.keys() == set(CELLS)
-    differ = {}
+    differ, sold = {}, 0
     for cell, (now, titles) in (await table(tmp_path, hands)).items():
         if cell in EXCUSED or cell in NEVER_ASKED:
             assert now == {"counts": [0] * 5, "sell": 1, "buy": 1}, cell
         if cell in NEVER_ASKED:
             assert titles == {UNREAD}, cell
-        if now != before[cell]:
+        if cell not in EXCUSED and before[cell]["sell"] == 0:
+            assert now == {**before[cell], "sell": 1}, cell
+            assert now["buy"] == 0, cell
+            sold += 1
+        elif now != before[cell]:
             differ[cell] = titles
             assert before[cell]["sell"] == before[cell]["buy"] == 0, cell
     assert differ == {cell: {title} for cell, title in EXCUSED.items()}
+    assert sold
 
 
 async def test_a_fallback_waiting_to_be_checked_is_not_excused(hands: Hands) -> None:
