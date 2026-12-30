@@ -3,8 +3,8 @@
 봇 관리자, 감독자의 기한, 게이트웨이와 그 확인, 추적기, 자금, 남은 주문의 회차, 국내
 어댑터와 요청의 한도가 실제이고 증권사의 답과 시계만 가짜다. ``sure`` 가 아니면 증권사가
 받은 취소를 어댑터가 「보냈으나 모른다」의 오류로 올리고, 확인은 ``answer`` 의 목록을
-본다. 확인을 연 계좌는 이 틀에만 있다. 고치기 전의 소스에서도 돌아서 새 이름을 쓰지
-않는다.
+본다. 여는 조건이 선 어댑터는 이 틀에만 있다. 고치기 전의 소스에서도 돌아서 새 이름을
+가져오지 않는다.
 
 ``fixtures/sent_cancels_before.json`` 을 다시 뜨려면 고치기 전의 커밋에서 이 파일만 얹고
 ``PYTHONPATH=src:. python -m tests.unit._sent_cancels <낼 파일>`` 을 돌린다.
@@ -24,6 +24,7 @@ from itertools import product
 from pathlib import Path
 from typing import Any
 
+from ante.broker import base
 from ante.broker.exceptions import CancelUnconfirmedError, IncompleteListError
 from ante.core import clock
 from ante.eventbus.events import (
@@ -36,7 +37,7 @@ from ante.eventbus.events import (
 from tests.conftest import ManualClock
 from tests.unit._ending_rig import Cuts
 from tests.unit._halt_lanes import OK, REFUSED, Order, _cancel_all, _Cell
-from tests.unit._stop_limit_rig import ACCOUNT, TEN, Hands, within
+from tests.unit._stop_limit_rig import TEN, Hands, within
 
 STOP, DELETE, SUSPEND, KILL = "stop", "delete", "account", "kill"
 STRATEGY, AGAIN = "strategy", "again"
@@ -47,7 +48,7 @@ DONE, OPEN, EMPTY, TORN, LATER = "done", "open", "empty", "torn", "later"
 UNOPENED = "unopened"
 ANSWERS = (DONE, OPEN, EMPTY, TORN, LATER, UNOPENED)
 """증권사의 목록의 꼴: 모두 취소됨, 아직 아님, 행이 없음, 끊김, 둘째에 취소됨. 끝은
-확인을 열지 않은 계좌이고 지금의 제품이 그렇다."""
+여는 조건이 서지 않은 어댑터이고 지금의 제품이 그렇다."""
 SHUT = "shut"
 WAITING_TITLE = "멈춘 봇의 주문을 다시 취소하는 중 — 직접 확인 필요"
 
@@ -143,7 +144,7 @@ class SentCell(_Cell):
             sent.calls.append(f"{self.now()} 취소 {at} {kept}")
             answer = bool(await cancel(order_id, **more))
             if answer and not self.sure:
-                raise CancelUnconfirmedError("주문 전송 완료")
+                raise CancelUnconfirmedError("주문 전송 완료", number=f"C{order_id}")
             return answer
 
         exchange.post = logged  # type: ignore[method-assign, assignment]
@@ -161,7 +162,7 @@ class SentCell(_Cell):
         confirm: Any = gateway._confirm
         confirm._sleep = self.sleeps.sleep
         if not self.sure and self.answer != UNOPENED:
-            confirm.confirmable.add(ACCOUNT)
+            broker.history_proofs = frozenset(base.HistoryProof)
         if hasattr(manager, "set_cancel_confirm"):
             manager.set_cancel_confirm(confirm)
         exit_ = manager._request_cancel
@@ -229,7 +230,7 @@ class SentCell(_Cell):
                 "quantity": r.ordered_qty,
                 "filled_quantity": 0.0,
                 "timestamp": r.submitted_date,
-                "cancelled": done,
+                "cancelled_by": {f"C{r.broker_order_id}"} if done else set(),
             }
             for r in records
             if r is not None

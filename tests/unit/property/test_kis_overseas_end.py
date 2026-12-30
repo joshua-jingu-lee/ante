@@ -21,6 +21,7 @@ from ante.broker.exceptions import IncompleteListError
 from ante.broker.kis_overseas_end import cancel_ended
 from ante.broker.kis_response import KISOverseasOrderRow
 from ante.core import clock
+from ante.core.fill_report import order_number_key
 from tests.conftest import ManualClock
 from tests.unit.kis_overseas_orders import CUTS, Orders, cut, fill_row
 
@@ -43,6 +44,7 @@ class Book:
     day: int = 0
     issued: int = 0
     cancelled: set[tuple[str, str]] = field(default_factory=set)
+    ended_by: dict[tuple[str, str], str] = field(default_factory=dict)
 
     def key(self) -> tuple[str, str]:
         """새 번호. 날마다 1부터 다시 쓴다."""
@@ -88,6 +90,7 @@ class Book:
         if accept and key in self.alive:
             del self.alive[key]
             self.cancelled.add(key)
+            self.ended_by[key] = sent[0]
             self.write(key, 0, self.filled[key], prcs_stat_name=DONE)
             self.write(sent, 0, 0, prcs_stat_name=DONE)
         else:
@@ -201,8 +204,10 @@ def test_only_an_order_that_was_cancelled_is_read_as_cancelled(
     """주문이 하루를 넘겨 살지 않는 세계다. 체결됐거나 정정됐거나 만료된 것도 아니다."""
     book, rows = market
     for order in rows:
-        if cancel_ended(order, rows):
-            assert (order.order_id, order.order_date) in book.cancelled
+        if by := cancel_ended(order, rows):
+            key = (order.order_id, order.order_date)
+            assert key in book.cancelled
+            assert by == {order_number_key(book.ended_by[key])}
 
 
 @settings(max_examples=600)
@@ -240,7 +245,9 @@ def test_a_settled_cancel_is_read(filled: int, overnight: bool) -> None:
     assert not cancel_ended(before[0], before)
     book.settle(True)
     after = [read(versions[-1]) for versions in book.shown.values()]
-    assert [cancel_ended(row, after) for row in after] == [not overnight, False]
+    sent = order_number_key(after[1].order_id)
+    first = set() if overnight else {sent}
+    assert [cancel_ended(row, after) for row in after] == [first, set()]
 
 
 UNKNOWN = {
@@ -268,7 +275,7 @@ def test_an_unknown_cell_is_never_a_cancel(data: st.DataObject) -> None:
         "orgn_odno": "0000000001",
     }
     order, sent = read(first), read(second)
-    assert cancel_ended(order, [order, sent])
+    assert cancel_ended(order, [order, sent]) == {"8"}
     target = data.draw(st.sampled_from((first, second)))
     name = data.draw(st.sampled_from(sorted(UNKNOWN)))
     value = data.draw(UNKNOWN[name])

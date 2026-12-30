@@ -1109,15 +1109,34 @@ class APIGateway:
             await self._end_cancel(event, ending, exch)
         except CancelUnconfirmedError as sent:
             logger.warning("취소를 보냄 — 확인이 끝낸다: %s — %s", event.order_id, sent)
-            if record is None or self._confirm.closed or self._blind(record):
+            self._confirm.took(event.order_id, sent.number)
+            if not self._hand_over(event, ending, exch, record):
                 await self._fail_cancel(event, ending, f"{UNCONFIRMED}: {sent}")
-            else:
-                end = partial(self._end_cancel, event, ending, exch)
-                ending.entrust()
-                self._confirm.hand(record, end)
         except Exception as e:
+            asks = self._confirm.numbered(event.order_id) and (
+                await self._get_broker(event.account_id)
+            ).refuses_cancel(e)
+            if asks and self._hand_over(event, ending, exch, record):
+                logger.warning(
+                    "취소가 거부됨 — 확인이 끝낸다: %s — %s", event.order_id, e
+                )
+                return
             logger.error("주문 취소 실패: %s — %s", event.order_id, e)
             await self._fail_cancel(event, ending, str(e))
+
+    def _hand_over(
+        self,
+        event: OrderCancelEvent,
+        ending: Ending,
+        exch: str,
+        record: OrderTrackerRecord | None,
+    ) -> bool:
+        """취소의 끝을 확인에 맡긴다. 맡기지 못하는 취소면 거짓이다."""
+        if record is None or self._confirm.closed or self._blind(record):
+            return False
+        ending.entrust()
+        self._confirm.hand(record, partial(self._end_cancel, event, ending, exch))
+        return True
 
     def _blind(self, record: OrderTrackerRecord) -> bool:
         """살아 있는 번호를 모르는 채 보낸 취소라 맡기지 않는지."""
@@ -1277,9 +1296,11 @@ class APIGateway:
             await self._fail_modify(event, ending, "modify_qty_change_unsupported")
             return
 
-        if record.status != "open":
+        held = self._confirm.holds(event.order_id)
+        if record.status != "open" or held:
             logger.warning(
-                "주문 정정 거부(부분체결/터미널): %s — status=%s",
+                "주문 정정 거부(%s): %s — status=%s",
+                "취소의 확인 중" if held else "부분체결/터미널",
                 event.order_id,
                 record.status,
             )
@@ -1341,7 +1362,10 @@ class APIGateway:
                 status_block = await self._account_status_block(
                     account_id, side=ending.side
                 )
-                if status_block is None:
+                if status_block is None and self._confirm.holds(event.order_id):
+                    logger.warning("주문 정정 거부(취소의 확인 중): %s", event.order_id)
+                    refused = "modify_partial_or_terminal_unsupported"
+                elif status_block is None:
                     self._ask_bot_gate(event.bot_id, "modify")
                     answer = await broker.modify_order(
                         modify.departing(),

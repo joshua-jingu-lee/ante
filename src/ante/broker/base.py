@@ -6,7 +6,8 @@ import asyncio
 import logging
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any
+from enum import Enum
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from ante.broker.exceptions import BrokerError, IncompleteListError
 from ante.broker.models import (
@@ -28,6 +29,30 @@ LIVING_KEPT_SECONDS, LIVING_FAILED_KEPT_SECONDS = 10.0, 60.0
 "살아 있는 주문을 물은 답을 다시 묻지 않고 쓰는 시간(성공, 실패)."
 
 ORDER_SIDES: frozenset[str] = frozenset({"buy", "sell"})
+
+
+class HistoryProof(Enum):
+    """체결 내역의 뜻 가운데 근거와 함께 서야 쓰는 것."""
+
+    LOCAL_DATE = "날짜의 기준이 현지다"
+    NUMBER_ONCE = "같은 현지 날짜에 주문번호가 다시 쓰이지 않는다"
+    CANCEL_DONE = (
+        "완료된 취소의 번호에는 산 수량이 없고, 앱에서 정정한 옛 번호에 보낸 취소는 "
+        "완료로 적히지 않는다"
+    )
+    FILLS_FINAL = "완료된 취소가 보일 때 원주문의 행의 체결은 마지막 값이다"
+
+
+def history_proved(
+    broker: BrokerAdapter, needed: frozenset[HistoryProof]
+) -> bool | None:
+    """``needed`` 가 모두 섰는지. 그 목록을 쓰지 않는 어댑터면 ``None`` 이다.
+
+    목록은 실전에서만 채우므로 모의투자는 언제나 거짓이다.
+    """
+    if broker.history_proofs is None:
+        return None
+    return not getattr(broker, "is_paper", True) and needed <= broker.history_proofs
 
 
 def ensure_order_side(side: object) -> None:
@@ -74,6 +99,8 @@ class BrokerAdapter(ABC):
     broker_name: str = "Unknown Broker"
     broker_short_name: str = "UNK"
     purchasable_probe_symbol: str
+    history_proofs: ClassVar[frozenset[HistoryProof] | None] = None
+    "실전의 체결 내역에서 근거가 선 것. ``None`` 이면 이 목록을 쓰지 않는다."
 
     def __init__(self, config: dict[str, Any]) -> None:
         self.config = config
@@ -217,6 +244,10 @@ class BrokerAdapter(ABC):
     async def living_orders(self) -> list[LivingOrder] | None:
         """증권사에 살아 있는 주문. 답할 수 없으면 ``None`` 이고 그것이 기본이다."""
         return None
+
+    def refuses_cancel(self, error: Exception) -> bool:
+        """취소가 올린 오류가 증권사의 분명한 거부인지. 기본은 답하지 않아 거짓이다."""
+        return False
 
     async def cancel_ends(self, since: str) -> list[dict[str, Any]] | None:
         """``since`` (``YYYYMMDD``)부터의 주문마다 취소로 끝났는지. 기본은 ``None``."""

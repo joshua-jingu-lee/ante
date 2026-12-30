@@ -409,7 +409,7 @@ def test_an_order_is_handed_over_in_one_place() -> None:
 
 def test_only_the_cancel_entrusts_its_end() -> None:
     """그 갈래의 꼴은 ``test_cancel_confirm_sites`` 가 본다."""
-    assert entrust_sites(_sources()) == [(_GATEWAY, "APIGateway._on_order_cancel")]
+    assert entrust_sites(_sources()) == [(_GATEWAY, "APIGateway._hand_over")]
 
 
 def test_the_executor_runs_before_the_gateway() -> None:

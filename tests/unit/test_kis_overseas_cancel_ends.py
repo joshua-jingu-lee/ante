@@ -64,10 +64,11 @@ async def test_one_question_answers_every_order(is_paper: bool) -> None:
     orders = orders_of(ended(filled=4), alive, cancelled(), is_paper=is_paper)
     found = await orders.adapter.cancel_ends(SINCE)
     same = {"symbol": "AAPL", "side": "buy", "quantity": 10.0, "timestamp": TODAY}
+    by, none = frozenset({CANCEL.lstrip("0")}), frozenset[str]()
     assert found == [
-        {"order_id": FIRST, "filled_quantity": 4.0, "cancelled": True, **same},
-        {"order_id": SECOND, "filled_quantity": 3.0, "cancelled": False, **same},
-        {"order_id": CANCEL, "filled_quantity": 0.0, "cancelled": False, **same},
+        {"order_id": FIRST, "filled_quantity": 4.0, "cancelled_by": by, **same},
+        {"order_id": SECOND, "filled_quantity": 3.0, "cancelled_by": none, **same},
+        {"order_id": CANCEL, "filled_quantity": 0.0, "cancelled_by": none, **same},
     ]
     [(query, params)] = orders.asked
     assert query == "inquire-ccnl"
@@ -91,7 +92,10 @@ async def test_the_number_of_orders_does_not_add_a_question() -> None:
     orders = Orders(pages_of(rows, more))
     found = await orders.adapter.cancel_ends(SINCE)
     assert found is not None
-    assert [row["cancelled"] for row in found] == [True] * 15 + [False] * 15
+    assert [row["cancelled_by"] for row in found] == [
+        *({str(n + 100)} for n in range(1, 16)),
+        *[set()] * 15,
+    ]
     assert len(orders.asked) == 2
 
 
@@ -100,9 +104,9 @@ async def test_the_date_of_the_row_is_not_moved() -> None:
     orders = orders_of(ended(ord_dt=TOMORROW), cancelled(ord_dt=TOMORROW))
     found = await orders.adapter.cancel_ends(SINCE)
     assert found is not None
-    assert [(row["timestamp"], row["cancelled"]) for row in found] == [
-        (TOMORROW, True),
-        (TOMORROW, False),
+    assert [(row["timestamp"], row["cancelled_by"]) for row in found] == [
+        (TOMORROW, {CANCEL.lstrip("0")}),
+        (TOMORROW, set()),
     ]
 
 
@@ -113,11 +117,11 @@ async def test_rows_of_one_number_that_disagree_are_not_a_cancel() -> None:
         orders = orders_of(*rows, cancelled())
         found = await orders.adapter.cancel_ends(SINCE)
         assert found is not None
-        assert [row["cancelled"] for row in found] == [False, False]
+        assert [row["cancelled_by"] for row in found] == [set(), set()]
     orders = orders_of(ended(), ended(), cancelled())
     found = await orders.adapter.cancel_ends(SINCE)
     assert found is not None
-    assert [row["cancelled"] for row in found] == [True, False]
+    assert [row["cancelled_by"] for row in found] == [{CANCEL.lstrip("0")}, set()]
 
 
 BROKEN = "해석 오류"

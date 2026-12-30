@@ -598,6 +598,7 @@ async def test_the_question_starts_at_the_earliest_order(desk: Confirms) -> None
         assert record is not None
         records.append(replace(record, submitted_date=day))
     for record in records:
+        desk.gateway._confirm.took(record.order_id, "9")
         desk.gateway._confirm.hand(record, end)
     await desk.settle()
     assert [since for _, since in desk.street.asked] == ["20261227"] * 2
@@ -780,6 +781,7 @@ async def test_the_real_adapter_answers_the_confirm(desk: Confirms) -> None:
     cancel = fill_row("0000000090", LOT, 0, 0, **order)
     orders = Orders(pages_of([gone, left, cancel]))
     desk.street.cancel_ends = orders.adapter.cancel_ends
+    desk.street.replies = ["0000000090", "0000000091"]
     await desk.cancel(ended[0])
     await desk.cancel(alive[0])
     await desk.settle()
