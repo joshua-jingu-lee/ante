@@ -58,6 +58,13 @@ GONE_FIRST: dict[str, list[Order]] = {
     )
 }
 "거부될 취소가 앞에 많고 받아들여질 취소가 맨 뒤인 줄."
+GONE_FIRST["끝난 섞인 서른 뒤의 산 주문 둘"] = [
+    *([("L", REFUSED, 0), ("S", REFUSED, 0)] * 15),
+    ("S", OK, 0),
+    ("L", OK, 0),
+]
+GONE_AGES = (0.0, 40.0, 48.0, 50.0, 51.0, 52.0, 53.0, 55.0, 58.0)
+"회복을 만나지 않는 나이와, 줄이 도는 동안 회복을 만나는 나이."
 HURRIED: dict[str, list[Order]] = {
     "일시의 거부 하나": [("L", BUSY, 0)],
     "일시의 거부 셋과 산 주문": [("L", BUSY, 0)] * 3 + [("L", OK, 0)],
@@ -96,6 +103,7 @@ CELLS = list(
             *product(WAYS, (*STATES, 30.0, 55.0), ORDERS),
             *product(WAYS, SHIFTED, STUCK),
             *product(EDGE_WAYS, EDGES, (EDGE_ORDERS,)),
+            *product(WAYS, GONE_AGES, GONE_FIRST),
         )
     )
 )

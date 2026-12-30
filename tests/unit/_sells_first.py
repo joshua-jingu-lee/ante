@@ -28,7 +28,9 @@ BEFORE = Path(__file__).parents[1] / "fixtures" / "sells_first_before.json"
 UNREGISTERED, BUSY, PERMANENT = "ZZZZ9999", "EGW00201", "APBK0919"
 LIMIT, STOP_LIMIT = "지정가", "스톱지정가"
 COUNTS = (1, 3)
-AGES: tuple[float | None, ...] = (0.0, 45.0, CLOSED)
+NEARLY = 59.0
+"되풀이의 도중에 차단기가 회복되는 나이."
+AGES: tuple[float | None, ...] = (0.0, 45.0, NEARLY, CLOSED)
 CANCELS: list[Order] = [("S", OK, 0), ("L", OK, 0)]
 "매도들의 뒤에 낸 스톱지정가와 지정가의 취소."
 FOREVER, HORIZON = 1e9, 200.0
