@@ -17,7 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, NamedTuple
 
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from ante.core import clock
@@ -322,7 +322,18 @@ async def _run(steps: Sequence[Step]) -> None:
                         await desk.shut()
 
 
+EVEN: Sequence[Step] = (
+    ("doubt", SENDING),
+    ("outside", 3.0),
+    ("reconcile", WHOLE, False),
+    ("even",),
+    ("reconcile", WHOLE, False),
+)
+"까닭이 선 채 수량이 우연히 같아지는 열. 임의로는 드물어 늘 돌린다."
+
+
 @settings(max_examples=250)
+@example(EVEN)
 @given(st.tuples(FIRST, *[STEPS] * 10))
 def test_the_marks_follow_the_model(steps: Sequence[Step]) -> None:
     asyncio.run(_run(steps))
