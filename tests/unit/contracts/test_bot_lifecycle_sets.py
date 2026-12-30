@@ -424,6 +424,7 @@ OTHER_COROUTINES = {
     "_tell_unconfirmed": _LEFTOVER,
     "_still_open": _SWEEP,
     "_cancel_outcome": _SWEEP,
+    "_confirmed": _SWEEP,
 }
 "입구도 허용된 부르는 자리도 아닌 관리자의 코루틴과 그 까닭."
 

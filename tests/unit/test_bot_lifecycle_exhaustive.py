@@ -1495,9 +1495,17 @@ def test_case_raised_delete_cancel_keeps_the_failures_and_adds_a_step_failure(
 
 
 _BEFORE = Tally(
-    cancelled=1, failed=1, lookup_failed=1, incomplete=1, skipped=1, steps_failed=1
+    cancelled=1,
+    failed=1,
+    lookup_failed=1,
+    incomplete=1,
+    skipped=1,
+    steps_failed=1,
+    awaiting_confirmation=1,
 )
-_CARRIED = Tally(cancelled=2, failed=2, incomplete=2, skipped=2)
+_CARRIED = Tally(
+    cancelled=2, failed=2, incomplete=2, skipped=2, awaiting_confirmation=2
+)
 
 
 @pytest.mark.parametrize(
@@ -1513,6 +1521,7 @@ _CARRIED = Tally(cancelled=2, failed=2, incomplete=2, skipped=2)
                 incomplete=3,
                 skipped=2,
                 steps_failed=1,
+                awaiting_confirmation=2,
             ),
         ),
         (
@@ -1525,6 +1534,7 @@ _CARRIED = Tally(cancelled=2, failed=2, incomplete=2, skipped=2)
                 incomplete=3,
                 skipped=1,
                 steps_failed=1,
+                awaiting_confirmation=1,
             ),
         ),
         (
@@ -1537,6 +1547,7 @@ _CARRIED = Tally(cancelled=2, failed=2, incomplete=2, skipped=2)
                 incomplete=3,
                 skipped=1,
                 steps_failed=1,
+                awaiting_confirmation=1,
             ),
         ),
         (
@@ -1549,6 +1560,7 @@ _CARRIED = Tally(cancelled=2, failed=2, incomplete=2, skipped=2)
                 incomplete=3,
                 skipped=1,
                 steps_failed=1,
+                awaiting_confirmation=1,
             ),
         ),
         (
@@ -1561,6 +1573,7 @@ _CARRIED = Tally(cancelled=2, failed=2, incomplete=2, skipped=2)
                 incomplete=1,
                 skipped=1,
                 steps_failed=2,
+                awaiting_confirmation=1,
             ),
         ),
         (
@@ -1573,6 +1586,7 @@ _CARRIED = Tally(cancelled=2, failed=2, incomplete=2, skipped=2)
                 incomplete=2,
                 skipped=1,
                 steps_failed=1,
+                awaiting_confirmation=1,
             ),
         ),
     ],
@@ -1687,8 +1701,8 @@ def test_shutdown_budget_fits_the_outer_thirty_seconds() -> None:
 # ── #3658: 집계의 건너뜀 칸과 멈춘 사유의 판정(전수 탐색을 되풀이하지 않는 작은 표) ──
 
 
-def test_tally_add_carries_all_six_fields() -> None:
-    total = Tally(1, 2, 3, 4, 5, 6) + Tally(10, 20, 30, 40, 50, 60)
+def test_tally_add_carries_every_field() -> None:
+    total = Tally(1, 2, 3, 4, 5, 6, 7) + Tally(10, 20, 30, 40, 50, 60, 70)
     assert total == Tally(
         cancelled=11,
         failed=22,
@@ -1696,11 +1710,13 @@ def test_tally_add_carries_all_six_fields() -> None:
         incomplete=44,
         skipped=55,
         steps_failed=66,
+        awaiting_confirmation=77,
     )
 
 
-def test_tally_skipped_alone_is_not_a_failure() -> None:
+def test_tally_skipped_or_awaiting_alone_is_not_a_failure() -> None:
     assert not Tally(skipped=3).has_failure
+    assert not Tally(awaiting_confirmation=3).has_failure
     assert Tally(skipped=3, failed=1).has_failure
     assert Tally(steps_failed=1).has_failure
 

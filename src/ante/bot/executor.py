@@ -81,6 +81,10 @@ logger = logging.getLogger(__name__)
 
 SAVE_DEADLINE_SECONDS = 5.0
 "바라는 상태의 저장을 기다리는 기한. 넘긴 쓰기는 끊지 않고 쥔다."
+CONFIRM_SECONDS = 15.0
+"삭제가 보낸 취소의 확인을 기다리는 상한."
+COUNT_SECONDS = 1.0
+"기다린 뒤 셈을 읽고 단계의 기한 앞에 돌아올 여유."
 DELETE_SAVE_FAILED = "봇 삭제 기록 실패 — 직접 확인 필요"
 
 
@@ -108,10 +112,9 @@ class BotPorts:
     """실행기가 부르는 바깥의 구성요소. 없는 것의 효과는 무동작이다.
 
     ``cancel_order`` 는 (열린 주문, 진행 중인 취소를 기다릴까, 낡았는가)를 받아 결과
-    (``cancelled``, ``failed``, ``skipped``, ``closed``)를 낸다. 낡았으면 요청을 내기
-    바로 앞에서 ``skipped`` 로 멈춘다. ``forget`` 은 삭제를
-    저장한 뒤 관리자의 목록에서 봇을 뺀다. ``stop_lines`` 는 정지 알림에 붙일 정리의
-    줄을 낸다.
+    (``cancelled``, ``failed``, ``skipped``, ``closed``, ``sent``)를 낸다. 낡았으면
+    요청을 내기 바로 앞에서 ``skipped`` 로 멈춘다. ``forget`` 은 삭제를 저장한
+    뒤 관리자의 목록에서 봇을 뺀다. ``stop_lines`` 는 정지 알림에 붙일 정리의 줄을 낸다.
     ``desired`` 는 바라는 상태의 저장소다. ``pending_submits`` 는 부를 때마다 지금 제출
     중인 그 봇의 주문 ID를 낸다.
     """
@@ -122,6 +125,7 @@ class BotPorts:
     cancel_order: (
         Callable[[OrderTrackerRecord, bool, Callable[[], bool]], Awaitable[str]] | None
     ) = None
+    confirmed: Callable[[list[str], float], Awaitable[list[str]]] | None = None
     treasury: TreasuryManager | None = None
     signal_keys: SignalKeyManager | None = None
     snapshot: StrategySnapshot | None = None
@@ -439,7 +443,8 @@ class BotEffects:
                 assert_never(effect)
 
     async def _cancel_orders(self, wait: bool, run: int) -> Tally:
-        """그 봇 열린 주문마다 취소를 요청하고 센다. 다음 실행이 시작됐으면 멈춘다."""
+        """그 봇 열린 주문마다 취소하고 센다. ``wait`` 면 끝에 확인을 한 번 기다린다."""
+        began = clock.monotonic()
         tracker, cancel = self._ports.tracker, self._ports.cancel_order
         if tracker is None or cancel is None:
             return Tally()
@@ -453,6 +458,7 @@ class BotEffects:
             return self._state().run != run
 
         ends: Counter[str] = Counter()
+        sent: list[str] = []
 
         async def lane(orders: list[OrderTrackerRecord]) -> None:
             for record in orders:
@@ -462,7 +468,10 @@ class BotEffects:
                     )
                     break
                 try:
-                    ends[await cancel(record, wait, stale)] += 1
+                    end = await cancel(record, wait, stale)
+                    ends[end] += 1
+                    if end == "sent":
+                        sent.append(record.order_id)
                 except Exception:
                     logger.exception(
                         "봇 정지 — 주문 취소 실패: %s %s",
@@ -474,8 +483,19 @@ class BotEffects:
         mine = [r for r in records if r.bot_id == self._bot.bot_id]
         ordered = sorted(mine, key=lambda r: r.number_unknown)
         await in_lanes(ordered, lambda r: cancels_past_breaker(r.order_type), lane)
+        if wait and sent and (confirmed := self._ports.confirmed) is not None:
+            spent = clock.monotonic() - began + COUNT_SECONDS
+            del ends["sent"]
+            ends.update(
+                await confirmed(
+                    sent, min(CONFIRM_SECONDS, STEP_DEADLINE_SECONDS - spent)
+                )
+            )
         return Tally(
-            cancelled=ends["cancelled"], failed=ends["failed"], skipped=ends["skipped"]
+            cancelled=ends["cancelled"],
+            failed=ends["failed"],
+            skipped=ends["skipped"],
+            awaiting_confirmation=ends["sent"],
         )
 
     async def _reclaim(self) -> None:
@@ -741,8 +761,10 @@ def steps_failed_lines(steps_failed: int) -> list[str]:
 
 
 def _tally_line(tally: Tally) -> str:
-    """집계의 한 줄. 건너뛴 주문이 있을 때만 그 수를 덧붙인다."""
+    """집계의 한 줄. 건너뛴 주문과 확인을 기다리는 주문은 있을 때만 덧붙인다."""
     skipped = f", 건너뜀 {tally.skipped}건" if tally.skipped else ""
+    if waiting := tally.awaiting_confirmation:
+        skipped += f", 확인을 기다림 {waiting}건"
     return (
         f"미체결 주문 취소: {tally.cancelled}건 "
         f"(실패 {tally.failed}건, "

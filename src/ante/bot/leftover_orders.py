@@ -75,6 +75,7 @@ class LeftoverOrders:
         self._sleep = sleep
         self._round = 0
         self._since: dict[tuple[str, str], tuple[Owed, int, float]] = {}
+        self._halted: set[tuple[str, str]] = set()
         self._watches: dict[str, _Watch] = {}
         self._loop: asyncio.Task[None] | None = None
         self._tasks: dict[str, asyncio.Task[None]] = {}
@@ -105,6 +106,7 @@ class LeftoverOrders:
         """계좌가 다시 정지됐다: 그 계좌의 봇을 새로 대상이 된 것으로 센다."""
         for key in [k for k in self._since if k[0] == account_id]:
             del self._since[key]
+            self._halted.add(key)
 
     async def _run(self) -> None:
         """간격마다 회차를 띄운다."""
@@ -151,7 +153,7 @@ class LeftoverOrders:
     async def _again(
         self, record: OrderTrackerRecord, number: int, seen: set[tuple[str, str]]
     ) -> bool:
-        """대상이면 한 번 다시 취소한다. 취소를 냈으면 참이다."""
+        """대상이면 한 번 다시 취소한다. 냈고 남으면 알릴 것이면 참이다."""
         manager, bot_id = self._manager, record.bot_id
         if self._tracker.is_past_day(record):
             return False
@@ -172,11 +174,12 @@ class LeftoverOrders:
                 return True
             return not manager.still_owed(bot_id, record.account_id, owed)
 
-        if await manager.recancel(record, owed.reason, skip) in ("skipped", "closed"):
+        outcome = await manager.recancel(record, owed.reason, skip)
+        if outcome in ("skipped", "closed"):
             return False
         watch = self._watches.setdefault(bot_id, _Watch(record.account_id))
         watch.orders.add(record.order_id)
-        return True
+        return outcome != "sent" or manager.confirm_failed(record.order_id)
 
     async def _waited(self, key: tuple[str, str], owed: Owed, number: int) -> bool:
         """앞의 회차에 같은 까닭의 대상으로 적힌 뒤 한 간격이 지났는지."""
@@ -213,6 +216,10 @@ class LeftoverOrders:
                 )
                 del self._watches[bot_id]
             elif bot_id in asked:
+                again = (account_id, bot_id) in self._halted & self._since.keys()
+                if again and any(map(self._manager.confirm_failed, left)):
+                    self._halted.discard((account_id, bot_id))
+                    watch.interval = NoticeInterval()
                 with watch.interval.claim((bot_id,)) as due:
                     if due:
                         await self._eventbus.publish(_still_left(bot_id, left))
