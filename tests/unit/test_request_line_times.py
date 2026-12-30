@@ -24,6 +24,7 @@ from tests.unit._request_line_rig import (
     CROWDS,
     LAST_PAGE,
     MIXED,
+    RECLAIM,
     STEPS,
     answers,
     halts,
@@ -110,6 +111,23 @@ async def test_the_orders_of_one_step_end_as_before_and_no_later(
             assert len(now["rejected"]) == 1, name
             assert now["rejected"][0].startswith("Position size would exceed"), name
     assert changed == {name for name in WAITED if name.startswith(f"{first}/")}
+
+
+async def test_a_buy_the_reclaim_of_the_budget_used_to_stop_goes_through_every_check(
+    tmp_path: Path,
+) -> None:
+    """전에는 조회의 뒤에서 기다리다 예산의 회수에 먼저 막히던 매수가 나갈 수 있다.
+
+    규칙의 판정과 예산의 예약과 보내기 앞의 관문은 그대로 거친다.
+    """
+    [(name, now)] = (await measure(tmp_path, [(RECLAIM, MIXED, 3)])).items()
+    was = BEFORE[name]
+    assert was["sent"] == 0
+    assert [reason.split(":")[0] for reason in was["rejected"]] == [
+        "insufficient_budget"
+    ]
+    assert (now["sent"], now["rejected"]) == (1, [])
+    assert now["steps"] == ["규칙의 판정", "예산의 예약", "계좌의 관문", "봇의 관문"]
 
 
 # ── 줄 하나 ──

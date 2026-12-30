@@ -511,5 +511,6 @@
 "ruled/crowd/100": {"sent": [[5.15, "sell"]], "cancelled": 8.05, "rejected": ["Position size would exceed limit: 12000.00 > 1.00"], "passed": [8, 13]},
 "ruled/ready/1": {"sent": [[47.6, "sell"]], "cancelled": 71.75, "rejected": ["market_buy_quote_unavailable: timeout"], "passed": [5, 19]},
 "ruled/ready/3": {"sent": [[23.45, "sell"]], "cancelled": 32.65, "rejected": ["Position size would exceed limit: 12000.00 > 1.00"], "passed": [5, 19]},
-"ruled/ready/100": {"sent": [[6.4, "sell"]], "cancelled": 10.05, "rejected": ["Position size would exceed limit: 12000.00 > 1.00"], "passed": [8, 12]}
+"ruled/ready/100": {"sent": [[6.4, "sell"]], "cancelled": 10.05, "rejected": ["Position size would exceed limit: 12000.00 > 1.00"], "passed": [8, 12]},
+"reclaim/mixed/3": {"sent": 0, "rejected": ["insufficient_budget: need 2,000, available 0"], "steps": ["규칙의 판정"], "passed": [0, 19]}
 }

@@ -23,6 +23,11 @@ from typing import Any
 
 from ante import main
 from ante.core import clock
+from ante.eventbus.events import (
+    OrderApprovedEvent,
+    OrderRejectedEvent,
+    OrderValidatedEvent,
+)
 from ante.rule.strategy_rules import PositionSizeRule
 from tests.conftest import ManualClock
 from tests.unit import _cancel_times
@@ -397,12 +402,81 @@ def steps() -> list[tuple[str, str, int]]:
     return list(product(STEPS, LOADS, LIMITS))
 
 
+# ── 예산의 회수를 앞둔 매수 ──
+
+RECLAIM = "reclaim"
+
+
+@dataclass
+class Bought:
+    """시장가 매수 하나의 끝. ``steps`` 는 그 매수가 지난 자리를 차례로 적은 것이다."""
+
+    sent: int
+    rejected: list[str]
+    steps: list[str]
+    passed: list[int]
+
+
+async def reclaimed(path: Path, _: str, load: str, limit: int) -> Bought:
+    """조회가 줄을 채운 동안 봇이 시장가로 사고, 얼마 뒤 그 봇의 예산이 회수된다."""
+    hands = Hands(path)
+    manual = hands.clock = ManualClock(TEN)
+    with clock.use_clock(manual):
+        desk = await hands.boot()
+        try:
+            cell = LineCell(desk, manual, "delete", [("L", OK, 0)], load)
+            await cell.ready(limit)
+            buying = replace(signal("market", quantity=2.0), symbol="000660")
+            steps: list[str] = []
+            gateway: Any = desk.gateway
+            account, bot = gateway._readiness_gate, gateway._ask_bot_gate
+
+            async def account_gate(*args: Any, **given: Any) -> None:
+                await account(*args, **given)
+                steps.append("계좌의 관문")
+
+            def bot_gate(*args: Any) -> None:
+                bot(*args)
+                steps.append("봇의 관문")
+
+            def reserved(event: Any) -> None:
+                held = desk.reserved().get(event.order_id, 0.0)
+                steps.append("예산의 예약" if held > 0 else "예약 없음")
+
+            gateway._readiness_gate, gateway._ask_bot_gate = account_gate, bot_gate
+            desk.bus.subscribe(
+                OrderValidatedEvent, lambda _: steps.append("규칙의 판정"), priority=999
+            )
+            desk.bus.subscribe(OrderApprovedEvent, reserved, priority=999)
+
+            async def act() -> None:
+                run = desk.bot._run
+                asked = asyncio.ensure_future(
+                    desk.bot._publish_signals([buying], run=run)
+                )
+                try:
+                    await cell.sleeps.sleep(3.0)
+                    await cell._halt()
+                    await asked
+                finally:
+                    asked.cancel()
+
+            desk.forget()
+            await cell.drive(act)
+            rejected = [e.reason for e in desk.seen[OrderRejectedEvent]]
+            sent = sum(side == "buy" for _, side in cell.placed)
+            return Bought(sent, rejected, steps, cell.times().passed)
+        finally:
+            await within(desk.shut())
+
+
 async def measure(path: Path, chosen: list[tuple[Any, ...]]) -> dict[str, Any]:
     """칸마다 새 DB로 돌린다. 이름은 축의 값을 이은 것이다."""
     seen: dict[str, Any] = {}
     for number, cell in enumerate(chosen):
         file = path / f"{number}.db"
         run: Any = stepped if cell[0] in STEPS else halted
+        run = reclaimed if cell[0] == RECLAIM else run
         seen["/".join(map(str, cell))] = asdict(await run(file, *cell))
         for made in path.glob(f"{number}.db*"):
             made.unlink()
@@ -411,7 +485,7 @@ async def measure(path: Path, chosen: list[tuple[Any, ...]]) -> dict[str, Any]:
 
 async def _write(target: Path) -> None:
     with tempfile.TemporaryDirectory() as made:
-        seen = await measure(Path(made), [*halts(), *steps()])
+        seen = await measure(Path(made), [*halts(), *steps(), (RECLAIM, MIXED, 3)])
     rows = [
         f"{json.dumps(name)}: {json.dumps(cell, ensure_ascii=False)}"
         for name, cell in seen.items()
