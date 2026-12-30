@@ -275,7 +275,11 @@ class _Cell:
         manager = self.desk.manager
         assert manager is not None
         if self.how in ("account", "kill"):
-            await (self.desk.suspend() if self.how == "account" else self._kill())
+            self.desk.swept = self._swept  # type: ignore[method-assign]
+            try:
+                await (self.desk.suspend() if self.how == "account" else self._kill())
+            finally:
+                del self.desk.swept
             self.seen.ended = self.now()
             return
         works = []
@@ -290,6 +294,13 @@ class _Cell:
         # 남은 주문이 있어 멈춘 삭제는 거부로 끝난다
         await asyncio.gather(*works, return_exceptions=self.how == "delete")
         self.seen.ended = self.now()
+
+    async def _swept(self) -> None:
+        """계좌의 정리의 끝을 가상의 시계로 기다린다. 실제 시간이면 그 때가 흔들린다."""
+        manager = self.desk.manager
+        assert manager is not None
+        while manager._settling or manager._suspension_cleanups:
+            await self.sleeps.sleep(0.1)
 
     async def _kill(self) -> None:
         desk = self.desk
