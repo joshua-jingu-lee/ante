@@ -170,7 +170,9 @@ class CancelConfirm:
 
     async def _settle(self, line: _Line, one: _Sent, asked: int, rows: Rows) -> None:
         """지금의 추적과 답으로 하나를 가른다. 처리 중일 수 있으면 한 번 더 둔다."""
-        why: str | None = "추적이나 목록을 읽지 못했거나 날짜의 기준을 모른다"
+        why: str | None = (
+            "확인을 여는 조건이 아직 서지 않았거나 추적이나 목록을 읽지 못했다"
+        )
         with suppress(Exception):
             order = await self._latest(one.order.order_id)
             if not order.is_open:

@@ -170,7 +170,8 @@ async def test_an_account_not_opened_is_never_asked(unknown: Confirms) -> None:
     await unknown.settle()
     assert unknown.street.asked == []
     assert unknown.ended() == {(order_id, "failed"): 1 for order_id, _ in opened}
-    assert all(e.error_message.startswith(UNSURE) for e in unknown.ends)
+    why = "확인을 여는 조건이 아직 서지 않았거나 추적이나 목록을 읽지 못했다"
+    assert {e.error_message for e in unknown.ends} == {f"{UNSURE}: {why}"}
     for order_id, _ in opened:
         assert await unknown.status(order_id) == "open"
         assert unknown.reserved(order_id) == 1000.0
