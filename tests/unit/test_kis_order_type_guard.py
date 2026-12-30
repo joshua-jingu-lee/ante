@@ -127,9 +127,9 @@ async def test_limit_order_carries_price(is_paper: bool) -> None:
     captured: list[dict] = []
     original = adapter._request
 
-    async def _spy(method, url, tr_id, params=None, json_data=None):  # type: ignore[no-untyped-def]
+    async def _spy(*args, json_data=None, **given):  # type: ignore[no-untyped-def]
         captured.append(dict(json_data or {}))
-        return await original(method, url, tr_id, params=params, json_data=json_data)
+        return await original(*args, json_data=json_data, **given)
 
     adapter._request = _spy  # type: ignore[method-assign]
 
