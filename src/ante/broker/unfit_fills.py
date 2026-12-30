@@ -17,6 +17,7 @@ from ante.eventbus.events import NotificationEvent, OrderRequestEvent
 
 if TYPE_CHECKING:
     from ante.eventbus.bus import EventBus
+    from ante.trade.order_submissions import Submission
     from ante.trade.order_tracker import Doubt, HeldFill, OrderTrackerRecord
 
 logger = logging.getLogger(__name__)
@@ -66,7 +67,7 @@ class MissingFill(NamedTuple):
     """매수를 막는 상태의 상세와 그 주문. ``held`` 면 봇을 지워 끝낼 수 있다."""
 
     detail: str
-    record: OrderTrackerRecord | None
+    record: OrderTrackerRecord | Submission | None
     held: bool
 
 
@@ -74,6 +75,7 @@ _DETAILS = {
     "HELD": "held_fill",
     "UNSEEN": "unseen_day",
     "NAMELESS": "unowned_fill",
+    "UNANSWERED": "unanswered_order",
     "UNREAD": "history_overdue",
 }
 "``FillDoubt`` 마다 거부의 사유에 적는 상세. 겹치면 앞의 것을 적는다."
@@ -98,7 +100,7 @@ def missing_fill(
 
 
 def _least_scope(
-    record: OrderTrackerRecord | None, bot_id: str, symbol: str
+    record: OrderTrackerRecord | Submission | None, bot_id: str, symbol: str
 ) -> FillScope:
     """그 주문의 체결이 빠지면 이 매수에 닿는 가장 좁은 범위. 주인을 모르면 모두다."""
     if record is not None and record.bot_id != bot_id:
@@ -120,6 +122,12 @@ def missing_notice(event: OrderRequestEvent, missing: MissingFill) -> Notificati
             "지난 날의 것이면 그 날의 주문의 봇을 정지하고 지우세요(`ante bot stop "
             "<bot_id>`, `ante bot remove <bot_id> --yes`). 그 뒤에도 그 날을 묻는 "
             "동안은 막힙니다."
+        )
+    if record is not None and missing.detail == _DETAILS["UNANSWERED"]:
+        why = (
+            "증권사가 접수했는지 모르는 주문입니다. 주문을 낸 날이 지나 그 날의 체결 "
+            "내역으로 끝나면 풀립니다. 더 기다리지 않으려면 앱에서 이 주문과 보유를 "
+            f"정리한 뒤 봇을 정지하고 지우세요: {_removal(record.bot_id)}"
         )
     if record is not None:
         end = _todo(record.bot_id) if missing.held else why
@@ -282,8 +290,13 @@ def _todo(bot_id: str) -> str:
     return (
         "증권사 앱에서 이 주문의 체결과 보유를 확인하세요. 온전한 내역이 오면 스스로 "
         "풀립니다. 더 기다리지 않으려면 앱에서 이 보유를 정리한 뒤 봇을 정지하고 "
-        f"지우세요: `ante bot stop {bot_id}`, `ante bot remove {bot_id} --yes`"
+        f"지우세요: {_removal(bot_id)}"
     )
+
+
+def _removal(bot_id: str) -> str:
+    """봇을 정지하고 지우는 명령."""
+    return f"`ante bot stop {bot_id}`, `ante bot remove {bot_id} --yes`"
 
 
 async def _nowhere(_: NotificationEvent) -> None:

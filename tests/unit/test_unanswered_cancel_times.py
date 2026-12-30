@@ -11,7 +11,7 @@ import pytest
 
 from tests.unit._cancel_times import HALT, NEVER, SLOT, STOP, SUSPEND
 from tests.unit._revised_rig import Revised
-from tests.unit._stop_limit_rig import ACCOUNT, Hands, hands, signal
+from tests.unit._stop_limit_rig import ACCOUNT, BOT, Hands, hands, signal
 from tests.unit._unfit_rig import DAY
 from tests.unit.test_held_day_cancel_times import LAST, _held_days, _times
 
@@ -20,6 +20,7 @@ __all__ = ["hands"]
 
 async def _unknown_days(at: Revised, hands: Hands, days: int) -> None:
     """접수 여부를 모르는 주문이 하나씩 있는 지난 날들."""
+    at.desk.engine.set_unrecovered_buy_overlap(BOT, True)
     for _ in range(days):
         at.exchange.refusals = [TimeoutError]
         await at.desk.give(signal("limit", quantity=1.0))

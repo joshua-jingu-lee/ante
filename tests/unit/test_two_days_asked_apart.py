@@ -15,7 +15,6 @@ import pytest
 
 from ante.core import clock
 from ante.rule.global_rules import DailyLossLimitRule
-from ante.trade.order_tracker import FillDoubt
 from tests.unit._fill_verdicts import SELL, SYMBOL_APART, judged
 from tests.unit._read_deadline import LIMIT, REQUEST, ending
 from tests.unit._stop_limit_rig import ACCOUNT, Hands, signal
@@ -31,6 +30,7 @@ async def at(tmp_path: Path) -> AsyncIterator[World]:
     manual = Hands(tmp_path / "clock").clock
     with clock.use_clock(manual):
         async with world(tmp_path / "ledger.db", manual) as made:
+            made.repeat()
             await made.desk.hold()
             yield made
 
@@ -155,12 +155,12 @@ async def test_the_doubts_of_the_two_ways_are_one_reading(at: World) -> None:
     at.hands.clock.advance(61.0)
     await at.poll()
     assert at.desk.tracker.submissions.nameless(ACCOUNT)
-    assert _kinds(at) == {FillDoubt.HELD.name, FillDoubt.NAMELESS.name}
+    assert _kinds(at) == {"HELD", "NAMELESS", "UNANSWERED"}
     at.hands.clock.advance(LIMIT + 1)
     db: Any = at.desk.db
     kept, db._reader = db.__dict__.get("_reader"), None
     try:
-        assert _kinds(at) == {"HELD", "NAMELESS", "UNREAD"}
+        assert _kinds(at) == {"HELD", "NAMELESS", "UNANSWERED", "UNREAD"}
     finally:
         db._reader = kept
     engine = at.desk.engine

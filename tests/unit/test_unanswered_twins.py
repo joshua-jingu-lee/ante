@@ -40,6 +40,7 @@ async def at(tmp_path: Path) -> AsyncIterator[World]:
     manual = Hands(tmp_path / "clock").clock
     with clock.use_clock(manual):
         async with world(tmp_path / "ledger.db", manual) as made:
+            made.repeat()
             await made.desk.hold()
             made.told.clear()
             yield made
@@ -95,6 +96,7 @@ async def test_a_fill_is_told_as_one_order_and_an_order_ends_once(
         manual = Hands(tmp_path / "clock").clock
         with clock.use_clock(manual):
             async with world(tmp_path / f"{number}.db", manual) as at:
+                at.repeat()
                 await at.desk.hold(20.0)
                 made = await twins(at, side, other, facts)
                 filled = [n for n in list(at.exchange.orders)[1:]]
@@ -312,19 +314,20 @@ async def test_after_a_restart_the_doubt_waits_for_its_day_to_be_asked(
         at.exchange.extra += [_stray(at), _stray(at, pdno=symbol)]
         at.hands.clock.advance(DAY)
 
-    def doubt() -> FillDoubt | None:
-        return at.desk.tracker.known_doubt(ACCOUNT, "005930")
+    def nameless() -> bool:
+        doubts = at.desk.tracker.doubts(ACCOUNT)
+        return FillDoubt.NAMELESS in {doubt.kind for doubt in doubts}
 
     await at.poll()
     await at.poll()
-    assert doubt() is FillDoubt.NAMELESS
+    assert nameless()
     days = sorted({s.submitted_date for s in at.desk.tracker.submissions.left(ACCOUNT)})
     await at.reboot()
-    assert doubt() is None
+    assert not nameless()
     at.exchange.asked.clear()
     await at.poll()
     assert at.exchange.asked == [(days[0], days[0])]
-    assert doubt() is FillDoubt.NAMELESS
+    assert nameless()
     await at.poll()
     assert at.exchange.asked[1:] == [(days[1], days[1])]
 
