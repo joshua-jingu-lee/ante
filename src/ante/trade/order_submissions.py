@@ -9,6 +9,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable, Collection
 from dataclasses import astuple, dataclass, replace
+from enum import Enum, auto
 from typing import TYPE_CHECKING, Any
 
 from ante.core.notice_interval import NoticeInterval
@@ -71,6 +72,13 @@ class Submission:
     submitted_date: str
     broker_order_id: str | None = None
     absent_at: str | None = None
+
+
+class Stage(Enum):
+    """끝이 정해지지 않은 제출의 때: 보내는 중, 접수 여부를 모름."""
+
+    SENDING = auto()
+    UNKNOWN = auto()
 
 
 @dataclass(eq=False, slots=True)
@@ -250,6 +258,14 @@ class OrderSubmissions:
         """그 계좌의 보내는 중인 주문. 끝나고 지움만 남은 것은 뺀다."""
         found = [s.submission for s in self._sending.values() if not s.over]
         return [s for s in found if s.account_id == account_id]
+
+    def unanswered(
+        self, account_id: str, stages: Collection[Stage]
+    ) -> list[Submission]:
+        """그 계좌의 그 때들의 주문. 장부에 빠진 체결이 있을 수 있는지를 모두 이것으로
+        묻는다(대사, 매수의 관문, 미복구 매수 가드, 메우기)."""
+        found = self.sending(account_id) if Stage.SENDING in stages else []
+        return found + (self.unknown(account_id) if Stage.UNKNOWN in stages else [])
 
     def saw_nameless_apart(
         self, account_id: str, day: str, symbols: Collection[str], *, whole: bool

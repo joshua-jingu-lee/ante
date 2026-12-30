@@ -31,11 +31,13 @@ from ante.core.fill_report import (
     UnfitFill,
     known_amount,
     order_number_key,
+    sent_symbol,
 )
 from ante.core.time import business_date, day_bounds
 from ante.core.time import business_date_kst as business_date_kst
 from ante.core.uncancelled import cancel_requested
 from ante.eventbus.events import NotificationEvent
+from ante.trade.order_submissions import Stage
 
 if TYPE_CHECKING:
     from ante.broker.base import BrokerAdapter
@@ -849,6 +851,11 @@ class FillReconcileScheduler:
             )
         )
 
+    def _unanswered_buys(self) -> set[str]:
+        """접수 여부를 모르거나 보내는 중인 매수의 종목(보낸 꼴)."""
+        found = self._tracker.submissions.unanswered(self._account_id, Stage)
+        return {sent_symbol(order.symbol) for order in found if order.side == "buy"}
+
     async def _apply_position_fallback(self) -> int:
         """position-derived bounded fallback (§11). 적용 건수 반환."""
         if not (self._fallback_enabled and self._trade_service is not None):
@@ -873,6 +880,7 @@ class FillReconcileScheduler:
         if not unrecovered_buys:
             return 0
 
+        unsure = self._unanswered_buys()
         broker_positions = await self._broker.get_positions()
         broker_qty_by_symbol: dict[str, float] = {}
         avg_price_by_symbol: dict[str, float] = {}
@@ -901,6 +909,14 @@ class FillReconcileScheduler:
 
         applied = 0
         for symbol, orders in buys_by_symbol.items():
+            if sent_symbol(symbol) in unsure | self._unanswered_buys():
+                logger.debug(
+                    "fallback 미적용(접수 여부를 모르거나 보내는 중인 매수): "
+                    "account=%s symbol=%s",
+                    self._account_id,
+                    symbol,
+                )
+                continue
             if open_buy_count_by_symbol.get(symbol, 0) != 1:
                 logger.debug(
                     "fallback 미적용(다중 non-terminal open buy): account=%s "

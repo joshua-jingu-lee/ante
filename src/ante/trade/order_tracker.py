@@ -25,7 +25,7 @@ from ante.core.fill_report import (
 from ante.core.time import UnreadableTimezoneError, business_date
 from ante.core.uncancelled import run_to_end
 from ante.trade.order_numbers import FoldedFills, NumberRow, fold_fills, living_number
-from ante.trade.order_submissions import OrderSubmissions, Submission
+from ante.trade.order_submissions import OrderSubmissions, Stage, Submission
 
 if TYPE_CHECKING:
     from ante.broker.exceptions import IncompleteListError
@@ -327,13 +327,14 @@ class FillDoubt(StrEnum):
     HELD = "체결의 통보가 보류돼 보정하지 않음"
     NAMELESS = "주문번호 없는 체결이 있어 보정하지 않음"
     UNSEEN = "기동 뒤 체결 내역을 다 읽지 못해 보정하지 않음"
+    UNANSWERED = "보내는 중이거나 접수 여부를 모르는 주문이 있어 보정하지 않음"
 
 
 class Doubt(NamedTuple):
     """까닭 하나와 그 주문, 보류, 대사가 쉴 종목. 주문이 없으면 주인을 모른다."""
 
     kind: FillDoubt
-    record: OrderTrackerRecord | None = None
+    record: OrderTrackerRecord | Submission | None = None
     unfit: UnfitFill | None = None
     symbols: Collection[str] = ()
 
@@ -1243,7 +1244,7 @@ class OrderTracker:
 
     def known_doubt(self, account_id: str, symbol: str) -> FillDoubt | None:
         """``fill_doubt`` 의 까닭 가운데 메모리만 읽고 기다림 없이 답하는 것."""
-        for doubt in self.doubts(account_id):
+        for doubt in self.doubts(account_id, Stage):
             named = {sent_symbol(name.strip()).upper() for name in doubt.symbols}
             if named & {"", sent_symbol(symbol.strip()).upper()}:
                 return doubt.kind
@@ -1258,11 +1259,14 @@ class OrderTracker:
             return FillDoubt.UNSEEN
         return None
 
-    def doubts(self, account_id: str) -> list[Doubt]:
+    def doubts(
+        self, account_id: str, stages: Collection[Stage] = (Stage.UNKNOWN,)
+    ) -> list[Doubt]:
         """그 계좌에 지금 있는 까닭 모두. 메모리만 읽어 기다림이 없다.
 
         ``UNSEEN`` 은 끝난 주문이면 묻기 전부터 서고, 온전히 읽기 전이면 주문을 가리지
-        않는다(어느 주문에 체결이 더 올지는 DB만 안다).
+        않는다(어느 주문에 체결이 더 올지는 DB만 안다). ``stages`` 는 ``UNANSWERED``
+        에 드는 때다.
         """
         held = [(h.record, h.unfit) for h in self.held_fills(account_id)]
         found = [Doubt(FillDoubt.HELD, r, unfit, (r.symbol,)) for r, unfit in held]
@@ -1273,6 +1277,8 @@ class OrderTracker:
             found.append(Doubt(FillDoubt.NAMELESS, symbols=named))
         if account_id in self._history_since.keys() - self._history_seen:
             found.append(Doubt(FillDoubt.UNSEEN))
+        for order in self.submissions.unanswered(account_id, stages):
+            found.append(Doubt(FillDoubt.UNANSWERED, order, symbols=(order.symbol,)))
         return found
 
     async def orders_by_number(

@@ -39,7 +39,9 @@ async def test_only_the_record_the_notices_and_the_queries_differ(
                 old["notices"] and TITLE in old["notices"][0]
             ), where
             assert set(old["doubts"]) <= set(new["doubts"]), where
-            assert set(new["doubts"]) - set(old["doubts"]) <= {"NAMELESS"}, where
+            more = set(new["doubts"]) - set(old["doubts"])
+            assert more <= {"NAMELESS", "UNANSWERED"}, where
+            assert ("UNANSWERED" in more) is ("모름" in new["record"]), where
         for at in seen if "나음" in cell else ():
             healed = [[], ["끝남"]] if at["when"] == "나은 뒤" else [["모름"]]
             assert at["record"] in healed, (cell, at["when"])

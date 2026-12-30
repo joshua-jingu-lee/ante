@@ -185,6 +185,7 @@ async def _reused(at: World) -> None:
 async def _traded(at: World) -> None:
     """모르는 주문의 날이 지난 폴의 앞과 뒤에 정정, 취소, 매도, 매수, 정지를 한다."""
     at.hands.clock.advance(DAY)
+    at.repeat()
     desk, script = at.desk, at.desk.script
     [first] = await desk.give(replace(signal("limit", quantity=1.0), symbol=OTHER))
     [second] = await desk.give(signal("limit", quantity=1.0))

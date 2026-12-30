@@ -24,6 +24,7 @@ from ante.broker.unfit_fills import (
     missing_notice,
 )
 from ante.core import clock
+from ante.core.fill_report import sent_symbol
 from ante.core.market_data_vocab import quantity_fits, symbol_fits, symbol_shape
 from ante.core.notice_interval import NOTICE_INTERVAL_HOURS, NoticeInterval
 from ante.core.price import (
@@ -57,6 +58,7 @@ from ante.rule.strategy_rules import (
     TradeFrequencyRule,
     UnrealizedLossLimitRule,
 )
+from ante.trade.order_submissions import Stage
 
 if TYPE_CHECKING:
     from ante.account.models import Account
@@ -950,6 +952,17 @@ class RuleEngine:
         )
         if allow_overlap:
             return None
+
+        submissions = self._order_tracker.submissions
+        for order in submissions.unanswered(self._account_id, (Stage.UNKNOWN,)):
+            same = sent_symbol(order.symbol) == sent_symbol(symbol)
+            if same and (order.bot_id, order.side) == (bot_id, "buy"):
+                return (
+                    f"Unrecovered buy guard: submit outcome of self-buy order "
+                    f"{_safe_str(order.order_id)} on {_safe_str(symbol)} is unknown "
+                    f"— blocking duplicate buy until it ends "
+                    f"(set allow_unrecovered_buy_overlap to opt out)"
+                )
 
         open_orders = await self._order_tracker.get_open_orders_for(
             account_id=self._account_id,
