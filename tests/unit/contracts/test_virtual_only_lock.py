@@ -537,7 +537,7 @@ async def test_a_virtual_account_sends_no_order(
 async def test_control_the_gate_keeps_the_cancel_and_modify_from_the_adapter(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gated: bool
 ) -> None:
-    """추적에 남은 주문의 취소와 정정은 게이트웨이의 관문을 빼면 어댑터에 닿는다.
+    """게이트웨이의 관문이 추적에 남은 주문의 취소와 정정을 막는다는 것의 대조.
 
     봇의 관문은 뗀다. 이 틀의 봇은 관리자의 목록에 없어 정정이 거기서도 막힌다.
     """
