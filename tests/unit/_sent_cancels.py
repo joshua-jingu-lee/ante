@@ -20,6 +20,7 @@ import sys
 import tempfile
 from collections import Counter
 from collections.abc import Callable
+from itertools import product
 from pathlib import Path
 from typing import Any
 
@@ -373,6 +374,10 @@ DOMESTIC: dict[str, list[Order]] = {
 }
 
 
+HALTED_AGAIN = (120.05, 121.0, 130.0, 180.05)
+"이미 「남음」을 알린 봇에 계좌의 정지가 오는 때: 회차의 도중과 뒤."
+
+
 async def domestic(path: Path) -> dict[str, str]:
     """성공이 곧 취소인 어댑터에서 길마다의 글."""
     found = {}
@@ -381,6 +386,16 @@ async def domestic(path: Path) -> dict[str, str]:
             file = path / f"{len(found)}.db"
             seen = await way(file, how, orders, sure=True)
             found[f"{how} / {name}"] = seen.text()
+    for how, at in product((SUSPEND, KILL), HALTED_AGAIN):
+        seen = await sent_cell(
+            path / f"{len(found)}.db",
+            [(0.0, STOP, 0), (at, how, 0)],
+            [("L", REFUSED, 0)],
+            sure=True,
+            horizon=430.0,
+            back=1000.0,
+        )
+        found[f"{how} / 다시 취소하던 봇 {at}"] = seen.text()
     return found
 
 

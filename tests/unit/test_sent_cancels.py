@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +27,7 @@ from tests.unit._sent_cancels import (
     ANSWERS,
     DELETE,
     DONE,
+    HALTED_AGAIN,
     KILL,
     LATER,
     OPEN,
@@ -195,10 +196,34 @@ def busy(cell: SentCell) -> None:
     cell.kept.append(held)
 
 
+def counting(left: list[int]) -> Callable[[SentCell], None]:
+    """확인이 묻지 못하게 하고, 부름마다 돌아온 뒤 남은 기다림의 태스크를 센다."""
+
+    def arrange(cell: SentCell) -> None:
+        busy(cell)
+        play = cell._one
+
+        async def one(at: float, how: str, number: int) -> None:
+            await play(at, how, number)
+            await cell._until(cell.now() + 0.1)
+            names = [str(task.get_coro()) for task in asyncio.all_tasks()]
+            left.append(sum("CancelConfirm.ended" in name for name in names))
+
+        cell._one = one  # type: ignore[method-assign]
+
+    return arrange
+
+
 async def test_a_delete_waits_no_longer_than_its_limit(tmp_path: Path) -> None:
+    left: list[int] = []
     seen = await sent_cell(
-        tmp_path / "a.db", [(0.0, DELETE, 0)], limits(3), sure=False, arrange=busy
+        tmp_path / "a.db",
+        [(0.0, DELETE, 0)],
+        limits(3),
+        sure=False,
+        arrange=counting(left),
     )
+    assert left == [0]
     assert seen.returned["delete 0"] == pytest.approx(0.3 + 15.0, abs=0.2)
     [(_, message)] = told(seen, UNFINISHED)
     assert "확인을 기다림 3건" in message
@@ -431,9 +456,101 @@ async def test_only_waiting_is_not_told_as_left(tmp_path: Path, answer: str) -> 
     times = [at for at, _ in told(seen, WAITING_TITLE)]
     if answer in CONFIRMED:
         assert times == []
-        assert len(told(seen, "멈춘 봇의 남은 주문 정리 끝")) == 1
+        [(_, message)] = told(seen, "멈춘 봇의 남은 주문 정리 끝")
+        assert "취소 1건, 이미 끝남 0건, 그만둠 0건" in message
     else:
         assert times == [pytest.approx(180.1, abs=0.2)]
+
+
+@pytest.mark.parametrize("at", HALTED_AGAIN)
+@pytest.mark.parametrize("how", [SUSPEND, KILL])
+async def test_an_account_halt_makes_what_is_left_told_again(
+    tmp_path: Path, how: str, at: float
+) -> None:
+    """이미 「남음」을 알린 봇이어도 계좌의 정지 뒤의 다시 취소가 한 번 더 알린다.
+
+    회차의 도중에 온 정지면 그 회차는 앞의 것으로 치고 그 뒤의 회차가 알린다.
+    """
+    seen = await sent_cell(
+        tmp_path / "a.db",
+        [(0.0, STOP, 0), (at, how, 0)],
+        limits(1),
+        sure=False,
+        answer=OPEN,
+        horizon=430.0,
+    )
+    *first, again = (when for when, _ in told(seen, WAITING_TITLE))
+    assert first == [pytest.approx(120.1, abs=0.2)]
+    assert at + 60.0 <= again <= at + 121.0
+    assert seen.repeated == []
+
+
+@pytest.mark.parametrize("how", [STOP, DELETE, SUSPEND, KILL])
+async def test_a_halt_does_not_repeat_a_cancel_that_was_not_taken(
+    tmp_path: Path, how: str
+) -> None:
+    """받아들인 대가: 앞의 취소가 먹지 않았어도 다음 취소는 확인이 끝난 뒤의 회차다."""
+    seen = await sent_cell(
+        tmp_path / "a.db",
+        [(0.0, STRATEGY, 0), (1.5, how, 0)],
+        limits(1),
+        sure=False,
+        answer=OPEN,
+        horizon=170.0,
+    )
+    assert seen.times == [[0.0, 120.0]]
+    assert seen.orders == ["open"]
+    assert len(told(seen, WAITING_TITLE)) == 1
+
+
+async def test_a_round_passes_by_an_order_still_waiting(tmp_path: Path) -> None:
+    """확인이 다음 회차까지 끝나지 않으면 그 주문의 다시 취소는 그 뒤의 회차다."""
+    plan, orders = [(0.0, STOP, 0)], limits(1)
+    calm = await sent_cell(
+        tmp_path / "a.db", plan, orders, sure=False, answer=OPEN, horizon=250.0
+    )
+    seen = await sent_cell(
+        tmp_path / "b.db",
+        plan,
+        orders,
+        sure=False,
+        answer=OPEN,
+        horizon=250.0,
+        arrange=busy,
+    )
+    assert calm.times == [[0.0, 120.0, 180.0, 240.0]]
+    assert seen.times == [[0.0, 120.0, 240.0]]
+
+
+async def test_a_waiting_order_is_remembered_for_the_last_word(tmp_path: Path) -> None:
+    """목록에서 빠진 봇의 주문도 기다리는 동안 종료가 셀 것에 든다."""
+    kept: list[int] = []
+
+    def arrange(cell: SentCell) -> None:
+        tell = cell.works._tell
+        manager: Any = cell.desk.manager
+
+        async def noted(account_id: str, asked: set[str]) -> None:
+            get, manager.get_bot = manager.get_bot, lambda _: None
+            try:
+                if manager._confirm.holds(cell.ids[0]):
+                    kept.append(cell.works.unlisted_orders().count(cell.ids[0]))
+            finally:
+                manager.get_bot = get
+            await tell(account_id, asked)
+
+        cell.works._tell = noted  # type: ignore[method-assign]
+
+    await sent_cell(
+        tmp_path / "a.db",
+        [(0.0, STOP, 0)],
+        limits(1),
+        sure=False,
+        answer=OPEN,
+        horizon=130.0,
+        arrange=arrange,
+    )
+    assert kept == [1]
 
 
 async def test_the_memory_starts_over_after_a_restart(hands: Hands) -> None:
@@ -492,10 +609,14 @@ async def test_the_memory_starts_over_after_a_restart(hands: Hands) -> None:
 @pytest.mark.deadline_fact("step", "종료가 삭제의 기다림을 끊는다")
 async def test_a_shutdown_cuts_the_wait_of_a_delete(tmp_path: Path) -> None:
     """종료는 삭제의 기다림에 상한보다 오래 붙들리지 않고, 남은 주문을 알린다."""
+    left: list[int] = []
     plan = [(0.0, DELETE, 0), (1.0, SHUT, 0)]
-    seen = await sent_cell(tmp_path / "a.db", plan, limits(3), sure=False, arrange=busy)
+    seen = await sent_cell(
+        tmp_path / "a.db", plan, limits(3), sure=False, arrange=counting(left)
+    )
     assert seen.returned["shut 0"] <= 11.5
     assert seen.orders == ["open"] * 3
+    assert left == [0, 0]
     assert any(title.startswith("서버를 끄는데") for title in titles(seen))
 
 
