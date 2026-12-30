@@ -215,6 +215,9 @@ class FakeBroker:
         self.cancels: list[bool] = []
         self.cancelled: list[str] = []
 
+    async def prepare_order(self, *_: Any) -> bool:
+        return False
+
     async def place_order(self, **_: Any) -> str:
         self.placed.append(f"BK{len(self.placed) + 1}-{clock.now(UTC).timestamp()}")
         return self.placed[-1]

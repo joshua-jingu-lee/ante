@@ -88,6 +88,9 @@ class FakeBroker:
         self.accepts = True
         self.cancelling = Hold()
 
+    async def prepare_order(self, *_: Any) -> bool:
+        return False
+
     async def place_order(self, **kw: Any) -> str:
         self.placed.append(kw)
         return f"bk-{len(self.placed)}"
@@ -107,6 +110,9 @@ class BrokenGate:
         raise RuntimeError("관문의 가짜 결함")
 
     def running(self, bot_id: str) -> object:
+        return None
+
+    def moment(self, bot_id: str) -> object:
         return None
 
 

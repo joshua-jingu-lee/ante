@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections import Counter
 from collections.abc import Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC
 from typing import TYPE_CHECKING, Any
 
+from ante.broker.base import ensure_order_side
 from ante.broker.exceptions import (
     BrokerError,
     IncompleteListError,
@@ -32,11 +35,13 @@ from ante.broker.kis_response import (
     KISOverseasBuyable,
     KISOverseasHolding,
     KISOverseasOrderRow,
+    KISOverseasPlace,
     KISOverseasPrice,
     finite_total,
     require_one_bar_each,
 )
 from ante.broker.models import CommissionInfo, StopLimitTerms
+from ante.broker.unfinished_lists import uncounted
 from ante.core import clock
 from ante.core.market_data_vocab import CANONICAL_TIMEFRAMES
 from ante.core.price import is_valid_price
@@ -52,6 +57,8 @@ logger = logging.getLogger(__name__)
 US = "US"
 DAY_MINUTES = 24 * 60
 MAX_BAR_PAGES = 100
+PREPARE_SECONDS, HELD_SECONDS = 10.0, 5.0
+"주문의 거래소를 정하는 기한과, 그 안에서 보유의 조회의 끝을 기다리는 시간."
 
 
 @dataclass(frozen=True)
@@ -155,6 +162,13 @@ class KISOverseasAdapter(KISBaseAdapter):
         self._listing = OverseasListing(self._fetch)
         self._unlisted: frozenset[str] = frozenset()
         self._unfinished_lists.ask_in_parts(BALANCE_LIST)
+        self._ready: dict[tuple[str, str], KISOverseasPlace] = {}
+        self._asking: tuple[list[KISOverseasPlace], asyncio.Task[None]] | None = None
+
+    async def disconnect(self) -> None:
+        """연결을 끊고 주문의 준비의 답을 비운다."""
+        await super().disconnect()
+        self._ready.clear()
 
     @classmethod
     def accepted_order_types(cls, broker_config: Mapping[str, Any]) -> frozenset[str]:
@@ -242,6 +256,72 @@ class KISOverseasAdapter(KISBaseAdapter):
     def normalize_symbol(self, symbol: str) -> str:
         """받은 글자 그대로. 모르는 표기는 목록이 거부한다."""
         return symbol
+
+    async def prepare_order(self, symbol: str, side: str) -> bool:
+        """주문의 거래소와 증권사의 표기를 정해 둔다. 정하지 못하면 ``BrokerError``.
+
+        기다린 뒤에 정했으면 참이다. 보유의 행은 목록이 답하지 못한 매도에만 쓴다.
+        """
+        self._ensure_connected()
+        ensure_order_side(side)
+        loading = self._listing.start(symbol)
+        if waited := (place := self._known_place(symbol)) is None:
+            place = await self._find_place(symbol, side, loading)
+        self._ensure_connected()
+        if place is None:
+            raise BrokerError(
+                f"주문의 거래소를 종목 마스터와 보유에서 찾지 못했습니다: {symbol!r}"
+            )
+        self._ready[symbol, side] = place
+        return waited
+
+    def _known_place(
+        self, symbol: str, rows: list[KISOverseasPlace] | None = None
+    ) -> KISOverseasPlace | None:
+        """받은 보유의 행이 하나로 말하는 거래소, 아니면 메모리의 목록이 아는 것."""
+        held = {row for row in rows or [] if ante_symbol(row.broker_symbol) == symbol}
+        if len(held) == 1 and (place := held.pop()).exchange in US_ORDER_CODES:
+            return place
+        row = self._listing.known(symbol)
+        if row is None:
+            return None
+        return KISOverseasPlace(row.exchange.order_code, row.broker_symbol)
+
+    async def _find_place(
+        self, symbol: str, side: str, loading: asyncio.Task[None] | None
+    ) -> KISOverseasPlace | None:
+        """기한까지 기다린다. 기다리던 쪽만 떠나고 조회와 받기는 끊지 않는다."""
+        rows, asking = self._ask_held() if side == "sell" else ([], None)
+        with suppress(TimeoutError):
+            async with asyncio.timeout(PREPARE_SECONDS):
+                if asking is not None:
+                    await asyncio.wait({asking}, timeout=HELD_SECONDS)
+                while self._known_place(symbol, rows) is None:
+                    going = {t for t in (asking, loading) if t and not t.done()}
+                    if not going:
+                        break
+                    await asyncio.wait(going, return_when=asyncio.FIRST_COMPLETED)
+        return self._known_place(symbol, rows)
+
+    def _ask_held(self) -> tuple[list[KISOverseasPlace], asyncio.Task[None]]:
+        """도는 보유의 물음의 받은 행과 태스크. 도는 것이 없으면 새로 묻는다."""
+        if self._asking is None or self._asking[1].done():
+            rows: list[KISOverseasPlace] = []
+            with uncounted():
+                task = asyncio.create_task(self._read_held(rows))
+            task.add_done_callback(_log_held_failure)
+            self._asking = rows, task
+        return self._asking
+
+    async def _read_held(self, rows: list[KISOverseasPlace]) -> None:
+        """거래소마다 끝난 답과 끊긴 목록이 나른 행을 ``rows`` 에 더한다."""
+        for code, _ in self._exchanges():
+            try:
+                found = await self._balance(code, cb_exempt_timeout=True)
+            except IncompleteListError as exc:
+                rows += map(KISOverseasPlace.from_row, exc.received)
+                raise
+            rows += map(KISOverseasPlace.from_row, found)
 
     async def place_order(
         self,
@@ -470,14 +550,7 @@ class KISOverseasAdapter(KISBaseAdapter):
         rows: list[tuple[frozenset[str], object]] = []
         try:
             for code, answered in self._exchanges():
-                params = {
-                    **self._account(),
-                    "OVRS_EXCG_CD": code,
-                    "TR_CRCY_CD": "USD",
-                    "CTX_AREA_FK200": "",
-                    "CTX_AREA_NK200": "",
-                }
-                found = await self._get_all(BALANCE, params, "output1")
+                found = await self._balance(code)
                 rows += [(answered, row) for row in found]
         except IncompleteListError as exc:
             rows += [(answered, row) for row in exc.received]
@@ -492,6 +565,21 @@ class KISOverseasAdapter(KISBaseAdapter):
             )
         self._unlisted = unlisted
         return held
+
+    async def _balance(
+        self, code: str, *, cb_exempt_timeout: bool = False
+    ) -> list[dict[str, Any]]:
+        """거래소 하나의 보유의 원래 행."""
+        params = {
+            **self._account(),
+            "OVRS_EXCG_CD": code,
+            "TR_CRCY_CD": "USD",
+            "CTX_AREA_FK200": "",
+            "CTX_AREA_NK200": "",
+        }
+        return await self._get_all(
+            BALANCE, params, "output1", cb_exempt_timeout=cb_exempt_timeout
+        )
 
     def _exchanges(self) -> list[tuple[str, frozenset[str]]]:
         """보유를 물을 거래소와 그 답에 올 수 있는 거래소. 실전은 한 번이 전체다."""
@@ -757,6 +845,12 @@ def _bar_params(row: ListedSymbol, minutes: int, base: str) -> dict[str, str]:
         "FILL": "",
         "KEYB": base,
     }
+
+
+def _log_held_failure(task: asyncio.Task[None]) -> None:
+    """실패한 보유의 물음을 거둬 경고로 남긴다."""
+    if not task.cancelled() and (error := task.exception()) is not None:
+        logger.warning("매도의 거래소를 찾는 보유의 조회 실패: %r", error)
 
 
 def _refused(what: str) -> BrokerError:

@@ -183,11 +183,12 @@ ANSWERS = {
     "get_order_status",
     "get_pending_orders",
     "get_order_history",
+    "prepare_order",
+    "disconnect",
 }
 REFUSES = {"place_order", "cancel_order", "modify_order"}
 INHERITED = {
     "connect",
-    "disconnect",
     "health_check",
     "circuit_breaker",
     "bind_account",
@@ -620,6 +621,7 @@ MODELS = {
     "KISOverseasHolding": ("balance",),
     "KISOverseasBuyable": ("buyable",),
     "KISOverseasOrderRow": ("fills", "open-orders"),
+    "KISOverseasPlace": ("balance",),
 }
 UNREAD = (
     "frcr_ord_psbl_amt1",
@@ -664,6 +666,7 @@ def test_the_models_read_only_the_fields_of_the_spec() -> None:
     assert len(_read_fields(source, "KISOverseasHolding")) == 14
     assert len(_read_fields(source, "KISOverseasBuyable")) == 4
     assert len(_read_fields(source, "KISOverseasOrderRow")) == 16
+    assert len(_read_fields(source, "KISOverseasPlace")) == 2
     assert _unknown_fields(source) == set()
     changed = _replaced(source, '"ovrs_ord_psbl_amt"', '"ovrs_ord_psbl_amt1"')
     assert _unknown_fields(changed) == {"ovrs_ord_psbl_amt1"}
@@ -685,15 +688,20 @@ def test_no_product_code_names_an_unread_field() -> None:
 # ── 합치는 자리 ─────────────────────────────────────────────────────────────
 
 ONE_WAY = {
-    "BALANCE": {"_holdings"},
+    "BALANCE": {"_balance"},
+    "_balance": {"_holdings", "_read_held"},
+    "KISOverseasPlace.from_row": {"_read_held"},
+    "_read_held": {"_ask_held"},
+    "_ask_held": {"_find_place"},
+    "_find_place": {"prepare_order"},
     "_merged": {"_holdings"},
-    "from_row": {"_merged", "_matched"},
+    "from_row": {"_merged", "_matched", "_read_held"},
     "KISOverseasHolding.from_row": {"_merged"},
     "KISOverseasOrderRow.from_row": {"_matched"},
     "merged": {"_merged"},
     "_holdings": {"get_account_balance", "get_positions", "get_account_positions"},
 }
-"이름과 그것을 쓰는 메서드의 전부. 보유는 합치는 함수를 지나서만 나간다."
+"이름과 그것을 쓰는 메서드의 전부. 보유는 합치는 함수를 지나고 준비는 두 칸만 본다."
 
 
 def _uses(source: str, table: Mapping[str, set[str]] = ONE_WAY) -> dict[str, set[str]]:

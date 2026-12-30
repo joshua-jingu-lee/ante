@@ -150,6 +150,10 @@ class BrokerAdapter(ABC):
         """
         ...
 
+    async def prepare_order(self, symbol: str, side: str) -> bool:
+        """새 주문을 적고 보내기 전에 할 일. 기다렸으면 참이다. 기본은 하지 않는다."""
+        return False
+
     @abstractmethod
     async def place_order(
         self,

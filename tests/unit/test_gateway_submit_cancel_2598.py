@@ -62,6 +62,9 @@ class HoldingBroker:
         self.entered = asyncio.Event()
         self.release = asyncio.Event()
 
+    async def prepare_order(self, *_: Any) -> bool:
+        return False
+
     async def place_order(self, **kwargs: Any) -> str:
         self.calls.append(kwargs)
         self.entered.set()
