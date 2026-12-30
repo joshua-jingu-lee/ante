@@ -654,7 +654,7 @@ async def test_the_reservation_is_freed_before_the_entry_ends(rig: SubmitRig) ->
     rig.holds.append(freeing)
     freeing.close()
     rig.bus.subscribe(OrderFailedEvent, lambda _event: freeing.pass_by(), priority=2)
-    rig.broker.fails = RuntimeError("결함")
+    rig.broker.fails = APIError("거절", error_code="refused")
     rig.spawn(rig.ask(side="buy"))
     await until(lambda: freeing.seen, seconds=WAIT)
     assert rig.treasury.get_reservations(BOT) == {}

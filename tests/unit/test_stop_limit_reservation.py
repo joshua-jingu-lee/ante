@@ -93,19 +93,20 @@ async def test_a_sell_reserves_nothing(desk: Desk) -> None:
 
 
 @pytest.mark.parametrize("answer", [NO, TimeoutError], ids=["refused", "unknown"])
-async def test_a_failed_submit_releases_it(desk: Desk, answer: Any) -> None:
-    """미상이면 예약은 풀리되 끝을 모르는 제출의 행이 남는다(#2998)."""
+async def test_only_a_clear_refusal_releases_it(desk: Desk, answer: Any) -> None:
+    """미상이면 끝을 모르는 제출의 행과 예약이 남는다(#3945)."""
     desk.exchange.refusals = [answer]
     [order_id] = await desk.give(stop_limit())
-    assert (desk.reserved(), desk.available()) == ({}, ALLOCATED)
+    held = {order_id: COST} if answer is TimeoutError else {}
+    assert (desk.reserved(), desk.available()) == (held, ALLOCATED - sum(held.values()))
     left = [f"R10 {ACCOUNT}/{BOT}/{order_id}: 모름 != 끝남"]
     assert desk.problems() == (left if answer is TimeoutError else [])
 
 
-async def test_an_unknown_submit_the_broker_took_fills_without_a_reservation(
+async def test_an_unknown_submit_the_broker_took_fills_with_its_reservation(
     desk: Desk,
 ) -> None:
-    """「접수 여부 미상 — 실제로 접수됐으면 예약 없이 체결될 수 있다」(treasury/04).
+    """「접수 여부 미상 — 그대로 묶인다」(treasury/04).
 
     증권사가 주문을 받고 답만 잃는다. 추적되는 다른 지정가가 폴러를 조회하게 한다.
     """
@@ -117,11 +118,11 @@ async def test_an_unknown_submit_the_broker_took_fills_without_a_reservation(
 
     [tracked] = await desk.give(signal("limit"))
     exchange.refusals = [taken_but_unanswered]
-    await desk.give(stop_limit())
+    [unknown] = await desk.give(stop_limit())
     assert desk.codes() == ["order_outcome_unknown"]
     [_, taken] = exchange.orders
     assert exchange.orders[taken].open
-    assert set(desk.reserved()) == {tracked}
+    assert desk.reserved() == {tracked: COST, unknown: COST}
 
     exchange.fill(LOT, odno=taken)
     asked = exchange.queries
@@ -129,7 +130,7 @@ async def test_an_unknown_submit_the_broker_took_fills_without_a_reservation(
 
     assert exchange.queries == asked + 1
     assert exchange.orders[taken].row["tot_ccld_qty"] == f"{LOT:g}"
-    assert set(desk.reserved()) == {tracked}
+    assert desk.reserved() == {tracked: COST, unknown: COST}
 
 
 # ── 취소 ──
@@ -265,19 +266,21 @@ async def test_an_order_ended_outside_stays_bound_and_is_told(
 # ── 추적 기록의 저장 실패, 재기동, 정지, 삭제 ──
 
 
-async def test_an_untracked_order_keeps_it_until_the_bot_stops(desk: Desk) -> None:
+async def test_an_untracked_order_keeps_it_when_the_bot_stops(desk: Desk) -> None:
+    """접수됐는데 추적 기록이 없는 주문도 끝을 모른다. 정지가 풀지 않는다."""
+
     async def fail(**_: Any) -> None:
         raise RuntimeError("저장의 가짜 실패")
 
     desk.tracker.open = fail  # type: ignore[method-assign, assignment]
-    await hung(desk)
+    order_id = await hung(desk)
     assert desk.titles() == [UNTRACKED]
 
     cleanup = await desk.stop()
 
     assert (cleanup.cancelled, cleanup.failed) == (0, 0)
     assert desk.exchange.cancel_bodies == []
-    assert (desk.reserved(), desk.available()) == ({}, ALLOCATED)
+    assert (desk.reserved(), desk.available()) == ({order_id: COST}, ALLOCATED - COST)
 
 
 async def test_a_restarted_server_keeps_it_with_its_open_order(hands: Hands) -> None:

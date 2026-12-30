@@ -30,6 +30,7 @@ from ante.eventbus.events import (
 from ante.main import _shutdown
 from ante.rule.engine import RuleEngine
 from ante.strategy import Signal
+from ante.trade import PositionHistory, TradeRecorder
 from ante.treasury import Treasury
 from tests.unit._async_test_utils import until
 from tests.unit._bot_supervisor_fakes import stop_all_waiting
@@ -357,7 +358,7 @@ async def test_the_order_that_opens_while_the_tracker_is_read_is_kept(
     [APIError("거절", error_code="refused"), RuntimeError("결함")],
     ids=["refused", "error"],
 )
-async def test_a_failed_submit_frees_the_reservation(
+async def test_only_a_clear_refusal_frees_the_reservation(
     rig: StopRig, error: Exception, stopped: bool
 ) -> None:
     await rig.running(BuyOnFill)
@@ -368,7 +369,7 @@ async def test_a_failed_submit_frees_the_reservation(
         await rig.settled({order_id: RESERVED})
     await rig.let_go()
     assert [e.order_id for e in rig.of(OrderFailedEvent)] == [order_id]
-    await rig.settled({})
+    await rig.settled({} if isinstance(error, APIError) else {order_id: RESERVED})
 
 
 async def _untracked(rig: StopRig) -> str:
@@ -406,7 +407,7 @@ async def _unreleased(rig: StopRig) -> str:
     """정지가 지난 뒤 거절됐지만 예약의 해제의 저장이 실패한 매수."""
     await rig.running(BuyOnFill)
     order_id = await rig.buying()
-    rig.broker.fails = RuntimeError("거절")
+    rig.broker.fails = APIError("거절", error_code="refused")
     await rig.stop()
     db = rig.treasury._db
     rig.treasury._db = DownStore(db)  # type: ignore[assignment]
@@ -435,6 +436,7 @@ async def test_a_buy_cut_before_the_submit_is_freed_at_once(rig: StopRig) -> Non
 async def test_a_reservation_left_behind_is_freed_later(
     rig: StopRig, left: Callable[[StopRig], Awaitable[str]], freed_by: str
 ) -> None:
+    """접수됐는데 추적 기록이 없는 매수는 그 주문을 끝낸 뒤의 정지가 푼다(#3945)."""
     order_id = await left(rig)
     assert await rig.left() == []
     await rig.settled({order_id: RESERVED})
@@ -443,6 +445,11 @@ async def test_a_reservation_left_behind_is_freed_later(
         await rig.assert_deleted()
         return
     await rig.start()
+    if left is _untracked:
+        await rig.stop()
+        await rig.settled({order_id: RESERVED})
+        await rig.tracker.submissions.end([order_id], "2026-12-29T01:00:00")
+        await rig.start()
     if freed_by == "stop":
         await rig.stop()
     else:
@@ -457,7 +464,7 @@ async def test_a_reservation_left_behind_is_freed_later(
 async def test_freeing_does_not_ask_the_broker_about_an_untracked_order(
     rig: StopRig, freed_by: str
 ) -> None:
-    """살아 있는 주문의 예약이 풀리면 그 금액이 다시 쓸 수 있는 돈으로 보인다."""
+    """삭제는 묻지 않고 푼다. 그 금액이 다시 쓸 수 있는 돈으로 보인다."""
     order_id = await _untracked(rig)
     await rig.settled({order_id: RESERVED})
     if freed_by == "delete":
@@ -469,7 +476,8 @@ async def test_freeing_does_not_ask_the_broker_about_an_untracked_order(
             await rig.stop()
         else:
             await stop_all_waiting(rig.manager, rig.clock)
-        assert rig.treasury.get_available(BOT) == pytest.approx(FREE)
+        assert rig.treasury.get_reservations(BOT) == pytest.approx({order_id: RESERVED})
+        assert rig.treasury.get_available(BOT) == pytest.approx(FREE - RESERVED)
     assert len(rig.broker.placed) == 1
     assert rig.broker.cancelled == []
 
@@ -483,6 +491,7 @@ async def test_an_expiry_a_resting_stop_and_a_new_boot_do_not_free_it(
     await rig.settled({order_id: RESERVED})
     await rig.stop()
     await rig.settled({order_id: RESERVED})
+    await TradeRecorder(rig.db, PositionHistory(rig.db)).initialize()
     again = Treasury(rig.db, EventBus(), account_id=ACCT, order_tracker=rig.tracker)
     await again.initialize()
     assert again.get_reservations(BOT) == pytest.approx({order_id: RESERVED})
@@ -493,7 +502,7 @@ async def test_an_expiry_a_resting_stop_and_a_new_boot_do_not_free_it(
 async def test_a_buy_of_the_run_ended_by_the_stop_is_freed(
     rig: StopRig, place: str
 ) -> None:
-    """봇의 실행이 낸 매수는 정지가 끊고 그 예약은 0이 된다."""
+    """봇의 실행이 낸 매수는 정지가 끊는다. 증권사에 나갔으면 예약이 남는다(#3945)."""
     await rig.create(StepBuy)
     await rig.treasury.allocate(BOT, BUDGET)
     hold = rig.hold_at(place)
@@ -503,8 +512,9 @@ async def test_a_buy_of_the_run_ended_by_the_stop_is_freed(
     await rig.stop()
     assert len(rig.of(OrderFailedEvent)) == 1
     assert rig.reclaimed == [BOT]
-    assert rig.treasury.get_reservations(BOT) == {}
-    assert rig.treasury.get_available(BOT) == pytest.approx(BUDGET)
+    held = RESERVED if place == "response" else 0.0
+    assert sum(rig.treasury.get_reservations(BOT).values()) == pytest.approx(held)
+    assert rig.treasury.get_available(BOT) == pytest.approx(BUDGET - held)
 
 
 @pytest.mark.parametrize("answer", ["accepted", "refused"])
@@ -558,6 +568,9 @@ async def test_a_submit_that_ends_after_the_shutdown_is_restored_by_the_boot(
         assert await after.tracker.get_open_orders(ACCOUNT) == []
         manager = await after.manage()
         await within(manager.stop_bot(BOT))
+        assert after.treasury.get_reservations(BOT) == kept
+        await after.tracker.submissions.end([*kept], "2026-12-29T01:00:00")
+        await after.treasury._release_expired_reservations()
         assert after.treasury.get_reservations(BOT) == {}
         assert after.treasury.get_available(BOT) == pytest.approx(ALLOCATED)
     finally:

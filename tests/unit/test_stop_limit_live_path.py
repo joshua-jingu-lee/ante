@@ -240,20 +240,23 @@ ENDS: dict[str, tuple[Cause, int, str, str]] = {
 async def test_an_order_that_did_not_hang_is_told_once(
     desk: Desk, end: str, side: str
 ) -> None:
-    """실패 이벤트 하나, 거래 행 하나, 알림 하나이고 예약은 남지 않는다."""
+    """실패 이벤트 하나, 거래 행 하나, 알림 하나다. 접수 여부를 모르는 매수의 예약만
+    남는다."""
     cause, sent, code, title = ENDS[end]
     over = await cause(desk) or {}
 
-    await desk.give(stop_limit(side, **over))
+    [order_id] = await desk.give(stop_limit(side, **over))
 
+    held = {order_id: COST} if (end, side) == ("unanswered", "buy") else {}
     assert len(desk.exchange.sent) == sent
     assert desk.codes() == [code]
     assert desk.titles() == [title]
     assert desk.script.statuses() == ["failed"]
     [row] = await desk.trades.get_trades(bot_id=BOT)
     assert (row.status, row.order_type) == (TradeStatus.FAILED, "stop_limit")
-    assert (desk.reserved(), await desk.open_orders()) == ({}, [])
-    assert desk.available() == desk.treasury.get_budget(BOT).allocated  # type: ignore[union-attr]
+    assert (desk.reserved(), await desk.open_orders()) == (held, [])
+    allocated = desk.treasury.get_budget(BOT).allocated  # type: ignore[union-attr]
+    assert desk.available() == allocated - sum(held.values())
 
 
 @pytest.mark.parametrize(
@@ -285,6 +288,7 @@ def _unknown_message(order_id: str, side: str, reason: str, *more: str) -> list[
         "증권사 응답으로 접수 여부를 확인하지 못해 다시 보내지 않았습니다. "
         "증권사의 미체결·당일 주문 내역에서 접수 여부를 확인하세요.",
         *more,
+        *(["이 주문의 예약은 끝이 정해질 때까지 묶입니다."] if side == "buy" else []),
         f"사유: `{reason}`",
     ]
 
@@ -303,7 +307,7 @@ def _unknown_message(order_id: str, side: str, reason: str, *more: str) -> list[
 async def test_an_unknown_outcome_says_that_a_stop_limit_may_still_fire(
     desk: Desk, made: Any, more: list[str]
 ) -> None:
-    """다른 유형의 본문은 글자 그대로다."""
+    """다른 유형의 본문은 그대로다. 매수면 예약이 묶였다고 적는다."""
     desk.exchange.refusals = [TimeoutError]
     [order_id] = await desk.give(made)
     [failed] = desk.seen[OrderFailedEvent]
@@ -386,7 +390,7 @@ async def test_a_stop_during_the_submit_ends_as_unknown(desk: Desk) -> None:
     assert desk.codes() == ["order_outcome_unknown"]
     [note] = [n for n in desk.seen[NotificationEvent] if n.title == UNKNOWN]
     assert MAY_FIRE in note.message
-    assert desk.reserved() == {}
+    assert list(desk.reserved().values()) == [COST]
 
 
 # ── 추적 기록의 확인 ──
@@ -517,7 +521,7 @@ async def test_a_submit_cut_after_the_answer_is_checked_too(
     assert desk.titles().count(UNTRACKED) == int(not saved)
     assert cleanup.cancelled == int(saved)
     assert len(desk.exchange.cancel_bodies) == int(saved)
-    assert desk.reserved() == {}
+    assert list(desk.reserved().values()) == ([] if saved else [COST])
 
 
 @pytest.mark.parametrize("saved", [True, False])

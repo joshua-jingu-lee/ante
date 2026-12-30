@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import shutil
 import sys
 import tempfile
 from collections.abc import Awaitable, Callable
@@ -49,8 +50,9 @@ LOST: dict[str, Any] = {
 }
 "접수 여부를 모르게 하는 답."
 CUT, UNTRACKED = "제출이 도중에 취소됨", "추적의 실패"
+DEAD = "제출 도중에 서버가 죽음"
 OK, REFUSED = "성공", "분명한 거부"
-UNKNOWN = {*LOST, CUT, UNTRACKED}
+UNKNOWN = {*LOST, CUT, UNTRACKED, DEAD}
 "끝을 모르는 제출의 끝."
 NOWHERE = "접수되지 않음"
 ENDINGS: dict[str, tuple[str, ...]] = {
@@ -59,6 +61,7 @@ ENDINGS: dict[str, tuple[str, ...]] = {
     **dict.fromkeys(LOST, tuple(WORLDS)),
     CUT: tuple(WORLDS),
     UNTRACKED: tuple(w for w in WORLDS if w != NOWHERE),
+    DEAD: tuple(WORLDS),
 }
 "제출의 끝마다 있을 수 있는 증권사의 사실."
 
@@ -147,6 +150,14 @@ async def _rebooted(at: World) -> None:
     await _whole(at)
 
 
+async def _stopped_after_the_end(at: World) -> None:
+    await turn(at, "같은 날")
+    await days(at, "다음 날")
+    await at.desk.stop()
+    await note(at, "끝낸 뒤의 정지")
+    await days(at, "그다음 날")
+
+
 async def _rebooted_after_the_end(at: World) -> None:
     """끝낸 폴과 회수의 사이에 서버가 멈춘다."""
     at.exchange.close()
@@ -161,6 +172,7 @@ PATHS: dict[str, Callable[[World], Awaitable[None]]] = {
     "온전한 목록": _whole,
     "끊긴 목록": _cut_list,
     "봇의 정지": _stopped,
+    "끝낸 뒤의 정지": _stopped_after_the_end,
     "봇의 삭제": _removed,
     "계좌의 정지": _suspended,
     "다시 띄움": _rebooted,
@@ -173,8 +185,18 @@ CELLS = [
 ]
 
 
-async def _cancelled(at: World, kind: str, taken: bool) -> None:
-    """증권사의 답을 기다리는 제출을 끊는다."""
+def _copied(at: World) -> Path:
+    """지금의 DB 파일을 베낀 것. 서버가 그 자리에서 죽은 것과 같다."""
+    path = at.hands.path
+    dead = path.with_name(f"dead-{path.name}")
+    for tail in ("", "-wal", "-shm"):
+        if (source := path.with_name(path.name + tail)).exists():
+            shutil.copy(source, dead.with_name(dead.name + tail))
+    return dead
+
+
+async def _cancelled(at: World, kind: str, taken: bool, *, dead: bool) -> None:
+    """증권사의 답을 기다리는 제출을 끊는다. ``dead`` 면 그 자리의 DB로 다시 띄운다."""
     request = OrderRequestEvent(
         bot_id=BOT,
         account_id=ACCOUNT,
@@ -196,11 +218,15 @@ async def _cancelled(at: World, kind: str, taken: bool) -> None:
         assert not going.done()
         if taken:
             exchange._place(exchange.sent[-1][1])
+        path = _copied(at) if dead else at.hands.path
         going.cancel()
         await asyncio.wait({going}, timeout=10.0)
         assert going.cancelled()
     finally:
         exchange.gate.set()
+    if dead:
+        at.hands.path = path
+        await at.reboot()
 
 
 async def buy(at: World, kind: str, ending: str, fact: str) -> None:
@@ -208,8 +234,8 @@ async def buy(at: World, kind: str, ending: str, fact: str) -> None:
     at.sent_on = clock.now(KST).strftime("%Y%m%d")
     exchange, filled, tracker = at.exchange, WORLDS[fact], at.desk.tracker
     taken = filled is not None
-    if ending == CUT:
-        await _cancelled(at, kind, taken)
+    if ending in (CUT, DEAD):
+        await _cancelled(at, kind, taken, dead=ending == DEAD)
     else:
         answer = NO if ending == REFUSED else LOST.get(ending)
 
@@ -241,6 +267,7 @@ async def buy(at: World, kind: str, ending: str, fact: str) -> None:
 async def walked(at: World, cell: str) -> list[dict[str, Any]]:
     """그 칸을 끝까지 걷고 때마다 적은 것을 준다."""
     kind, ending, fact, path = cell.split(" / ")
+    at.reclaims = False
     await note(at, ORDERED)
     await buy(at, kind, ending, fact)
     await note(at, "제출의 뒤")

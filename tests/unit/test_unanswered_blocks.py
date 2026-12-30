@@ -257,8 +257,8 @@ async def test_the_deletion_refunds_the_same(at: World, unknown: bool) -> None:
     assert manager is not None
     budget = treasury.get_budget(BOT)
     assert budget is not None
-    free, back = treasury.unallocated, budget.available
-    assert budget.reserved == 0.0
+    free, back = treasury.unallocated, budget.available + budget.reserved
+    assert (budget.reserved > 0) is unknown
     await within(manager.delete_bot(BOT))
     assert treasury.unallocated == pytest.approx(free + back)
     assert (treasury.get_budget(BOT), treasury.get_reservations(BOT)) == (None, {})

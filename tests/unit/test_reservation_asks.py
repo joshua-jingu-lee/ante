@@ -1,0 +1,260 @@
+"""접수 여부를 모르는 매수의 예약은 그 주문을 끝낼 때까지 묶인다 (#3945 V3, V4).
+
+표는 ``_reservation_table.py`` 이고, 고치기 전의 소스로 뜬 것과 칸마다 나란히 견준다.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import AsyncIterator
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from ante.core import clock
+from ante.eventbus.events import (
+    OrderFailedEvent,
+    OrderRejectedEvent,
+    OrderRequestEvent,
+    OrderSubmittedEvent,
+)
+from tests.unit._reservation_table import (
+    CELLS,
+    CUT,
+    DEAD,
+    KINDS,
+    LOST,
+    UNKNOWN,
+    UNTRACKED,
+    _copied,
+    buy,
+    table,
+    unpacked,
+)
+from tests.unit._stop_limit_rig import ACCOUNT, BOT, COST, Hands, signal, within
+from tests.unit._unanswered_rig import DAY, OTHER, TITLE, World, world
+
+BEFORE = Path(__file__).resolve().parents[1] / "fixtures/reservation_table_before.json"
+HELD = "이 주문의 예약은 끝이 정해질 때까지 묶입니다."
+MONEY = ("reserved", "budget", "idle")
+ALREADY_HELD = {"추적의 실패", DEAD}
+"고치기 전에도 끝낸 뒤까지 예약이 남던 제출의 끝."
+FORGOTTEN = "다시 띄움"
+"실패의 통보가 없던 주문은 여기서 끝낸 뒤에도 봇의 정지나 삭제까지 묶인다(대가)."
+
+
+async def test_only_the_reservation_of_an_unknown_buy_is_freed_later(
+    tmp_path: Path,
+) -> None:
+    before = unpacked(json.loads(BEFORE.read_text(encoding="utf-8")))
+    now = await table(tmp_path, CELLS)
+    assert now.keys() == before.keys()
+    changed, left, unreserved = set(), set(), 0
+    for cell, seen in now.items():
+        _, ending, fact, path = cell.split(" / ")
+        old = before[cell]
+        if ending not in UNKNOWN:
+            assert seen == old, cell
+            continue
+        removed = path == "봇의 삭제"
+        for was, at in zip(old, seen, strict=True):
+            where = (cell, at["when"])
+            assert at["reserved"] >= was["reserved"], where
+            if "모름" in at["record"] and not removed:
+                assert at["reserved"] == COST, where
+        if [[a[n] for n in MONEY] for a in seen] != [
+            [a[n] for n in MONEY] for a in old
+        ]:
+            changed.add((ending, path))
+        if seen[-1]["reserved"]:
+            left.add((ending, path))
+            assert seen[-1]["record"] == ["끝남"], cell
+        else:
+            assert seen[-1]["record"] == [], cell
+        lost = seen[1]["reserved"] == 0
+        unreserved += lost and fact != "접수되지 않음"
+    paths = {cell.split(" / ")[3] for cell in CELLS}
+    asked = UNKNOWN - ALREADY_HELD
+    assert unreserved == 0
+    assert left == {
+        (ending, p)
+        for ending in ALREADY_HELD
+        for p in ("온전한 목록", "끊긴 목록", FORGOTTEN)
+    }
+    assert changed == {
+        *((ending, p) for ending in asked for p in paths),
+        *(("추적의 실패", p) for p in ("봇의 정지", "계좌의 정지", FORGOTTEN)),
+        *((DEAD, p) for p in ("봇의 정지", "계좌의 정지", FORGOTTEN)),
+    }
+
+
+@pytest.fixture
+async def at(tmp_path: Path) -> AsyncIterator[World]:
+    manual = Hands(tmp_path / "clock").clock
+    with clock.use_clock(manual):
+        async with world(tmp_path / "ledger.db", manual) as made:
+            yield made
+
+
+# ── 통보의 앞에 모름이 된다 ──
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("ending", [*LOST, CUT, UNTRACKED])
+async def test_a_buy_that_answers_the_notice_is_refused(
+    at: World, ending: str, kind: str
+) -> None:
+    """실패나 접수의 통보를 받은 자리에서 낸 같은 봇의 같은 종목의 매수는 가드가 막는다.
+
+    통보의 때에 매수의 관문이 읽는 까닭에도 그 주문이 있다."""
+    desk = at.desk
+    seen: list[object] = []
+
+    async def again(event: OrderFailedEvent | OrderSubmittedEvent) -> None:
+        if seen:
+            return
+        seen.append([d.kind.name for d in desk.tracker.doubts(ACCOUNT)])
+        await desk.bus.publish(replace(asked[0], **fresh()))
+
+    def fresh() -> dict[str, object]:
+        made = OrderRequestEvent(account_id=ACCOUNT)
+        return {"event_id": made.event_id, "timestamp": made.timestamp}
+
+    asked: list[OrderRequestEvent] = []
+    desk.bus.subscribe(OrderRequestEvent, asked.append, priority=1000)
+    desk.bus.subscribe(OrderFailedEvent, again)
+    desk.bus.subscribe(OrderSubmittedEvent, again)
+    await buy(at, kind, ending, "체결 0")
+    assert seen == [["UNANSWERED"]]
+    assert len(asked) == 2
+    [rejected] = desk.seen[OrderRejectedEvent]
+    assert "Unrecovered buy guard" in rejected.reason
+    assert len(desk.exchange.orders) == 1
+
+
+async def test_a_buy_that_is_being_sent_does_not_refuse_the_next(at: World) -> None:
+    """접수되는 주문은 보내는 동안에도 통보의 때에도 모름이 아니다."""
+    seen: list[object] = []
+    tracker = at.desk.tracker
+
+    def look(_: object) -> None:
+        seen.append((tracker.doubts(ACCOUNT), tracker.submissions.unknown(ACCOUNT)))
+
+    at.desk.bus.subscribe(OrderSubmittedEvent, look)
+    at.desk.bus.subscribe(OrderSubmittedEvent, look, priority=100)
+    await buy(at, "limit", "성공", "체결 0")
+    assert seen == [([], [])] * 2
+
+
+# ── 묶인 동안의 대가 ──
+
+
+async def test_another_buy_may_lack_the_budget_until_the_order_ends(at: World) -> None:
+    """접수되지 않은 주문의 예약도 묶여, 그동안 같은 봇의 다른 매수가 거부된다."""
+    await buy(at, "limit", "답 없음", "접수되지 않음")
+    rest = at.desk.available()
+    big = replace(signal("limit", quantity=(rest + COST / 2) // 1000), symbol=OTHER)
+    await at.desk.give(big)
+    [rejected] = at.desk.seen[OrderRejectedEvent]
+    assert rejected.reason.startswith("insufficient_budget: need ")
+    at.hands.clock.advance(DAY)
+    await at.poll()
+    assert at.desk.available() == rest + COST
+    at.desk.forget()
+    await at.desk.give(big)
+    assert at.desk.seen[OrderRejectedEvent] == []
+
+
+# ── 끝낸 뒤에도 예약이 남은 주문 ──
+
+
+async def _held_after_the_end(at: World, ending: str) -> None:
+    """예약이 남은 채 마지막 물음까지 지난 매수."""
+    await buy(at, "limit", ending, "부분 체결")
+    for _ in range(2):
+        at.exchange.close()
+        at.hands.clock.advance(DAY)
+        await at.poll()
+    [row] = at.desk.tracker.submissions.left(ACCOUNT)
+    assert row.absent_at is not None
+    assert list(at.desk.reserved().values()) == [COST]
+    at.told.clear()
+    at.exchange.asked.clear()
+
+
+@pytest.mark.parametrize("ending", [UNTRACKED, DEAD])
+async def test_a_row_that_stays_asks_nothing_more_and_is_told(
+    at: World, ending: str
+) -> None:
+    """마지막 물음의 뒤에는 그 날을 다시 묻지 않고, 6시간마다 알린다."""
+    await _held_after_the_end(at, ending)
+    for _ in range(3 * 24):
+        at.hands.clock.advance(DAY / 24)
+        await at.poll()
+    assert at.exchange.asked == []
+    assert [n.title for n in at.told] == [TITLE] * 12
+    assert all("예약이 남아 있습니다" in n.message for n in at.told)
+    assert list(at.desk.reserved().values()) == [COST]
+
+
+async def test_the_days_are_asked_once_more_after_a_restart(at: World) -> None:
+    """물음을 마쳤다는 기억은 메모리에만 있다. 다시 띄우면 그 날을 한 번 더 묻는다."""
+    await _held_after_the_end(at, UNTRACKED)
+    copied = _copied(at)
+    at.hands.path = copied
+    await at.reboot()
+    for _ in range(5):
+        at.hands.clock.advance(60.0)
+        await at.poll()
+    assert at.exchange.asked == [(at.sent_on, at.sent_on)]
+
+
+@pytest.mark.parametrize("ending", [UNTRACKED, DEAD])
+@pytest.mark.parametrize("how", ["정지", "삭제"])
+async def test_a_stop_or_a_deletion_ends_the_row_and_the_reservation(
+    at: World, how: str, ending: str
+) -> None:
+    await _held_after_the_end(at, ending)
+    manager = at.desk.manager
+    assert manager is not None
+    if how == "정지":
+        await at.desk.stop()
+    else:
+        await within(manager.remove_bot(BOT))
+    assert at.desk.reserved() == {}
+    await at.poll()
+    assert at.desk.tracker.submissions.left(ACCOUNT) == []
+    assert await at.desk.db.fetch_all("SELECT * FROM order_submissions") == []
+
+
+async def test_a_row_is_not_dropped_before_its_reservation(at: World) -> None:
+    """끝낸 뒤 회수가 이어서 실패하면 행도 남고, 회수한 다음 폴이 지운다."""
+    at.reclaims = False
+    await buy(at, "limit", "답 없음", "접수되지 않음")
+    for _ in range(3):
+        at.hands.clock.advance(DAY)
+        await at.poll()
+    assert len(at.desk.tracker.submissions.left(ACCOUNT)) == 1
+    await at.desk.treasury._release_expired_reservations()
+    assert at.desk.reserved() == {}
+    await at.poll()
+    assert at.desk.tracker.submissions.left(ACCOUNT) == []
+
+
+async def test_the_notices_of_an_unknown_buy_say_that_its_reservation_is_held(
+    at: World,
+) -> None:
+    await buy(at, "limit", "답 없음", "접수되지 않음")
+    at.hands.clock.advance(6 * 3600.0)
+    await at.poll()
+    first, again = [n for n in at.told if n.title == TITLE]
+    assert HELD in first.message and HELD in again.message
+
+
+async def test_the_notice_of_an_unknown_sell_does_not(at: World) -> None:
+    await at.desk.hold()
+    at.told.clear()
+    at.exchange.refusals = [TimeoutError]
+    await at.desk.give(signal("limit", "sell"))
+    assert at.told and all(HELD not in n.message for n in at.told)

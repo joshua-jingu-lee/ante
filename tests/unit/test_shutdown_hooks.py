@@ -31,8 +31,8 @@ from tests.unit._stop_limit_rig import Desk, Hands, an_update, desk, hands, with
 
 __all__ = ["desk", "hands"]
 
-UNKNOWN = (("order_outcome_unknown",), False, False, ("failed",), 1)
-"접수 여부를 모르는 주문의 끝: 실패 하나, 예약이 풀림, 추적 없음, 알림 하나."
+UNKNOWN = (("order_outcome_unknown",), True, False, ("failed",), 1)
+"접수 여부를 모르는 주문의 끝: 실패 하나, 예약이 남음, 추적 없음, 알림 하나."
 TRACKED = ((), True, True, (), 0)
 "접수되어 추적되는 주문: 실패가 없고 예약이 남는다."
 UNSENT = (("",), False, False, ("failed",), 0)

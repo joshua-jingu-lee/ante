@@ -405,8 +405,10 @@ async def test_only_a_clear_refusal_drops_the_row(made: Ends, side: str) -> None
 
         made.desk.broker.place_order = place_order
         seen = await made.publish(NEW, event)
-        assert (seen.sent, seen.tracked, seen.reserved) == (1, "", 0.0)
-        found.append((error, seen.submission is not None))
+        left = seen.submission is not None
+        held = COST if left and side == "buy" else 0.0
+        assert (seen.sent, seen.tracked, seen.reserved) == (1, "", held)
+        found.append((error, left))
     assert found == ANSWERS
 
 
@@ -416,7 +418,7 @@ async def test_an_unanswered_order_is_found_after_a_restart(
     hands.exchange.refusals += [TimeoutError] * 8
     [order_id] = await desk.give(signal("limit"))
     assert UNKNOWN in desk.titles()
-    assert desk.reserved() == {}
+    assert desk.reserved() == {order_id: COST}
     [before] = desk.tracker.submissions.unknown(ACCOUNT)
 
     again = await hands.reboot()
@@ -424,6 +426,7 @@ async def test_an_unanswered_order_is_found_after_a_restart(
     [left] = again.tracker.submissions.unknown(ACCOUNT)
     assert left == before
     assert (left.order_id, left.broker_order_id) == (order_id, None)
+    assert again.reserved() == {order_id: COST}
 
 
 async def test_an_order_being_sent_is_not_unknown(desk: Desk) -> None:
@@ -772,12 +775,20 @@ async def test_only_the_named_cells_differ_from_before(made: Ends) -> None:
     before, now = json.loads(BEFORE.read_text(encoding="utf-8")), await cells(made)
     assert len(now) == 102
     assert now.keys() == before.keys()
-    changed = {cell for cell in now if now[cell] != before[cell]}
+    held = {f"{k}/buy/{name}" for k in KINDS for name in ("lost", "sent")}
+    for cell in held:
+        assert _bound(now[cell]) == before[cell].replace("예약: 0", "예약: 10001.5")
+    changed = {cell for cell in now if now[cell] != before[cell]} - held
     assert changed == {f"{k}/{s}/{name}" for k, s in CELLS for name in CHANGED}
     for cell in changed:
         if "/buy/record-error" not in cell:
             assert _unnoticed(now[cell]) == _unnoticed(before[cell]), cell
             assert now[cell].count("NotificationEvent") == 1, cell
+
+
+def _bound(text: str) -> str:
+    """접수 여부를 모르는 매수의 알림에 는 줄을 뺀 글(#3945)."""
+    return text.replace(r"이 주문의 예약은 끝이 정해질 때까지 묶입니다.\n", "")
 
 
 def _unnoticed(text: str) -> list[str]:
@@ -802,6 +813,8 @@ ROUNDS = {
     "tracking": [1, 4, 7],
 }
 """고치기 전의 코드에서 센, 아는 주문의 취소마다 그 앞에 남이 쓰기 잠금을 쥔 회차."""
+SOONER = {"sent": 1}
+"""보내는 중에 끊긴 주문은 실패의 처리가 저장하지 않아 그만큼 덜 기다린다(#3945)."""
 WRITES = {
     "idle": ([1, 4, 7], 0),
     "prepare": ([4, 7, 10], 2),
@@ -831,7 +844,8 @@ async def test_a_stop_waits_for_no_more_turns_of_another_writer(
     desk: Desk, how: str, stage: str, side: str
 ) -> None:
     """남이 잠금을 오래 쥐는 DB에서 회차가 같다. 한 회차에 쓰기 여럿이 지난다."""
-    assert await rounds(desk, how, stage, side) == ROUNDS[stage]
+    less = SOONER.get(stage, 0)
+    assert await rounds(desk, how, stage, side) == [n - less for n in ROUNDS[stage]]
 
 
 @pytest.mark.parametrize("how", STOPS)
@@ -842,6 +856,7 @@ async def test_one_new_order_adds_these_writes_before_the_cancels(
 ) -> None:
     """새 주문이 하나면 그 적기와 지움만큼 늦다. 여럿이면 아래처럼 더해진다."""
     before, more = WRITES[stage]
+    more -= SOONER.get(stage, 0)
     now = await rounds(desk, how, stage, side, writes=True)
     assert now == [count + more for count in before]
 

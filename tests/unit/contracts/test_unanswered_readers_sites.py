@@ -1,7 +1,7 @@
 """접수 여부를 모르는 주문이 막는지를 한 함수로 묻는다 (#3945, 스펙 18 4.8절).
 
-- 대사와 매수의 관문(``doubts``), 미복구 매수 가드, 메우기가 부르는 함수는 하나이고,
-  부르는 자리와 넘기는 때는 닫힌 목록이다.
+- 대사와 매수의 관문(``doubts``), 미복구 매수 가드, 메우기, 자금이 부르는 함수는
+  하나이고, 부르는 자리와 넘기는 때는 닫힌 목록이다.
 - 그 함수의 재료(``sending``, ``unknown``, ``left``)를 직접 읽는 자리도 닫힌 목록이다.
 - ``FillDoubt`` 의 값마다 네 읽는 쪽의 답이 스펙의 표에 있다.
 """
@@ -26,6 +26,7 @@ from tests.unit.contracts.test_order_type_definitions import (
 STORE, TRACKER = "trade/order_submissions.py", "trade/order_tracker.py"
 ENGINE, POLLER = "rule/engine.py", "broker/fill_scheduler.py"
 ENDS = "broker/unanswered_orders.py"
+MONEY = "treasury/treasury.py"
 SPEC = "docs/specs/broker-adapter/18-fill-recovery.md"
 ASKED: dict[_Site, str] = {
     (TRACKER, "OrderTracker.doubts"): "account_id, stages",
@@ -33,6 +34,7 @@ ASKED: dict[_Site, str] = {
         "self._account_id, (Stage.UNKNOWN,)"
     ),
     (POLLER, "FillReconcileScheduler._unanswered_buys"): "self._account_id, Stage",
+    (TRACKER, "OrderTracker.may_live"): "account_id, Stage",
 }
 "그 함수를 부르는 자리와 넘기는 것."
 DOUBTS: dict[_Site, str] = {
@@ -49,10 +51,20 @@ MATERIAL: set[tuple[_Site, str]] = {
     ((STORE, "OrderSubmissions.nameless"), "unknown"),
     ((ENDS, "UnansweredOrders.look"), "unknown"),
     ((ENDS, "UnansweredOrders._due"), "left"),
+    ((ENDS, "UnansweredOrders._drop"), "left"),
+    ((MONEY, "Treasury.initialize"), "left"),
     ((ENDS, "UnansweredOrders.settle"), "left"),
     ((ENDS, "UnansweredOrders.settle"), "sending"),
 }
-"재료를 직접 읽는 자리: 그 함수, 그 날의 번호 없는 체결, 모르는 주문의 알림과 끝."
+"""재료를 직접 읽는 자리: 그 함수, 그 날의 번호 없는 체결, 모르는 주문의 알림과 끝,
+자금의 기동(실패의 통보가 기록된 주문을 고른다)."""
+RELEASES: dict[_Site, bool] = {
+    (MONEY, "Treasury._on_order_cancelled"): False,
+    (MONEY, "Treasury._on_order_failed"): True,
+    (MONEY, "Treasury._release_expired_reservations"): True,
+}
+"""예약의 해제를 부르는 자리와, 살아 있을 수 있는지를 앞에서 묻는가. 취소는 증권사가
+취소를 답한 주문이다."""
 
 
 def given(sources: _Sources, name: str) -> dict[_Site, str]:
@@ -77,13 +89,63 @@ def material(sources: _Sources) -> set[tuple[_Site, str]]:
     }
 
 
-def test_the_four_readers_ask_one_function() -> None:
+def test_the_five_readers_ask_one_function() -> None:
     sources = _sources()
     assert given(sources, "unanswered") == ASKED
     assert given(sources, "doubts") == DOUBTS
     assert material(sources) == MATERIAL
     readers = given(sources, "_unanswered_buys")
     assert set(readers) == {(POLLER, "FillReconcileScheduler._apply_position_fallback")}
+
+
+def releases(sources: _Sources) -> dict[_Site, bool]:
+    """``release_reservation`` 을 부르는 자리와, 그 앞의 줄에 물음이 있는가."""
+    calls = [
+        (site, node.func.attr, node.lineno)
+        for site, node in _nodes(sources)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+    ]
+    return {
+        site: any(s == site and n == "_may_live" and at < line for s, n, at in calls)
+        for site, name, line in calls
+        if name == "release_reservation"
+    }
+
+
+def test_the_money_asks_before_it_releases() -> None:
+    sources = _sources()
+    assert releases(sources) == RELEASES
+    assert set(given(sources, "may_live")) == {(MONEY, "Treasury._may_live")}
+    assert set(given(sources, "_may_live")) == {
+        (MONEY, "Treasury._on_order_failed"),
+        (MONEY, "Treasury._order_still_open"),
+        (MONEY, "Treasury._release_expired_reservations"),
+    }
+    old = "        if not self._may_live(event.order_id):\n"
+    assert releases(_changed(MONEY, old, "        if True:\n")) != RELEASES
+
+
+def times_of_absence(sources: _Sources) -> set[str]:
+    """``absent_at`` 이 든 견줌. 값이 있는가만 보면 ``None`` 과의 견줌뿐이다."""
+    return {
+        ast.unparse(node)
+        for _, node in _nodes(sources)
+        if isinstance(node, ast.Compare)
+        and "absent_at" in ast.unparse(node)
+        and not isinstance(node.ops[0], ast.In | ast.NotIn)
+    }
+
+
+def test_the_time_of_an_end_is_not_compared() -> None:
+    """끝을 적은 때는 메모리와 표가 다를 수 있다. 폴의 날짜만 그 때를 읽는다."""
+    assert times_of_absence(_sources()) == {
+        "s.absent_at is None",
+        "order.absent_at is None",
+    }
+    old = "if s.absent_at is None]"
+    late = _changed(STORE, old, "if (s.absent_at or 'z') > s.submitted_at]")
+    assert len(times_of_absence(late)) > 1
+    assert times_of_absence(late) != times_of_absence(_sources())
 
 
 @pytest.mark.parametrize(

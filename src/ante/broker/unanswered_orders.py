@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -41,6 +41,11 @@ _UNSURE = (
 _UNREAD = (
     "앞서 끝낸 주문인데, 마지막으로 확인할 그 날의 체결 내역을 다시 읽지 못하고 "
     "있습니다. 읽을 때까지 다시 묻습니다. 증권사 앱에서 체결을 확인하세요."
+)
+
+_BOUND = (
+    "앞서 끝낸 주문인데 매수의 예약이 남아 있습니다. 증권사 앱에서 체결을 확인하세요. "
+    "실행 중인 봇을 정지하거나 봇을 지우면 예약이 풀립니다."
 )
 
 
@@ -90,6 +95,7 @@ class UnansweredOrders:
         self._label = label
         self._asked_day = ""
         self._found: set[tuple[str, str]] = set()
+        self._bound: set[str] = set()
 
     async def look(self) -> None:
         """모르는 주문을 알리고, 예산을 환수한 봇의 것은 목록 없이 끝낸다."""
@@ -104,6 +110,18 @@ class UnansweredOrders:
                 notice = self._notice(NoticeKind.NOT_FOUND, [order], why=why)
                 if await self._told((notice.title, order.order_id), notice):
                     await store.end([order.order_id], clock.now(UTC).isoformat())
+        with logged("예약이 남은 끝낸 주문의 확인", self._account_id):
+            await self._drop(self._bound)
+
+    async def _drop(self, last: set[str], ended: Collection[str] = ()) -> None:
+        """끝을 적고, 마지막 물음을 마친 주문의 행을 예약이 남지 않았을 때만 지운다."""
+        store = self._tracker.submissions
+        bound = await store.reserved(last) if last else set()
+        await store.end(ended, clock.now(UTC).isoformat(), last - bound)
+        self._bound = self._bound - last | bound
+        for order in [o for o in store.left(self._account_id) if o.order_id in bound]:
+            notice = self._notice(NoticeKind.LEFT, [order], why=_BOUND)
+            await self._told((order.order_id,), notice)
 
     def next_day(self) -> str:
         """이번에 물을 지난 날. 여럿이면 돌아가며 준다. 없으면 빈 글이다."""
@@ -117,6 +135,7 @@ class UnansweredOrders:
         zone = self._tracker.day_zone(self._account_id)
         today = business_date(clock.now(UTC), zone)
         left = self._tracker.submissions.left(self._account_id)
+        left = [order for order in left if order.order_id not in self._bound]
         times = [
             datetime.fromisoformat(o.absent_at) if o.absent_at else None for o in left
         ]
@@ -186,7 +205,7 @@ class UnansweredOrders:
             else:
                 self._found |= {(r.key, day) for r in shown} | {(order_id, "")} & pairs
         ended = unknown & (told.keys() | {i for i, _ in self._found})
-        await store.end(ended, clock.now(UTC).isoformat(), last if whole else ())
+        await self._drop(last if whole else set(), ended)
 
     async def _told(self, key: tuple[str, ...], notice: NotificationEvent) -> bool:
         """알린다. 6시간 안에 알린 것이면 다시 내지 않는다. 내지 못했으면 거짓이다."""
@@ -212,6 +231,8 @@ class UnansweredOrders:
         )
         if kind is NoticeKind.LEFT:
             title, end = "주문 접수 여부 미상", why or end
+            if not why and orders[0].side == "buy":
+                end = f"이 주문의 예약은 끝이 정해질 때까지 묶입니다. {end}"
         elif kind is NoticeKind.NOT_FOUND:
             title = "접수 여부를 모르던 주문을 내역에서 찾지 못해 끝냄"
             sure = not (why or rows or orders[0].broker_order_id)
