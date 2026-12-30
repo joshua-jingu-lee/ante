@@ -879,6 +879,37 @@ class KISBaseAdapter(BrokerAdapter):
             self._circuit_breaker.check()
         return False
 
+    async def _before_sending(
+        self, tr_id: str, cont_header: str, *, first: bool
+    ) -> dict[str, str]:
+        """토큰과 요청의 창을 기다려 머리말을 준다. 첫 시도는 토큰을 먼저 확인한다."""
+        if first:
+            await self._ensure_authenticated()
+        await self._rate_limit_wait()
+        headers = self._get_headers(tr_id)
+        if cont_header:
+            headers["tr_cont"] = cont_header
+        return headers
+
+    def _count_success(self, tr_id: str, passed: bool) -> None:
+        """성공을 적는다. 열린 차단기를 지나간 것은 차단기에 적지 않는다."""
+        if not passed:
+            self._circuit_breaker.record_success()
+        if tr_id in _ORDER_TR_IDS:
+            self._circuit_breaker.forget_order_failure()
+
+    def _count_failure(self, tr_id: str, passed: bool) -> None:
+        """세는 실패를 적는다. 열린 차단기를 지나간 것은 차단기에 적지 않는다."""
+        if not passed:
+            self._circuit_breaker.record_failure()
+        if tr_id in _ORDER_TR_IDS:
+            self._circuit_breaker.record_order_failure()
+
+    def _record_lost(self, passed: bool, lost: bool = True) -> None:
+        """열린 차단기를 지나간 요청이 답을 받지 못했으면 주문의 길의 실패로 적는다."""
+        if passed and lost:
+            self._circuit_breaker.record_order_failure()
+
     async def _request_with_cont(
         self,
         method: str,
@@ -904,30 +935,22 @@ class KISBaseAdapter(BrokerAdapter):
             call.retries_used = attempt
             sending = False
             try:
-                if attempt == first:
-                    await self._ensure_authenticated()
-                await self._rate_limit_wait()
-                headers = self._get_headers(tr_id)
-                if cont_header:
-                    headers["tr_cont"] = cont_header
+                headers = await self._before_sending(
+                    tr_id, cont_header, first=attempt == first
+                )
                 sending = call.in_doubt = True
                 result = await self._send_http(
                     method, url, headers, params, json_data, timeout
                 )
-                if not passed:
-                    self._circuit_breaker.record_success()
-                if tr_id in _ORDER_TR_IDS:
-                    self._circuit_breaker.forget_order_failure()
+                self._count_success(tr_id, passed)
                 return result
             except Exception as e:
                 if not sending:
-                    if passed:
-                        self._circuit_breaker.record_order_failure()
+                    self._record_lost(passed)
                     raise
                 doubtful = _order_outcome_unknown(e, tr_id)
                 call.in_doubt = doubtful or not isinstance(e, APIError)
-                if passed and call.in_doubt:
-                    self._circuit_breaker.record_order_failure()
+                self._record_lost(passed, call.in_doubt)
                 if call.refused(e):
                     raise
                 retryable, record_failure = KISErrorClassifier.classify(e)
@@ -937,16 +960,13 @@ class KISBaseAdapter(BrokerAdapter):
                 if not again and not unknown:
                     raise
                 last_error = KISErrorClassifier.to_api_error(e, timeout)
-                counted = (
+                if (
                     record_failure
                     and not call.past_breaker
                     and (unknown or not getattr(e, _ANSWERED_ATTR, False))
                     and not (cb_exempt_timeout and isinstance(e, TimeoutError))
-                )
-                if counted and not passed:
-                    self._circuit_breaker.record_failure()
-                if counted and tr_id in _ORDER_TR_IDS:
-                    self._circuit_breaker.record_order_failure()
+                ):
+                    self._count_failure(tr_id, passed)
                 if unknown:
                     cause = str(last_error) or type(e).__name__
                     raise APIError(
@@ -954,13 +974,10 @@ class KISBaseAdapter(BrokerAdapter):
                         status_code=e.status_code if isinstance(e, APIError) else 0,
                         error_code=ORDER_OUTCOME_UNKNOWN,
                     ) from e
-                if passed and call.in_doubt:
+                more = self._retry_handler.should_retry(attempt, max_retries)
+                if not more or (passed and call.in_doubt):
                     break
-                if self._retry_handler.should_retry(attempt, max_retries):
-                    await self._retry_handler.wait_and_log(
-                        attempt, max_retries, tr_id, e
-                    )
-                    continue
+                await self._retry_handler.wait_and_log(attempt, max_retries, tr_id, e)
 
         raise last_error  # type: ignore[misc]
 

@@ -23,6 +23,9 @@ KIS, OVERSEAS = "broker/kis.py", "broker/kis_overseas.py"
 BREAKER = "broker/circuit_breaker.py"
 MARK = "past_queries"
 REQUEST = (KIS, "KISBaseAdapter._request_with_cont")
+SUCCESS = (KIS, "KISBaseAdapter._count_success")
+COUNTED = (KIS, "KISBaseAdapter._count_failure")
+LOST = (KIS, "KISBaseAdapter._record_lost")
 CHECK = (KIS, "KISBaseAdapter._check_breaker")
 FAILED_AT = "_order_failed_at"
 PASSING = {
@@ -80,11 +83,13 @@ def test_the_mark_is_read_in_one_place() -> None:
 def test_the_failures_of_the_orders_are_written_in_one_function() -> None:
     """적는 함수와 지우는 함수는 하나씩이고, 부르는 자리는 요청의 길뿐이다.
 
-    적는 셋은 보내기 전의 실패, 지나간 요청의 답 없는 실패, 표가 센다고 한 실패다.
+    답을 받지 못한 실패는 보내기 전과 보낸 뒤의 두 자리, 센다고 한 실패는 한 자리다.
     """
     sources = _sources()
-    assert attribute_sites(sources, "record_order_failure") == {REQUEST: 3}
-    assert attribute_sites(sources, "forget_order_failure") == {REQUEST: 1}
+    assert attribute_sites(sources, "record_order_failure") == {COUNTED: 1, LOST: 1}
+    assert attribute_sites(sources, "forget_order_failure") == {SUCCESS: 1}
+    assert attribute_sites(sources, "_record_lost") == {REQUEST: 2}
+    assert attribute_sites(sources, "_count_success") == {REQUEST: 1}
     assert attribute_sites(sources, FAILED_AT) == {
         (BREAKER, f"CircuitBreaker.{name}"): 1
         for name in (
@@ -129,8 +134,7 @@ def test_the_failures_of_the_orders_are_written_in_one_function() -> None:
         ),
         (
             KIS,
-            "                if passed and call.in_doubt:\n"
-            "                    self._circuit_breaker.record_order_failure()\n",
+            "                self._record_lost(passed, call.in_doubt)\n",
             "",
             test_the_failures_of_the_orders_are_written_in_one_function,
         ),

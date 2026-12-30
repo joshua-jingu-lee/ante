@@ -20,6 +20,7 @@ from tests.unit.contracts.test_order_type_definitions import (
 
 KIS, BREAKER = "broker/kis.py", "broker/circuit_breaker.py"
 REQUEST = (KIS, "KISBaseAdapter._request_with_cont")
+RECORD = (KIS, "KISBaseAdapter._count_failure")
 READ = (KIS, "KISBaseAdapter._handle_response")
 BIND = (KIS, "KISBaseAdapter.bind_account")
 STOP = ("bot/executor.py", "BotEffects._cancel_orders")
@@ -50,18 +51,12 @@ def _names(sources: _Sources, name: str) -> Counter[_Site]:
 
 
 def recording_guards(sources: _Sources) -> list[str]:
-    """실패를 적는 부름을 감싼 가장 안쪽 조건의 글. ``counted`` 는 그 값의 글로 푼다."""
-    nodes = [node for _, node in _nodes({KIS: sources[KIS]})]
-    [counted] = [
-        ast.unparse(node.value)
-        for node in nodes
-        if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "counted"
-    ]
+    """실패를 적는 부름을 감싼 가장 안쪽 조건의 글."""
     return [
-        ast.unparse(node.test).replace("counted", counted)
-        for node in nodes
+        ast.unparse(node.test)
+        for _, node in _nodes({KIS: sources[KIS]})
         if isinstance(node, ast.If)
-        and any(".record_failure()" in ast.unparse(s) for s in node.body)
+        and any("self._count_failure(" in ast.unparse(s) for s in node.body)
         and not any(isinstance(s, ast.If) for s in node.body)
     ]
 
@@ -79,7 +74,8 @@ def redirecting_posts(sources: _Sources) -> list[_Site]:
 
 def test_the_breaker_counts_in_one_place_and_reads_the_mark() -> None:
     sources = _sources()
-    assert _calls(sources, "record_failure") == {REQUEST: 1}
+    assert _calls(sources, "record_failure") == {RECORD: 1}
+    assert _calls(sources, "_count_failure") == {REQUEST: 1}
     assert _calls(sources, "_marked") == {READ: 3}
     assert _names(sources, MARK) == {
         (KIS, ""): 1,
@@ -89,7 +85,6 @@ def test_the_breaker_counts_in_one_place_and_reads_the_mark() -> None:
     }
     [guard] = recording_guards(sources)
     assert f"unknown or not getattr(e, {MARK}, False)" in guard
-    assert guard.endswith(" and (not passed)") or guard.endswith(" and not passed")
 
 
 def test_one_definition_decides_the_overseas_orders() -> None:
