@@ -152,7 +152,7 @@ NotificationService가 구독한 뒤 발행된 알림은 (아래의 정지 뒤�
 | 보내기 전에 주문을 적지 못함 — 직접 확인 필요 (매수는 내지 않았고 매도는 냈다. 주문마다 한 번) | gateway (APIGateway) | 매도 ERROR, 매수 WARNING | trade |
 | 받지 않는 주문 유형 — 주문을 내지 않음 (봇·전략·종목·방향·유형마다, 마지막 발행에서 6시간이 지나야 다시) | rule (RuleEngine) | 매도 ERROR, 매수 WARNING | trade |
 | 스톱지정가의 가격이 틀려 주문을 내지 않음 — 직접 확인 필요 (같은 간격) | rule (RuleEngine) | 매도 ERROR, 매수 WARNING | trade |
-| 체결을 다 반영하지 못해 매수를 내지 않음 (봇마다, 마지막 발행에서 6시간이 지나야 다시) | rule (RuleEngine) | WARNING | trade |
+| 체결을 다 반영하지 못해 매수를 내지 않음 (봇마다, 마지막 발행에서 6시간이 지나야 다시. 대사가 미룬 종목 때문이면 수동 대사의 명령을 적는다) | rule (RuleEngine) | WARNING | trade |
 | 서킷 브레이커 복구 (알린 뒤 닫혔을 때 한 번) | broker (CircuitBreaker) | INFO | broker |
 | 증권사의 목록 조회 회복 (알린 뒤 처음 끝까지 왔을 때 한 번) | broker (UnfinishedLists) | INFO | broker |
 | 계좌 거래 준비 회복 (Broker 연결 실패나 Treasury 잔고 동기화 실패를 알린 계좌의 거래 준비가 돌아왔을 때 한 번) | core (main) | INFO | system |

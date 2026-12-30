@@ -57,19 +57,13 @@ OWN = {
 }
 "그 봇의 모르는 주문이 닿는 가장 좁은 범위. 지운 봇의 것이면 어느 매수에나 계좌다."
 STALE = {
-    "xo": {
-        TOGETHER: {GONE, SENDING},
-        ENDED: {MINE, SOLD, GONE, SENDING},
-    },
-    "ox": {ENDED: {SOLD}},
-    "oq": {ENDED: {SOLD}},
+    "Mq": {ENDED: {SOLD}},
     "Aq": {TOGETHER: {SOLD}, NEXT_DAY: {SOLD}},
     "Hq": {TOGETHER: {SOLD}, NEXT_DAY: {SOLD}},
     "Sq": {TOGETHER: {SOLD}, NEXT_DAY: {SOLD}},
 }
-"""대사가 쉰 동안 고치지 못한 보유로 매수를 판정하는 때와 그 주문(받아들이는 대가).
-모르는 동안 통과로 바뀌는 것은 그 주문이 규칙의 범위 밖일 때뿐이고, 끝낸 뒤는 다음
-대사까지다. q는 판 주식이 장부에 남아 그 시세를 모르는 거부다(이 관문보다 앞이다)."""
+"""대사가 쉰 동안 고치지 못한 보유가 닿는 때와 그 주문. 통과로 바뀐 칸은 없다. q는 판
+주식이 장부에 남아 그 시세를 모르는 거부다(이 관문보다 앞이다)."""
 
 
 def _expected(whose: str, question: str, rule: str, old: str) -> str:
@@ -81,6 +75,11 @@ def _expected(whose: str, question: str, rule: str, old: str) -> str:
     least = FillScope.ACCOUNT if whose == GONE else OWN[question]
     doubted = SCOPES[rule] is not FillScope.NONE and SCOPES[rule] >= least
     return "A" if doubted and old in "oxR" else old
+
+
+def _rested(question: str, rule: str) -> bool:
+    """대사가 미룬 그 봇의 그 종목의 표지가 막는 매수인가."""
+    return question != SELL and SCOPES[rule] >= OWN[question]
 
 
 async def test_only_the_named_buys_differ_from_before(tmp_path: Path) -> None:
@@ -100,6 +99,8 @@ async def test_only_the_named_buys_differ_from_before(tmp_path: Path) -> None:
                 want = old
                 if when in (TOGETHER, NEXT_DAY):
                     want = _expected(whose, question, rule, old)
+                if new["rested"] and want in "ox" and _rested(question, rule):
+                    want = "M"
                 where = (cell, when, asked, old, got)
                 if got == want:
                     kinds[got] = kinds.get(got, 0) + (got != old)
@@ -107,7 +108,7 @@ async def test_only_the_named_buys_differ_from_before(tmp_path: Path) -> None:
                 assert question != SELL, where
                 assert was["positions"] != new["positions"], where
                 stale.setdefault(want + got, {}).setdefault(when, set()).add(whose)
-    assert {kind for kind, count in kinds.items() if count} == {"g", "A"}
+    assert {kind for kind, count in kinds.items() if count} == {"g", "A", "M"}
     assert stale == STALE
 
 

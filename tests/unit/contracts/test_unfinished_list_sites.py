@@ -406,7 +406,8 @@ WRITERS = {
 FACTS = {
     "_history_since": {"asking_history", "_may_fill", "fill_doubt", "doubts"},
     "_history_seen": {"history_applied", "fill_doubt"},
-    "_read_at": {"expiry_done", "doubts"},
+    "_unread": {"asking_history", "others_applied", "fill_doubt", "only_rested"},
+    "_read_at": {"expiry_done", "doubts", "only_rested"},
     "_nameless": {
         "history_applied",
         "saw_nameless",
@@ -421,6 +422,8 @@ FACTS = {
 def test_the_two_facts_are_written_by_the_poll_and_answered_by_the_tracker() -> None:
     for name, count in WRITERS.items():
         assert called(_sources(), name) == [POLL] * count, name
+    applied = (TRACKER, "OrderTracker.history_applied")
+    assert called(_sources(), "others_applied") == [POLL, applied]
     assert called(_sources(), "saw_nameless") == [ASK]
     assert called(_sources(), "drop_nameless") == [HELD_DAY]
     for name, methods in FACTS.items():

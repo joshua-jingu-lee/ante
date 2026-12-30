@@ -52,6 +52,7 @@ from tests.unit.received_rows_before import (
 RESTS = "자기 매도가 남아 쉰다"
 PAST_SELL = "지난 날의 매도로 설명된다"
 NEXT_DAY = "날이 바뀐 뒤 아직 답을 받지 못한 폴"
+UNREAD = "마지막 이력을 다 반영하지 못해 쉰다"
 APPLIED = ("whole", "paper")
 "마지막으로 물은 이력이 끝까지 온 때."
 CUT_SEEN = ("cut", "cut_failed", "paper")
@@ -77,6 +78,13 @@ def excused(
     return None
 
 
+def unread(order: str, history: str, change: str, letter: str) -> bool:
+    """고치던 차이를 마지막 이력 때문에 쉬는 칸인가 (#4000). 줄이는 예외가 앞이다."""
+    ours = order != "none" and (order.startswith("buy") or not change.startswith("new"))
+    asked = history not in ("never", *APPLIED)
+    return ours and asked and letter in "BbPpLl"
+
+
 async def _differences(tmp_path: Path, shape: str) -> Counter[str]:
     """#3933의 앞과 다른 칸의 이름마다의 수. 이름 밖의 다름은 실패다."""
     named: Counter[str] = Counter()
@@ -88,7 +96,11 @@ async def _differences(tmp_path: Path, shape: str) -> Counter[str]:
                 excuse = excused(order, history, bots, change, letter, shape)
                 if excuse is not None:
                     named[excuse[0]] += excuse[1] != letter
-                expected.append(letter if excuse is None else excuse[1])
+                now = letter if excuse is None else excuse[1]
+                if unread(order, history, change, now):
+                    named[UNREAD] += 1
+                    now = "n"
+                expected.append(now)
         assert found.replace(" ", "") == "".join(expected), (order, history)
     return named
 
@@ -101,22 +113,31 @@ def test_the_frozen_tables_cover_the_grid() -> None:
 async def test_a_received_symbol_is_reconciled_like_a_whole_list(
     tmp_path: Path,
 ) -> None:
-    """1,344칸. 다른 칸은 대가뿐이고 모두 많게 세는 쪽이다."""
+    """1,344칸. 다른 칸은 대가와, 마지막 이력으로 새로 쉬는 것뿐이다(#4000)."""
     assert await _differences(tmp_path, NO_KEYS) == {
         RESTS: 120,
         PAST_SELL: 6,
         NEXT_DAY: 12,
+        UNREAD: 180,
     }
 
 
 async def test_with_whole_holdings_only_the_past_buys_go_back(tmp_path: Path) -> None:
-    """보유가 온전한 대사는 지난 날의 매수에서만 #3933의 뒤와 다르고 그 앞과 같다."""
-    assert await _differences(tmp_path, WHOLE) == {PAST_SELL: 6, NEXT_DAY: 12}
-    changed = {
-        key
-        for key, after in VERDICTS_AFTER.items()
-        if after != await rows(tmp_path, *key, WHOLE)
+    """보유가 온전한 대사는 마지막 이력으로 새로 쉬는 것을 빼면 지난 날의 매수에서만
+    #3933의 뒤와 다르고 그 앞과 같다."""
+    assert await _differences(tmp_path, WHOLE) == {
+        PAST_SELL: 6,
+        NEXT_DAY: 12,
+        UNREAD: 280,
     }
+    changed = set()
+    for (order, history), after in VERDICTS_AFTER.items():
+        now = await rows(tmp_path, order, history, WHOLE)
+        for old, new in zip(after.split(), now.split(), strict=True):
+            for change, was, letter in zip(CHANGES, old, new, strict=True):
+                rests = unread(order, history, change, was) and letter == "n"
+                if was != letter and not rests:
+                    changed.add((order, history))
     assert changed == {
         ("buy", "cut_day"),
         *(("buy_past", history) for history in (*CUT_SEEN, "cut_day")),
@@ -187,31 +208,34 @@ LATE_SELL = "이력이 하루 넘게 끊겼던 날을 읽은 뒤에 든 매도"
 LATE_BUY = "이력이 하루 넘게 끊겼던 날을 읽은 뒤에 든 매수"
 RESTED = {
     (own, path): " ".join([f"{read if path == 'seen' else HELD:g}:{read:g}"] * 5)
-    for own, read in (("sell_old", HELD - FILLED), ("buy_old", HELD + FILLED))
+    for own in OWN
+    for read in [HELD - FILLED if own.startswith("sell") else HELD + FILLED]
     for path in PATHS
-    if path != "between"
+    if path != "between" and (path != "never" or own.endswith("_old"))
 }
-"""이력이 하루 넘게 끊겨 못 읽은 채 감시의 창을 지난 주문(#4000). 고치던 대사가 쉰다.
-체결은 한 번만 들고, 밖의 거래는 다음 대사에 든다."""
+"""이력이 하루 넘게 끊겨 못 읽은 채 감시의 창을 지난 주문과, 마지막으로 물은 이력을 다
+반영하지 못한 때(#4000). 고치던 대사가 쉰다. 체결은 한 번만 들고, 밖의 거래는 다음
+대사에 든다."""
 
 
 @pytest.mark.parametrize("own", OWN)
 async def test_a_fill_that_comes_after_the_reconcile(tmp_path: Path, own: str) -> None:
     """받은 행의 대사 뒤에 자기 체결이 들어도 #3933의 앞보다도 실제보다도 적지 않다.
 
-    못 읽은 날의 주문이 있으면 고치지 않아 체결이 한 번만 든다(``RESTED``). 그 밖에
-    이력이 온전하지 않으면 매도가 남은 종목은 줄이지 않는다. 온전한 이력의 뒤(폴의
-    사이)는 온전한 대사와 같다. 어느 칸이든 다음 대사가 실제 수량으로 맞춘다.
+    이력을 다 반영하지 못했으면 고치지 않아 체결이 한 번만 든다(``RESTED``). 이력을
+    물은 적이 없으면 매도가 남은 종목은 줄이지 않는다. 온전한 이력의 뒤(폴의 사이)는
+    온전한 대사와 같다. 어느 칸이든 다음 대사가 실제 수량으로 맞춘다.
     """
     selling = own.startswith("sell")
-    under, worse, over = dict.fromkeys(PATHS, 0), 0, 0
+    under, worse, over, kept = dict.fromkeys(PATHS, 0), 0, 0, False
     for path in PATHS:
         found = await row(tmp_path, own, path, NO_KEYS)
         before = _numbers(FILLS_BEFORE[own, path])
         after = _numbers(FILLS_AFTER[own, path])
         numbers = [(s.first, s.filled) for s in found]
         if (own, path) in RESTED:
-            assert numbers == _numbers(RESTED[own, path]) != after
+            assert numbers == _numbers(RESTED[own, path])
+            kept |= numbers != after
             untouched = HELD + (-FILLED if selling else FILLED)
             assert all(cell_.filled == untouched for cell_ in found)
             assert all(cell_.last == cell_.actual for cell_ in found)
@@ -238,7 +262,7 @@ async def test_a_fill_that_comes_after_the_reconcile(tmp_path: Path, own: str) -
                 assert cell_.first >= started
     late = {"between": 4} if own == "sell_old" else {}
     assert +Counter(under) == late, LATE_SELL
-    assert worse == 0
+    assert worse == 0 and kept
     assert (over > 0) is (own == "buy_old"), LATE_BUY
 
 
@@ -246,11 +270,10 @@ async def test_a_fill_that_comes_after_the_reconcile(tmp_path: Path, own: str) -
 async def test_whole_holdings_with_a_cut_history_keep_the_known_limit(
     tmp_path: Path, own: str
 ) -> None:
-    """보유가 온전하면 이중 가산의 창은 전과 같다. 지난 날의 매수만 그 앞과 같아진다."""
+    """보유가 온전하면 이중 가산의 창은 온전한 이력의 뒤와 물은 적이 없는 때뿐이다."""
     for path in PATHS:
         found = await row(tmp_path, own, path, WHOLE)
-        table = FILLS_BEFORE if (own, path) == ("buy_past", "cut") else FILLS_AFTER
-        line = RESTED.get((own, path)) or table[own, path]
+        line = RESTED.get((own, path)) or FILLS_AFTER[own, path]
         assert [(s.first, s.filled) for s in found] == _numbers(line)
         assert all(s.last == settled(s) for s in found)
 

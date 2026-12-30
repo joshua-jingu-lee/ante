@@ -1691,7 +1691,7 @@ def _label_reconciler(eventbus, *, held, open_qty=0.0, **extra):
     trades.get_positions.return_value = [position]
     trades.get_all_positions.return_value = [position]
     trades.correct_position.return_value = {"symbol": "005930"}
-    tracker = AsyncMock()
+    tracker = AsyncMock(rejudged=MagicMock())
     tracker.fill_doubt.return_value = None
     tracker.get_open_orders_for.return_value = [
         SimpleNamespace(ordered_qty=open_qty, recorded_filled_qty=0.0)

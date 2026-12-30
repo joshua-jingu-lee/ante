@@ -329,14 +329,25 @@ class FillDoubt(StrEnum):
     NAMELESS = "주문번호 없는 체결이 있어 보정하지 않음"
     UNSEEN = "기동 뒤 체결 내역을 다 읽지 못해 보정하지 않음"
     UNANSWERED = "보내는 중이거나 접수 여부를 모르는 주문이 있어 보정하지 않음"
-    UNREAD = "체결 내역을 기한 안에 다 읽지 못함"
+    UNREAD = "마지막 체결 내역을 다 반영하지 못해 보정하지 않음"
+    RESTED = "대사가 미룬 종목이 있음"
+
+
+@dataclass(frozen=True, eq=False, slots=True)
+class Rested:
+    """대사가 맞추지 않고 미룬 종목. ``bot_id`` 는 그 대사가 맞추던 봇이다."""
+
+    bot_id: str
+    symbol: str
+    reason: str
+    order_ids: frozenset[str]
 
 
 class Doubt(NamedTuple):
     """까닭 하나와 그 주문, 보류, 대사가 쉴 종목. 주문이 없으면 주인을 모른다."""
 
     kind: FillDoubt
-    record: OrderTrackerRecord | Submission | None = None
+    record: OrderTrackerRecord | Submission | Rested | None = None
     unfit: UnfitFill | None = None
     symbols: Collection[str] = ()
 
@@ -378,6 +389,8 @@ class OrderTracker:
         self._history_since: dict[str, str] = {}
         self._history_whole: set[str] = set()
         self._history_seen: set[str] = set()
+        self._unread: set[str] = set()
+        self._rested: dict[str, dict[str, Rested]] = {}
         self._read_at: dict[str, tuple[float, float]] = {}
         self._nameless: dict[str, dict[str, frozenset[str]]] = {}
         self._list_cut: set[str] = set()
@@ -1193,6 +1206,7 @@ class OrderTracker:
         """``since`` 부터의 이력을 묻는다. 모두 반영할 때까지 온전하지 않은 것이다."""
         self._history_since[account_id] = since
         self._history_whole.discard(account_id)
+        self._unread.add(account_id)
 
     def history_applied(self, account_id: str, apart: Collection[str] = ()) -> None:
         """끝까지 온 이력의 체결을 모두 반영했다(물을 주문이 없는 폴도 같다).
@@ -1201,11 +1215,16 @@ class OrderTracker:
         """
         self._history_whole.add(account_id)
         self._history_seen.add(account_id)
+        self.others_applied(account_id)
         seen = self._nameless.get(account_id, {})
         self._nameless[account_id] = {
             day: frozenset().union(*(s for since, s in seen.items() if since <= day))
             for day in apart
         }
+
+    def others_applied(self, account_id: str) -> None:
+        """번호 없는 체결만 빼고 반영했다. 그 종목은 ``NAMELESS`` 가 쉬게 한다."""
+        self._unread.discard(account_id)
 
     def list_cut(self, account_id: str, error: IncompleteListError | None) -> None:
         """폴이 끊긴 목록을 받아 만료가 쉰다. 연속 키가 깨진 응답은 세지 않는다."""
@@ -1248,20 +1267,59 @@ class OrderTracker:
 
     def known_doubt(self, account_id: str, symbol: str) -> FillDoubt | None:
         """``fill_doubt`` 의 까닭 가운데 메모리만 읽고 기다림 없이 답하는 것."""
-        for doubt in self.doubts(account_id, Stage):
-            named = {sent_symbol(name.strip()).upper() for name in doubt.symbols}
-            if named & {"", sent_symbol(symbol.strip()).upper()}:
-                return doubt.kind
-        return None
+        return next((d.kind for d in self._doubts_on(account_id, symbol)), None)
+
+    def _doubts_on(self, account_id: str, symbol: str) -> list[Doubt]:
+        """그 종목을 대사가 쉬게 하는 까닭 가운데 메모리에 있는 것 모두."""
+        asked = {"", sent_symbol(symbol.strip()).upper()}
+        return [
+            doubt
+            for doubt in self.doubts(account_id, Stage)
+            if asked & {sent_symbol(name.strip()).upper() for name in doubt.symbols}
+        ]
 
     async def fill_doubt(self, account_id: str, symbol: str) -> FillDoubt | None:
         """그 계좌의 그 종목의 체결을 다 반영했다고 말할 수 없는 까닭(trade/03-07)."""
         if (known := self.known_doubt(account_id, symbol)) is not None:
             return known
         asked = self._history_since.keys() - self._history_seen
-        if account_id in asked and await self._may_fill(account_id, symbol):
-            return FillDoubt.UNSEEN
-        return None
+        if account_id not in asked | self._unread:
+            return None
+        try:
+            if not await self._may_fill(account_id, symbol):
+                return None
+        except Exception:
+            logger.exception("추적기를 읽지 못해 대사가 쉼: %s %s", account_id, symbol)
+        return FillDoubt.UNSEEN if account_id in asked else FillDoubt.UNREAD
+
+    def rest(self, account_id: str, bot_id: str, symbol: str, reason: str) -> None:
+        """대사가 그 종목을 미뤘다. 다시 판정할 때까지 매수의 관문이 열리지 않는다."""
+        found = [d.record for d in self._doubts_on(account_id, symbol)]
+        orders = frozenset(
+            r.order_id for r in found if r is not None and not isinstance(r, Rested)
+        )
+        marks = self._rested.setdefault(account_id, {})
+        marks[symbol] = Rested(bot_id, symbol, reason, orders)
+
+    def rests(self, account_id: str) -> list[Rested]:
+        """그 계좌의 대사가 미룬 종목."""
+        return [*self._rested.get(account_id, {}).values()]
+
+    def rejudged(
+        self, account_id: str, began: Collection[Rested], stay: set[str]
+    ) -> None:
+        """대사의 한 회가 끝났다. ``stay`` 의 종목과 보유를 물은 뒤에 선 것은 남긴다."""
+        marks = self._rested.get(account_id, {})
+        for mark in began:
+            if marks.get(mark.symbol) is mark and sent_symbol(mark.symbol) not in stay:
+                del marks[mark.symbol]
+
+    def only_rested(self, account_id: str) -> float | None:
+        """까닭이 모두 끝나 미룬 종목만 남았으면 마지막 읽은 폴의 시작. 아니면 없다."""
+        kinds = {doubt.kind for doubt in self.doubts(account_id, Stage)}
+        if account_id in self._unread or kinds != {FillDoubt.RESTED}:
+            return None
+        return self._read_at.get(account_id, (None,))[0]
 
     def doubts(
         self, account_id: str, stages: Collection[Stage] = (Stage.UNKNOWN,)
@@ -1286,7 +1344,7 @@ class OrderTracker:
             found.append(Doubt(FillDoubt.UNANSWERED, order, symbols=(order.symbol,)))
         if read is not None and clock.overdue(*read):
             found.append(Doubt(FillDoubt.UNREAD))
-        return found
+        return found + [Doubt(FillDoubt.RESTED, r) for r in self.rests(account_id)]
 
     async def orders_by_number(
         self, account_id: str, number: str
