@@ -970,7 +970,7 @@ class KISBaseAdapter(BrokerAdapter):
                         error_code=ORDER_OUTCOME_UNKNOWN,
                     ) from e
                 more = self._retry_handler.should_retry(attempt, max_retries)
-                if not more or (passed and call.in_doubt):
+                if not more or (passed and not once):
                     break
                 await self._retry_handler.wait_and_log(attempt, max_retries, tr_id, e)
 
