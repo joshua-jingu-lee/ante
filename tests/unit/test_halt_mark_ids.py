@@ -34,6 +34,7 @@ from tests.unit._leftover_rig import relisted, restored, retries, rounds
 from tests.unit._stop_limit_rig import (
     ACCOUNT,
     BOT,
+    NO,
     Desk,
     Hands,
     desk,
@@ -193,6 +194,42 @@ async def test_an_unlisted_bot_reads_the_ids_from_its_row(hands: Hands) -> None:
     await adopt(again, order_id, number)
     await rounds(again, hands, 2)
     assert await again.status(order_id) == "cancelled"
+
+
+@pytest.mark.parametrize("again", [False, True], ids=["running", "after-a-restart"])
+@pytest.mark.parametrize("unknown", [2, 3])
+@pytest.mark.parametrize("in_flight", [False, True])
+async def test_every_unknown_order_of_a_stop_is_owed(
+    hands: Hands, unknown: int, in_flight: bool, again: bool
+) -> None:
+    """모르던 주문이 여럿이고 보내는 중인 것이 섞여도 모두 표지에 든다."""
+    desk = await hands.boot()
+    [left] = await desk.give(_sell())
+    exchange: Any = desk.exchange
+    accept, exchange._cancel = exchange._cancel, lambda _: NO
+    numbers: dict[str, str] = {}
+    for _ in range(unknown):
+        with parking(desk, Parked(ENDED, UNKNOWN)):
+            sending, order_id = await ask(desk)
+            await within(sending)
+        numbers[order_id] = last_number(desk)
+    if in_flight:
+        order_id = await submitted(desk, SENDING, UNKNOWN)
+        numbers[order_id] = last_number(desk)
+    else:
+        await desk.stop()
+    assert len(set(numbers.values())) == unknown + in_flight
+    assert mark(desk).sent == numbers.keys()
+    assert mark(desk).orders == {left, *numbers}
+    if again:
+        desk = await relisted(hands)
+        assert mark(desk).sent == numbers.keys()
+    for order_id, number in numbers.items():
+        await adopt(desk, order_id, number)
+    exchange._cancel = accept
+    await rounds(desk, hands, 2)
+    ended = [await desk.status(order_id) for order_id in (left, *numbers)]
+    assert ended == ["cancelled"] * (1 + len(numbers))
 
 
 async def test_an_ended_order_and_another_bots_order_are_not_written(
