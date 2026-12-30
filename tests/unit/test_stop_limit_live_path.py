@@ -20,7 +20,7 @@ from ante.eventbus.events import (
 )
 from ante.trade.models import TradeStatus
 from tests.unit._async_test_utils import until
-from tests.unit._kis_wire import refused
+from tests.unit._kis_wire import refused, trip
 from tests.unit._stop_limit_rig import (
     ACCOUNT,
     BLOCKED,
@@ -185,9 +185,7 @@ async def _disconnected(desk: Desk) -> None:
 
 
 async def _breaker_open(desk: Desk) -> None:
-    breaker = desk.broker.circuit_breaker
-    for _ in range(breaker._failure_threshold):
-        breaker.record_failure()
+    trip(desk.broker.circuit_breaker)
 
 
 async def _suspended(desk: Desk) -> None:

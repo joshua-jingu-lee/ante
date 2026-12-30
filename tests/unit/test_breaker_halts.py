@@ -1,8 +1,9 @@
 """유형이 섞인 취소를 거둘 때 취소가 빠지거나 늦지 않는다 (#3951, 스펙 bot/03).
 
 ``fixtures/halt_lanes_before.json`` 은 고치기 전의 소스로 잰 때다. 전에는 나갔는데
-이제 막히는 취소는 차단기가 열려 있는 동안의 것뿐이다. 정지와 삭제와 계좌의 정지의
-것은 남은 주문의 회차가 거두고, 전략의 것은 전략이 통보를 받고 정한다.
+이제 막히는 취소는 차단기가 열려 있고 주문의 길이 방금 실패한 동안의 것뿐이다(#4010).
+정지와 삭제와 계좌의 정지의 것은 남은 주문의 회차가 거두고, 전략의 것은 전략이 통보를
+받고 정한다.
 """
 
 from __future__ import annotations
@@ -46,36 +47,24 @@ RECOVERY = 60.0
 THREE, ONE, MANY = "three", "one", "many"
 "주문 셋의 격자와, 봇 하나와 여럿의 나머지. 나누는 것은 한 테스트의 시간 때문이다."
 BLOCKED = {
-    ("stop", ONE): (10, 6),
+    ("stop", ONE): (2, 2),
     ("delete", ONE): (2, 2),
-    ("account", ONE): (10, 10),
-    (STRATEGY, ONE): (10, 0),
-    ("stop", THREE): (13, 11),
-    ("delete", THREE): (12, 12),
-    ("account", THREE): (13, 13),
-    ("kill", THREE): (13, 13),
-    (STRATEGY, THREE): (13, 0),
-    ("stop", MANY): (6, 4),
+    ("account", ONE): (2, 2),
+    (STRATEGY, ONE): (2, 0),
+    ("stop", THREE): (1, 1),
+    ("delete", THREE): (1, 1),
+    ("account", THREE): (1, 1),
+    ("kill", THREE): (1, 1),
+    (STRATEGY, THREE): (1, 0),
+    ("stop", MANY): (0, 0),
     ("delete", MANY): (0, 0),
-    ("account", MANY): (8, 8),
-    (STRATEGY, MANY): (6, 0),
+    ("account", MANY): (0, 0),
+    (STRATEGY, MANY): (0, 0),
 }
-"새로 막힌 취소와, 그 때문에 전보다 60초 넘게 늦게 거둔 주문의 수. 늘면 붉다."
-STRATEGY_BLOCKED = {
-    "0.0 | S0:silent S0:silent L0:ok",
-    "40.0 | L0:cut S0:silent L0:ok",
-    "40.0 | L0:ok S0:silent L0:ok",
-    "40.0 | L0:refused S0:silent L0:ok",
-    "40.0 | S0:ok S0:silent L0:ok",
-    "40.0 | S0:silent L0:ok L0:cut",
-    "40.0 | S0:silent L0:ok L0:ok",
-    "40.0 | S0:silent L0:ok L0:refused",
-    "40.0 | S0:silent L0:ok S0:ok",
-    "40.0 | S0:silent L0:ok S0:silent",
-    "40.0 | S0:silent S0:silent L0:ok",
-    "40.0 | S0:silent S0:ok L0:ok",
-}
-"봇 하나에 주문 셋인 격자에서 전략의 새로 막힌 취소가 있는 칸. 취소로는 열셋이다."
+"""새로 막힌 취소와, 그 때문에 전보다 60초 넘게 늦게 거둔 주문의 수. 늘면 붉다. 모두
+같은 줄의 앞의 취소가 방금 끊긴 뒤의 것이다. 조회의 실패만으로는 막지 않는다(#4010)."""
+STRATEGY_BLOCKED = {"40.0 | L0:cut S0:silent L0:ok"}
+"봇 하나에 주문 셋인 격자에서 전략의 새로 막힌 취소가 있는 칸."
 LATE = pytest.mark.deadline_fact("step", "기한을 넘긴 취소의 단계가 뒤에서 이어진다")
 CUT_OFF = pytest.mark.deadline_fact("cap", "종료의 상한이 정지의 취소를 끊는다")
 
@@ -248,6 +237,7 @@ async def test_the_bound_is_two_rounds_and_a_silent_order_makes_them_longer(
             breaker=40.0,
             back=float("inf"),
             horizon=900.0,
+            by_orders=True,
         )
         assert seen.first[-1] is None
         done = seen.done[-1]
@@ -285,13 +275,14 @@ async def test_a_cancel_sent_early_may_wait_for_the_next_round(
 async def test_a_strategy_can_send_a_blocked_cancel_again(
     tmp_path: Path, breaker: float | str
 ) -> None:
-    """막힌 취소는 스스로 다시 나가지 않고, 회복된 뒤 전략이 다시 내면 나간다."""
+    """주문의 실패로 막힌 취소는 스스로 다시 나가지 않고, 회복된 뒤 다시 내면 나간다."""
     seen = await halted(
         tmp_path / "ledger.db",
         STRATEGY,
         [("L", OK, 0)],
         breaker=breaker,
         again_at=130.0,
+        by_orders=breaker != HALF,
     )
     if breaker == HALF:
         assert (seen.done, seen.told) == ([0.0], [[]])
@@ -313,7 +304,13 @@ async def test_a_blocked_cancel_is_counted_in_the_notice(
     failed: int,
 ) -> None:
     """차단기가 막은 취소도 결과의 알림의 실패에 든다."""
-    seen = await halted(tmp_path / "ledger.db", how, orders, breaker=breaker)
+    seen = await halted(
+        tmp_path / "ledger.db",
+        how,
+        orders,
+        breaker=breaker,
+        by_orders=breaker is not CLOSED,
+    )
     assert (seen.first[-1], seen.failed) == (None, failed)
 
 

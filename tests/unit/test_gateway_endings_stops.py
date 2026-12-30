@@ -28,6 +28,7 @@ from ante.notification.base import NotificationAdapter, NotificationLevel
 from ante.notification.service import NotificationService
 from tests.unit._async_test_utils import until
 from tests.unit._bot_supervisor_fakes import Sleep, stop_all_waiting, wait_closing
+from tests.unit._kis_wire import trip
 from tests.unit._stop_limit_rig import (
     ACCOUNT,
     BOT,
@@ -137,9 +138,7 @@ async def _disconnected(desk: Desk) -> None:
 
 
 async def _breaker_open(desk: Desk) -> None:
-    breaker = desk.broker.circuit_breaker
-    for _ in range(breaker._failure_threshold):
-        breaker.record_failure()
+    trip(desk.broker.circuit_breaker)
 
 
 CAUSES = [_disconnected, _breaker_open]

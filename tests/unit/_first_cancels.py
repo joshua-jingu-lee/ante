@@ -22,6 +22,7 @@ from ante.eventbus.events import (
     OrderCancelledEvent,
 )
 from tests.unit._async_test_utils import until
+from tests.unit._kis_wire import trip
 from tests.unit._stop_limit_rig import (
     ACCOUNT,
     BOT,
@@ -128,9 +129,7 @@ def script(desk: Desk, answer: str) -> None:
     elif answer == "silent":
         exchange.cancels = [TimeoutError] * 16
     elif answer == "breaker":
-        breaker = desk.broker.circuit_breaker
-        while breaker.state != "open":
-            breaker.record_failure()
+        trip(desk.broker.circuit_breaker)
 
 
 class Tape:

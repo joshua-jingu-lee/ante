@@ -398,7 +398,7 @@ class KISOverseasAdapter(KISBaseAdapter):
 
     async def _send_order(self, order: OverseasOrder, data: dict[str, str]) -> str:
         """주문의 표의 행 하나를 보낸다. 읽지 못한 주문번호는 접수 여부 미상이다."""
-        call = _StopLimitCall()
+        call = _StopLimitCall(past_queries=order is SELL)
         with _unsent_as_refused(call, self._timeout_auth):
             body = await self._request(
                 "POST",
