@@ -21,6 +21,8 @@ from tests.unit import test_kis_overseas_end as ends
 from tests.unit.kis_overseas_orders import Orders, pages_of
 
 DAY = "20261228"
+ONE_DATE, TWO_DATES = "2026-12-28T14:40:00+00:00", "2026-12-28T15:10:00+00:00"
+"현지에서는 둘 다 12월 28일의 아침이다. 한국에서는 앞이 28일이고 뒤가 29일이다."
 ORDER = OrderTrackerRecord(
     order_id="o",
     account_id="a",
@@ -34,7 +36,7 @@ ORDER = OrderTrackerRecord(
     recorded_filled_qty=4.0,
     avg_fill_price=1.0,
     status="partially_filled",
-    submitted_at=None,
+    submitted_at=ONE_DATE,
     submitted_date=DAY,
 )
 AXES: dict[str, tuple[Any, ...]] = {
@@ -92,15 +94,75 @@ TRACKED = {
     "수량이 다름": {"ordered_qty": 11.0},
     "번호를 모름": {"number_unknown": True},
     "번호가 다름": {"broker_order_id": "0000000077"},
+    "제출의 날이 갈림": {"submitted_at": TWO_DATES},
+    "제출의 때를 모름": {"submitted_at": None},
 }
+
+
+def _ended(order: OrderTrackerRecord, rows: list[dict[str, Any]]) -> bool:
+    """취소로 끝났다고 하는지. 제출의 때를 읽지 못한 예외는 확인하지 못함이다."""
+    try:
+        return doubt(order, rows) == ""
+    except ValueError:
+        return False
+
+
+async def _answer(rows: list[Any]) -> list[dict[str, Any]]:
+    try:
+        return await Orders(pages_of(rows)).adapter.cancel_ends(DAY) or []
+    except IncompleteListError:
+        return []
+
+
+OURS = {
+    "열림": {"left": 10, "filled": 0},
+    "일부 체결": {"left": 6, "filled": 4},
+    "전량 체결": {"left": 0, "filled": 10},
+    "취소됨": {"left": 0, "filled": 0},
+}
+
+
+@pytest.mark.parametrize("name", OURS)
+async def test_an_order_whose_two_dates_part_is_not_confirmed(
+    raw: None, name: str
+) -> None:
+    """제출의 때가 현지의 날짜와 한국의 날짜에서 다른 주문은 확인하지 않는다.
+
+    답의 날짜가 어느 쪽의 것이든, 같은 번호의 다른 주문이 있든 없든 같다.
+    """
+    split = replace(ORDER, submitted_at=TWO_DATES)
+    for day, other in itertools.product((DAY, "20261229"), (True, False)):
+        ours: Any = ends.row(ends.ORDER, ord_dt=day, **OURS[name])
+        rows = [ours, ends.cancel(ord_dt=DAY), ends.cancel(ord_dt=day)]
+        if other:
+            rows.append(ends.row(ends.ORDER, ord_dt=DAY))
+        for filled in (0.0, 4.0, 10.0):
+            assert not _ended(
+                replace(split, recorded_filled_qty=filled), await _answer(rows)
+            )
+
+
+@pytest.mark.parametrize("name", [n for n in OURS if n != "취소됨"])
+async def test_an_order_with_one_date_is_not_mixed_with_another_of_its_number(
+    raw: None, name: str
+) -> None:
+    """같은 날짜에 같은 번호의 행이 둘이면, 하나가 취소됐어도 취소로 끝나지 않는다."""
+    ours: Any = ends.row(ends.ORDER, ord_dt=DAY, **OURS[name])
+    other: Any = ends.row(ends.ORDER, ord_dt=DAY)
+    for pair in ([ours, other], [other, ours]):
+        found = await _answer([*pair, ends.cancel(ord_dt=DAY)])
+        for filled in (0.0, 4.0, 10.0):
+            assert not _ended(replace(ORDER, recorded_filled_qty=filled), found)
+    alone = await _answer([other, ends.cancel(ord_dt=DAY)])
+    assert _ended(replace(ORDER, recorded_filled_qty=0.0), alone)
 
 
 async def test_the_real_answers_end_only_the_named_cells(raw: None) -> None:
     """원주문의 칸을 하나씩 바꾼 것과 다른 행의 모든 꼴과 추적의 꼴의 곱.
 
-    한국의 날짜로 적힌 답은 제출일과 달라 취소가 아니다. 같은 번호의 전날의 행과 그
-    취소가 제출일의 것인 칸만 취소다. 일부 체결된 채 끝난 행이 둘이면 어댑터가 맞지 않는
-    주문으로 보고 목록 전체를 오류로 올린다.
+    답의 날짜가 한 날 뒤인 것은 한국의 날짜로 적힌 답이고, 제출의 때가 두 날짜에서 갈린
+    주문이다. 그런 주문은 하나도 취소가 아니다. 일부 체결된 채 끝난 행이 둘이면 어댑터가
+    맞지 않는 주문으로 보고 목록 전체를 오류로 올린다.
     """
     wrong, tally = [], Counter[bool]()
     variants = [(axis, name) for axis, given in FIRST_SIX.items() for name in given]
@@ -135,15 +197,13 @@ async def test_the_real_answers_end_only_the_named_cells(raw: None) -> None:
                     and (name, twin) != ("일부", "같은 행이 둘")
                 )
                 filled = float(cells["filled"])
-                right |= (basis, again, sent, filled) == (
-                    "한국",
-                    "전날에",
-                    "전날",
-                    0.0,
-                ) and changed in ends.ENDED["정정의 행"]
                 for tracked, given in TRACKED.items():
-                    now = replace(ORDER, recorded_filled_qty=filled)
-                    ended = doubt(replace(now, **given), found) == ""
+                    now = replace(
+                        ORDER,
+                        recorded_filled_qty=filled,
+                        submitted_at=ONE_DATE if basis == "현지" else TWO_DATES,
+                    )
+                    ended = _ended(replace(now, **given), found)
                     tally[ended] += 1
                     if ended is not (right and tracked == "그대로"):
                         wrong.append((basis, axis, name, sent, changed, twin, again))

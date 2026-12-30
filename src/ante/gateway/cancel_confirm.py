@@ -10,11 +10,13 @@ from collections.abc import Awaitable, Callable, Coroutine, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from contextvars import Context
 from dataclasses import dataclass, field
+from datetime import datetime
 from math import inf
 from typing import TYPE_CHECKING, Any
 
 from ante.core import clock
 from ante.core.fill_report import order_number_key
+from ante.core.time import business_date_kst
 
 if TYPE_CHECKING:
     from ante.trade.order_tracker import OrderTrackerRecord
@@ -53,6 +55,9 @@ class _Line:
 
 def doubt(order: OrderTrackerRecord, rows: list[dict[str, Any]]) -> str | None:
     """취소로 끝났다고 하지 못하는 까닭. 끝났으면 빈 글, 처리 중일 수 있으면 없다."""
+    placed = datetime.fromisoformat(order.submitted_at or "")
+    if business_date_kst(placed) != order.submitted_date:
+        return "제출의 때가 현지의 날짜와 한국의 날짜에서 다르다"
     key = order_number_key(order.broker_order_id), order.submitted_date
     mine = [r for r in rows if (order_number_key(r["order_id"]), r["timestamp"]) == key]
     if order.number_unknown or len(mine) > 1:

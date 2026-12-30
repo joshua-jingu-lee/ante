@@ -205,6 +205,7 @@ def test_only_an_order_that_was_cancelled_is_read_as_cancelled(
             assert (order.order_id, order.order_date) in book.cancelled
 
 
+@settings(max_examples=600)
 @given(markets(overnight=True))
 def test_an_order_that_lives_over_the_night_is_not_read_as_cancelled(
     market: tuple[Book, list[KISOverseasOrderRow]],
