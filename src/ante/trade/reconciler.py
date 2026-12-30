@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from ante.account.service import AccountService
     from ante.eventbus.bus import EventBus
     from ante.instrument.service import InstrumentService
-    from ante.trade.order_tracker import OrderTracker, OrderTrackerRecord
+    from ante.trade.order_tracker import OrderTracker, OrderTrackerRecord, Rested
     from ante.trade.service import TradeService
 
 logger = logging.getLogger(__name__)
@@ -96,6 +96,7 @@ class PositionReconciler:
         skip_external_buy: bool = False,
         dry_run: bool = False,
         received_only: bool = False,
+        began: Collection[Rested] = (),
     ) -> list[dict[str, Any]]:
         """포지션을 대조해 보정. 실제로 적용한 보정만 반환(감지만·dry-run·건너뜀 제외).
 
@@ -103,9 +104,9 @@ class PositionReconciler:
             skip_external_buy: True 면 "외부 매수"(브로커>내부) 분류의 보정·이벤트
                 발행을 **건너뛴다**(경고 로그만). 체결 복구(fill catch-up)가
                 성공하지 못한 계좌에서, 미복구 ante 체결을 "외부 매수" 로
-                오분류하는 것을 막기 위한 barrier 안전장치다.
-                다른 분류(외부 청산·일부 매도)는 영향받지 않는다.
+                오분류하는 것을 막는다. 다른 분류는 영향받지 않는다.
             received_only: 끝까지 오지 않은 보유다. 받은 행에 있는 종목만 견준다.
+            began: 보유를 묻기 앞의 :meth:`rests`. 이 회는 여기 있는 표지만 내린다.
         """
         from ante.account.scoping import require_account_id
         from ante.eventbus.events import (
@@ -115,6 +116,7 @@ class PositionReconciler:
         )
 
         account_id = require_account_id(account_id, context="reconciler.reconcile")
+        tracker = self._order_tracker
 
         internal = await self._trade_service.get_positions(
             bot_id, account_id=account_id
@@ -139,12 +141,14 @@ class PositionReconciler:
         }
 
         corrections: list[dict[str, Any]] = []
-        tracker = self._order_tracker
         known = tracker.known_doubt if tracker is not None else lambda *_: None
+        rest = tracker.rest if tracker is not None else lambda *_: None
+        stay: set[str] = set()
 
-        for symbol in _compared(
+        compared = _compared(
             internal_map, broker_positions, received_only=received_only
-        ):
+        )
+        for symbol in compared:
             i_qty = internal_map.get(symbol, {}).get("quantity", 0.0)
             b_qty = broker_map.get(symbol, {}).get("quantity", 0.0)
             b_avg = broker_map.get(symbol, {}).get("avg_price", 0.0)
@@ -162,6 +166,7 @@ class PositionReconciler:
                     excess=i_qty - b_qty,
                     side="sell",
                 ):
+                    stay.add(sent_symbol(symbol))
                     self._log_self_submitted(bot_id, symbol, i_qty, b_qty)
                     await self._publish_self_submitted(
                         account_id=account_id,
@@ -188,6 +193,7 @@ class PositionReconciler:
                     excess=b_qty - i_qty,
                     side="buy",
                 ):
+                    stay.add(sent_symbol(symbol))
                     self._log_self_submitted(bot_id, symbol, i_qty, b_qty)
                     await self._publish_self_submitted(
                         account_id=account_id,
@@ -216,7 +222,13 @@ class PositionReconciler:
             if doubt is not None:
                 reason, is_external_buy = doubt.value, False
 
-            if is_external_buy and skip_external_buy:
+            delayed = is_external_buy and skip_external_buy
+            if dry_run and reason != REASON_UNATTRIBUTED_HOLDING:
+                stay.add(sent_symbol(symbol))
+            elif doubt is not None or delayed or reason == REASON_SELL_UNCONFIRMED:
+                rest(account_id, bot_id, symbol, reason)
+
+            if delayed:
                 logger.warning(
                     "포지션 불일치 [%s] %s: 내부=%.2f, 브로커=%.2f → %s "
                     "(fill 복구 미성공 — external-buy 분류 연기)",
@@ -302,8 +314,20 @@ class PositionReconciler:
             if correction:
                 corrections.append(correction)
             else:
+                rest(account_id, bot_id, symbol, known(account_id, symbol) or reason)
                 logger.warning("그 사이에 안 까닭으로 보정하지 않음: %s", symbol)
 
+        if tracker is not None:
+            if received_only:
+                seen = {sent_symbol(symbol) for symbol in compared}
+                stay |= {sent_symbol(mark.symbol) for mark in began} - seen
+            for mark in began:
+                same = internal_map.get(mark.symbol, {}).get("quantity") == (
+                    broker_map.get(mark.symbol, {}).get("quantity")
+                )
+                if same and await tracker.fill_doubt(account_id, mark.symbol):
+                    stay.add(sent_symbol(mark.symbol))
+            tracker.rejudged(account_id, began, stay)
         if corrections:
             logger.info(
                 "포지션 보정 완료 [%s]: %d건",
@@ -383,6 +407,7 @@ class PositionReconciler:
         *,
         account_id: str,
         received_only: bool = False,
+        began: Collection[Rested] = (),
     ) -> list[dict[str, Any]]:
         """계좌 단위 불일치 **detect-only** — 탐지 + account-scoped 알림.
 
@@ -399,6 +424,7 @@ class PositionReconciler:
         account_id = require_account_id(
             account_id, context="reconciler.detect_account_level"
         )
+        tracker = self._order_tracker
 
         mismatches = await self.compute_account_diff(
             broker_positions, account_id=account_id, received_only=received_only
@@ -430,6 +456,8 @@ class PositionReconciler:
                 )
             )
 
+        if tracker is not None and not received_only:
+            tracker.rejudged(account_id, began, set())
         if mismatches:
             logger.info(
                 "계좌 단위 대사 완료 [%s]: 불일치 %d건 (detect-only)",
@@ -437,6 +465,16 @@ class PositionReconciler:
                 len(mismatches),
             )
         return mismatches
+
+    def rests(self, account_id: str) -> list[Rested]:
+        """지금 미룬 종목의 표지. 대사를 부르는 쪽이 보유를 묻기 앞에 떠서 넘긴다."""
+        tracker = self._order_tracker
+        return tracker.rests(account_id) if tracker is not None else []
+
+    def only_rested(self, account_id: str) -> float | None:
+        """까닭이 모두 끝나 이 대사가 미룬 종목만 남았으면 마지막 읽은 폴의 시작."""
+        tracker = self._order_tracker
+        return tracker.only_rested(account_id) if tracker is not None else None
 
     def _log_self_submitted(
         self, bot_id: str, symbol: str, i_qty: float, b_qty: float

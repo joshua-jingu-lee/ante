@@ -86,8 +86,10 @@ REASONS = {
     "미귀속 보유": "u",
     "ante 미반영 체결": "s",
     "자기 매도의 체결을 다 확인하지 못해 보정하지 않음": "r",
+    "마지막 체결 내역을 다 반영하지 못해 보정하지 않음": "n",
 }
-"사유의 글자. 고치지 않은 외부 거래는 소문자이고, 계좌 단위의 알림은 ``a`` 다."
+"""사유의 글자. 고치지 않은 외부 거래는 소문자이고, 계좌 단위의 알림은 ``a`` 다.
+``n`` 은 마지막 이력으로 쉰 것이고 critical 알림이 없다(#4000)."""
 
 
 @dataclass
@@ -307,10 +309,10 @@ def _letter(told: list[Any], held: float, actual: float, after: float) -> str:
     letter = REASONS[mismatch.reason]
     fixed = any(isinstance(e, ReconcileEvent) for e in told)
     assert after == (actual if fixed else held)
-    delayed = letter == "s"
-    assert titles == ["포지션 동기화 지연" if delayed else "포지션 불일치"]
-    assert not (fixed and letter in "usr")
-    return letter if fixed or letter in "usr" else letter.lower()
+    titled = {"s": ["포지션 동기화 지연"], "n": []}
+    assert titles == titled.get(letter, ["포지션 불일치"])
+    assert not (fixed and letter in "usrn")
+    return letter if fixed or letter in "usrn" else letter.lower()
 
 
 async def rows(path: Path, order: str, history: str, shape: str) -> str:

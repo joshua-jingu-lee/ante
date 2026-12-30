@@ -425,6 +425,7 @@ class FillReconcileScheduler:
             self._end(held, {})
             day = self._asked_day
         elif nameless:
+            self._tracker.others_applied(self._account_id)
             reason = "그 날의 내역에 번호 없는 체결이 있다"
             self._end(held, dict.fromkeys(past, reason))
         self._unfit.looked(self._tracker.held_fills(self._account_id), day)

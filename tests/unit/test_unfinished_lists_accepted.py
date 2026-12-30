@@ -161,6 +161,8 @@ async def test_5_the_first_reconcile_after_a_boot_puts_off_an_outside_buy(
             return sum(row["quantity"] for row in rows)
 
         assert await held() == LOT
+        exchange.cut = {}
+        await poll_through(desk)
         await scheduler.run_once()
         assert await held() == LOT + 2
     finally:
