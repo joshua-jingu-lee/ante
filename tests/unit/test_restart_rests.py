@@ -22,6 +22,7 @@ from tests.unit._restart_rig import (
     HELD,
     HOLD,
     NAMELESS,
+    ODD,
     PLAIN,
     SETTLED,
     SYMBOL,
@@ -36,6 +37,7 @@ from tests.unit._restart_rig import (
     bot_of,
     down,
     judged,
+    leave,
     make_bot,
     put,
     restart,
@@ -118,7 +120,7 @@ async def test_the_mark_stands_before_any_command_is_heard(
         assert {status for _, status in server.at[heard]["bots"]} == {"stopped"}
 
 
-@pytest.mark.parametrize("holdings", ["down", "hung", "odd"])
+@pytest.mark.parametrize("holdings", ["down", "hung", *ODD])
 async def test_a_boot_that_cannot_read_the_holdings_goes_on_without_the_mark(
     server: Restart, monkeypatch: pytest.MonkeyPatch, holdings: str
 ) -> None:
@@ -139,6 +141,36 @@ async def test_a_boot_that_cannot_read_the_holdings_goes_on_without_the_mark(
     await server.up(body)
     assert server.at["_init_ipc"]["marks"] == set()
     assert server.at["_init_ipc"]["asked"] == {DOUBTED: 1, PLAIN: 0}
+
+
+async def test_a_restart_after_the_reason_ended_forgets_the_mark(
+    server: Restart,
+) -> None:
+    """받아들이는 대가: 까닭이 끝나고 대사가 다시 판정하기 앞에 다시 띄우면 표지가 없다.
+    봇이 도는 첫 대사까지 판정대로다. 까닭이 없던 계좌와 가를 수 없다."""
+    server.shops[DOUBTED] = shop = Shop()
+
+    async def rested(s: Services) -> None:
+        await make_bot(server, s, DOUBTED)
+        await put(s, DOUBTED)
+        await s.bot_manager.start_bot(bot_of(DOUBTED))
+        await leave(s, shop, DOUBTED, UNANSWERED)
+        shop.held = {SYMBOL: 13.0}
+        await s.reconcile_schedulers[DOUBTED].run_once()
+        await settle(s, shop, DOUBTED)
+        assert await judged(s, DOUBTED) == PENDING
+
+    await server.up(rested)
+
+    async def body(s: Services) -> None:
+        await s.bot_manager.start_bot(bot_of(DOUBTED))
+        assert await judged(s, DOUBTED, "buy", 12_000.0) == ""
+        await s.reconcile_schedulers[DOUBTED].run_once()
+        assert "exceed" in await judged(s, DOUBTED, "buy", 12_000.0)
+
+    await server.up(body)
+    assert server.at["_init_ipc"]["marks"] == set()
+    assert server.at["_init_ipc"]["asked"] == {DOUBTED: 0}
 
 
 async def test_a_cut_holding_list_still_rests_what_it_names(server: Restart) -> None:

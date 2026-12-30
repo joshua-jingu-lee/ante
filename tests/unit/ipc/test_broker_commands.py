@@ -15,6 +15,7 @@ import logging
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime, timedelta, timezone, tzinfo
+from itertools import chain, repeat
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 from zoneinfo import ZoneInfo
@@ -89,7 +90,7 @@ class _Harness:
         account.day_zone = MagicMock(return_value=ZoneInfo("Asia/Seoul"))
         self.account = account
         reconciler = MagicMock()
-        reconciler.rests = MagicMock(return_value=MARKS)
+        reconciler.rests = MagicMock(side_effect=chain([MARKS], repeat([])))
         reconciler.reconcile = AsyncMock(return_value=list(ADJUSTMENTS))
         reconciler.compute_account_diff = AsyncMock(return_value=list(MISMATCHES))
         reconciler.detect_account_level = AsyncMock(return_value=list(MISMATCHES))

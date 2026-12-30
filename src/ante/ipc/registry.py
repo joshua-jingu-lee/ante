@@ -1247,7 +1247,7 @@ async def _handle_broker_reconcile(
         unfixed = [
             {"symbol": mark.symbol, "reason": mark.reason}
             for mark in svc.reconciler.rests(account_id)
-            if fix and mark not in began
+            if fix
         ]
         if fix and adjustments:
             await svc.audit_logger.log(

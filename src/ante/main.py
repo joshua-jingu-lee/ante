@@ -1649,7 +1649,7 @@ async def _rest_restored(s: Services) -> None:
         if s.order_tracker.may_rest(account_id):
             try:
                 await asyncio.wait_for(scheduler.run_once(), RESTART_RECONCILE_SECONDS)
-            except Exception:
+            except (TimeoutError, LookupError, TypeError, AttributeError):
                 logger.warning("기동의 대사 미완: %s", account_id, exc_info=True)
 
 

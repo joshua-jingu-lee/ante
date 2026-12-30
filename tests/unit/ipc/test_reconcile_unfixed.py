@@ -114,17 +114,29 @@ async def test_what_was_fixed_beside_it_is_not_told(ready: Bench) -> None:
     assert [row["symbol"] for row in answer["adjustments"]] == [NEW]
 
 
+async def test_a_mark_an_open_order_keeps_is_told_too(ready: Bench) -> None:
+    """까닭이 끝난 뒤 열린 자기 주문으로 설명돼 표지가 남으면, 매수가 막힌 채이므로
+    미룬 때의 사유와 함께 싣는다. 그 주문이 끝난 뒤의 ``--fix`` 에는 없다."""
+    doubt(ready)
+    await ready.reconcile()
+    clear(ready)
+    order_id = await ready.order("buy")
+    told = [{"symbol": SYMBOL, "reason": FillDoubt.NAMELESS.value}]
+    answer = (await manual(ready, fix=True))["result"]
+    assert (answer["unfixed"], answer["corrections"]) == (told, 0)
+    await ready.desk.tracker.mark_terminal(order_id, "cancelled")
+    answer = (await manual(ready, fix=True))["result"]
+    assert ("unfixed" in answer, answer["corrections"]) == (False, 1)
+
+
 @pytest.mark.parametrize(
-    "how", ["까닭 없음", "보기만 함", "봇이 둘", "앞의 표지와 열린 주문"]
+    "how", ["까닭 없음", "보기만 함", "봇이 둘", "표지 없이 열린 주문"]
 )
 async def test_the_key_is_absent_when_nothing_rested_for_a_reason(
     ready: Bench, how: str
 ) -> None:
-    """앞서 선 표지가 남아도, 이번에 쉰 까닭이 열린 자기 주문이면 싣지 않는다."""
-    if how == "앞의 표지와 열린 주문":
-        doubt(ready)
-        await ready.reconcile()
-        clear(ready)
+    """표지가 서지 않은 종목은 고치지 않았어도 싣지 않는다. 불일치로 남는다."""
+    if how == "표지 없이 열린 주문":
         await ready.order("buy")
     elif how != "까닭 없음":
         doubt(ready)
@@ -155,7 +167,7 @@ async def test_a_look_does_not_carry_the_marks_of_a_round_beside_it() -> None:
 
 def _shown(*marks: Rested, options: tuple[str, ...] = ()) -> str:
     harness = _Harness()
-    harness.reconciler.rests = MagicMock(side_effect=[MARKS, [*MARKS, *marks]])
+    harness.reconciler.rests = MagicMock(side_effect=[MARKS, [*marks]])
     argv = [*options, "broker", "reconcile", "--account", SHOWN, "--fix"]
     return _run_cli(harness, argv)[1]
 
