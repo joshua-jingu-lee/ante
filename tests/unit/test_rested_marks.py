@@ -523,6 +523,25 @@ async def test_the_reconcile_does_not_read_its_own_mark(
     assert await tracker.fill_doubt(ACCOUNT, name) is None
 
 
+async def test_an_account_may_rest_whenever_a_symbol_of_it_would(
+    ready: Bench,
+) -> None:
+    """다시 띄운 뒤의 대사를 돌릴지는 대사가 쉬는 까닭보다 좁지 않다. 번호 없는 체결만
+    있던 첫 이력의 그 날을 따로 본 뒤에는 까닭의 목록이 비어도 그 종목이 쉰다."""
+    tracker = ready.desk.tracker
+    assert not tracker.may_rest(ACCOUNT)
+    await ready.order("sell", "failed")
+    tracker._history_seen.clear()
+    tracker.asking_history(ACCOUNT, DAY_)
+    assert tracker.may_rest(ACCOUNT)
+    doubt(ready)
+    tracker.others_applied(ACCOUNT)
+    clear(ready)
+    assert tracker.doubts(ACCOUNT) == []
+    assert await tracker.fill_doubt(ACCOUNT, SYMBOL) is FillDoubt.UNSEEN
+    assert tracker.may_rest(ACCOUNT)
+
+
 # ── 겹친 대사 ──
 
 
