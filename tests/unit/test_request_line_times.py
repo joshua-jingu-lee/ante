@@ -239,6 +239,25 @@ async def test_an_order_waits_only_for_the_slot_of_a_read_already_gone(
     assert seen == [(False, 0.1), (True, 1.1), (False, 2.1)]
 
 
+@pytest.mark.parametrize(("ahead", "reads"), [(0, 1), (9, 1), (10, 2), (19, 2)])
+async def test_the_reads_before_an_order_grow_with_every_ten_orders_ahead(
+    sleeps: Sleeps, ahead: int, reads: int
+) -> None:
+    """이미 열 번 내준 조회 하나와, 앞에 선 주문 열마다 하나가 더 나간다."""
+    limiter = RateLimiter(RateLimitConfig(max_requests=1, window_seconds=1.0))
+    seen = await _taken(
+        sleeps,
+        (0.25, True, limiter.acquire()),
+        *[(0.5, False, limiter.acquire()) for _ in range(3)],
+        *[(0.75, True, limiter.acquire()) for _ in range(10 + ahead)],
+        # 앞의 열이 나가 맨 앞의 조회가 열 번 내준 뒤에 온다
+        (10.5, True, limiter.acquire()),
+    )
+    last = max(number for number, (order, _) in enumerate(seen) if order)
+    between = [order for order, at in seen[:last] if at > 10.5]
+    assert (between.count(True), between.count(False)) == (ahead, reads)
+
+
 async def test_an_order_that_comes_while_a_read_renews_the_token_goes_first(
     sleeps: Sleeps,
 ) -> None:
