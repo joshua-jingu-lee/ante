@@ -15,6 +15,7 @@ import pytest
 from ante.bot.providers.live import LivePortfolioView
 from ante.core import clock
 from ante.core.fill_report import UnfitFill
+from ante.trade.reconciler import REASON_UNATTRIBUTED_HOLDING
 from tests.unit._fill_verdicts import BOT_APART, LOSS, judged, use
 from tests.unit._stop_limit_rig import ACCOUNT, BOT, SYMBOL, Hands, signal
 from tests.unit._unanswered_readers import _row, _written, opened
@@ -93,6 +94,34 @@ async def test_a_sell_of_the_whole_book_misses_the_real_holding(
     accepted = await _sell_all(at)
     assert accepted is not (unknown and side == "sell")
     assert (_held(at) > 0) is unknown
+
+
+@pytest.mark.parametrize("unknown", [False, True])
+async def test_what_is_left_after_the_whole_book_is_sold_is_only_told(
+    at: World, unknown: bool
+) -> None:
+    """모두 팔아 장부가 0이 된 뒤 남은 보유는 까닭이 풀린 뒤의 대사도 고치지 않고
+    미귀속 보유로 알리기만 한다. 대사가 쉬지 않았으면 남지 않는다. 뒤의 PR이 닫는다."""
+    store = at.desk.tracker.submissions
+    if unknown:
+        await lose(at, "limit", "buy", None)
+    _outside(at, "buy")
+    await reconcile(at)
+    assert await _sell_all(at)
+    await at.poll()
+    unanswered = [order.order_id for order in store.unknown(ACCOUNT)]
+    await store.end(unanswered, "2026-12-29T01:00:00")
+    assert await at.desk.tracker.fill_doubt(ACCOUNT, SYMBOL) is None
+    mismatches: list[Any] = at.seen
+    for _ in range(3):
+        mismatches.clear()
+        at.told.clear()
+        await reconcile(at)
+        assert await book(at) == 0.0
+        assert (_held(at) > 0.0) is unknown
+        told = [REASON_UNATTRIBUTED_HOLDING] if unknown else []
+        assert [event.reason for event in mismatches] == told
+        assert [n.title for n in at.told] == ["포지션 불일치"] * len(told)
 
 
 @pytest.mark.parametrize("unknown", [False, True])
