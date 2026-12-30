@@ -8,6 +8,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from ante.core.fill_report import sent_symbol
+from ante.trade.order_tracker import Provisional
 
 if TYPE_CHECKING:
     from ante.account.service import AccountService
@@ -145,6 +146,11 @@ class PositionReconciler:
         known = tracker.known_doubt if tracker is not None else lambda *_: None
         rest = tracker.rest if tracker is not None else lambda *_: None
         stay: set[str] = set()
+        renewed = began if rest_stopped or not dry_run else ()
+
+        def renew(mark: Rested | None, held: Provisional | None) -> None:
+            if tracker is not None and mark is not None and mark in renewed:
+                tracker.renew(account_id, mark, held)
 
         compared = _compared(
             internal_map, broker_positions, received_only=received_only
@@ -157,26 +163,33 @@ class PositionReconciler:
             if i_qty == b_qty:
                 continue
 
+            mark = tracker.rested(account_id, bot_id, symbol) if tracker else None
+            booked = internal_map.get(symbol, {}).get("avg_price", 0.0)
+            cost = b_avg if b_avg > 0 else booked
+            held = await self._provisional(account_id, mark, i_qty, b_qty, cost)
+
+            if await self._is_self_submitted_fill(
+                bot_id=bot_id,
+                account_id=account_id,
+                symbol=symbol,
+                excess=abs(i_qty - b_qty),
+                side="sell" if b_qty < i_qty else "buy",
+            ):
+                stay.add(sent_symbol(symbol))
+                renew(mark, held if mark and held is mark.held else None)
+                self._log_self_submitted(bot_id, symbol, i_qty, b_qty)
+                await self._publish_self_submitted(
+                    account_id=account_id,
+                    bot_id=bot_id,
+                    symbol=symbol,
+                    i_qty=i_qty,
+                    b_qty=b_qty,
+                )
+                continue
+
             is_external_buy = False
             is_detect_only = False
             if b_qty < i_qty:
-                if await self._is_self_submitted_fill(
-                    bot_id=bot_id,
-                    account_id=account_id,
-                    symbol=symbol,
-                    excess=i_qty - b_qty,
-                    side="sell",
-                ):
-                    stay.add(sent_symbol(symbol))
-                    self._log_self_submitted(bot_id, symbol, i_qty, b_qty)
-                    await self._publish_self_submitted(
-                        account_id=account_id,
-                        bot_id=bot_id,
-                        symbol=symbol,
-                        i_qty=i_qty,
-                        b_qty=b_qty,
-                    )
-                    continue
                 if b_qty == 0:
                     reason = REASON_EXTERNAL_LIQUIDATION
                 else:
@@ -187,23 +200,6 @@ class PositionReconciler:
                     reason = REASON_SELL_UNCONFIRMED
                     is_detect_only = True
             elif b_qty > i_qty:
-                if await self._is_self_submitted_fill(
-                    bot_id=bot_id,
-                    account_id=account_id,
-                    symbol=symbol,
-                    excess=b_qty - i_qty,
-                    side="buy",
-                ):
-                    stay.add(sent_symbol(symbol))
-                    self._log_self_submitted(bot_id, symbol, i_qty, b_qty)
-                    await self._publish_self_submitted(
-                        account_id=account_id,
-                        bot_id=bot_id,
-                        symbol=symbol,
-                        i_qty=i_qty,
-                        b_qty=b_qty,
-                    )
-                    continue
                 if i_qty == 0 and await self._is_unattributed_holding(
                     bot_id=bot_id,
                     account_id=account_id,
@@ -228,8 +224,9 @@ class PositionReconciler:
             looks = dry_run and not (rest_stopped and unsure)
             if looks and reason != REASON_UNATTRIBUTED_HOLDING:
                 stay.add(sent_symbol(symbol))
+                renew(mark, held)
             elif unsure or delayed:
-                rest(account_id, bot_id, symbol, reason)
+                rest(account_id, bot_id, symbol, reason, held)
 
             if delayed:
                 logger.warning(
@@ -317,7 +314,8 @@ class PositionReconciler:
             if correction:
                 corrections.append(correction)
             else:
-                rest(account_id, bot_id, symbol, known(account_id, symbol) or reason)
+                why = known(account_id, symbol) or reason
+                rest(account_id, bot_id, symbol, why, held)
                 logger.warning("그 사이에 안 까닭으로 보정하지 않음: %s", symbol)
 
         if tracker is not None:
@@ -330,6 +328,7 @@ class PositionReconciler:
                 )
                 if same and await tracker.fill_doubt(account_id, mark.symbol):
                     stay.add(sent_symbol(mark.symbol))
+                    renew(mark, None)
             tracker.rejudged(account_id, began, stay)
         if corrections:
             logger.info(
@@ -472,7 +471,7 @@ class PositionReconciler:
     def rests(self, account_id: str) -> list[Rested]:
         """지금 미룬 종목의 표지. 대사를 부르는 쪽이 보유를 묻기 앞에 떠서 넘긴다."""
         tracker = self._order_tracker
-        return tracker.rests(account_id) if tracker is not None else []
+        return tracker.rests(account_id, asking=True) if tracker is not None else []
 
     def only_rested(self, account_id: str) -> float | None:
         """까닭이 모두 끝나 이 대사가 미룬 종목만 남았으면 마지막 읽은 폴의 시작."""
@@ -554,6 +553,29 @@ class PositionReconciler:
             max(o.ordered_qty - o.recorded_filled_qty, 0.0) for o in open_orders
         )
         return excess <= capacity
+
+    async def _provisional(
+        self,
+        account_id: str,
+        mark: Rested | None,
+        i_qty: float,
+        b_qty: float,
+        cost: float,
+    ) -> Provisional | None:
+        """증권사가 적을 때 고쳤다면 적었을 보유. 열린 주문이 설명하면 앞의 것이다."""
+        if b_qty >= i_qty:
+            return None
+        if mark is not None and (held := mark.held) is not None:
+            more = b_qty - held.quantity
+            if not more or await self._is_self_submitted_fill(
+                bot_id=mark.bot_id,
+                account_id=account_id,
+                symbol=mark.symbol,
+                excess=abs(more),
+                side="buy" if more > 0 else "sell",
+            ):
+                return held
+        return Provisional(b_qty, cost, i_qty - b_qty)
 
     async def _is_unattributed_holding(
         self,

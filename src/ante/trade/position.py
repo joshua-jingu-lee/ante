@@ -134,8 +134,12 @@ class PositionHistory:
             for symbol in held
         }
 
-    async def on_trade(self, record: TradeRecord) -> None:
-        """체결 기록을 반영하여 포지션 상태 갱신."""
+    async def on_trade(self, record: TradeRecord, *, cost: float | None = None) -> None:
+        """체결 기록을 반영하여 포지션 상태 갱신.
+
+        ``cost`` 는 대사가 미룬 종목의 평단이다. 매도의 손익을 그것과 체결의 수량
+        그대로 셈한다.
+        """
         if record.status != TradeStatus.FILLED:
             return
 
@@ -176,7 +180,9 @@ class PositionHistory:
             held_qty = position["quantity"]
             effective_qty = min(record.quantity, held_qty)
 
-            if record.quantity > held_qty:
+            if cost is not None:
+                effective_qty = record.quantity
+            elif record.quantity > held_qty:
                 logger.warning(
                     "초과 매도 감지: bot=%s symbol=%s 보유=%s 요청=%s → "
                     "유효 수량 %s로 클램핑 (Reconciler 개입 필요)",
@@ -187,7 +193,8 @@ class PositionHistory:
                     effective_qty,
                 )
 
-            pnl = (record.price - position["avg_entry_price"]) * effective_qty
+            paid = position["avg_entry_price"] if cost is None else cost
+            pnl = (record.price - paid) * effective_qty
             pnl -= record.commission
             new_quantity = held_qty - record.quantity
 
