@@ -418,6 +418,7 @@ FACTS = {
         "fill_doubt",
         "may_rest",
         "only_rested",
+        "rest",
     },
     "_read_at": {"expiry_done", "doubts", "only_rested"},
     "_nameless": {
