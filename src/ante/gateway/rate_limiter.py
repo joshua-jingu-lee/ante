@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections import deque
 from dataclasses import dataclass
 
 from ante.core import clock
+from ante.core.request_line import RequestLine
 
 
 @dataclass
@@ -20,26 +20,19 @@ class RateLimitConfig:
 class RateLimiter:
     """슬라이딩 윈도우 기반 rate limiter.
 
-    asyncio.Lock으로 복수 봇의 동시 요청을 직렬화한다.
+    복수 봇의 동시 요청은 ``RequestLine`` 으로 줄을 선다.
     """
 
     def __init__(self, config: RateLimitConfig) -> None:
         self._config = config
         self._timestamps: deque[float] = deque()
-        self._lock = asyncio.Lock()
+        self._line = RequestLine()
 
     async def acquire(self) -> None:
         """요청 슬롯 확보. 제한 초과 시 대기."""
-        async with self._lock:
-            while True:
-                now = clock.monotonic()
-                cutoff = now - self._config.window_seconds
-                while self._timestamps and self._timestamps[0] <= cutoff:
-                    self._timestamps.popleft()
-                if len(self._timestamps) < self._config.max_requests:
-                    break
-                await asyncio.sleep(self._timestamps[0] - cutoff)
-            self._timestamps.append(now)
+        await self._line.take(
+            self._timestamps, self._config.max_requests, self._config.window_seconds
+        )
 
     @property
     def pending_count(self) -> int:

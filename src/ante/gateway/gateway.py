@@ -26,6 +26,7 @@ from ante.broker.exceptions import (
 from ante.broker.models import StopLimitTerms
 from ante.broker.order_types import cancels_past_breaker
 from ante.core.notice_interval import NOTICE_INTERVAL_HOURS, NoticeInterval
+from ante.core.request_line import order_place
 from ante.core.uncancelled import run_to_end
 from ante.eventbus.ending import Ending, always_ends
 from ante.eventbus.events import (
@@ -642,7 +643,8 @@ class APIGateway:
         require_account_id(account_id, context="gateway.submit_order")
 
         rate_limiter = self._get_rate_limiter(account_id)
-        await rate_limiter.acquire()
+        with order_place():
+            await rate_limiter.acquire()
         broker = await self._get_broker(account_id)
         try:
             waited = await broker.prepare_order(event.symbol, event.side)
@@ -765,7 +767,8 @@ class APIGateway:
         if self._unsure(record):
             record, alive = await self._ask_number(record)
         rate_limiter = self._get_rate_limiter(account_id)
-        await rate_limiter.acquire()
+        with order_place():
+            await rate_limiter.acquire()
         broker = await self._get_broker(account_id)
         record = self._order_tracker.current(record)
         terms: dict[str, Any] = {"once": True} if retry else {}
@@ -1327,7 +1330,8 @@ class APIGateway:
             await run_to_end(self._begin_modify(record, modify))
             if modify.number is not None:
                 rate_limiter = self._get_rate_limiter(account_id)
-                await rate_limiter.acquire()
+                with order_place():
+                    await rate_limiter.acquire()
                 broker = await self._get_broker(account_id)
                 status_block = await self._account_status_block(
                     account_id, side=ending.side

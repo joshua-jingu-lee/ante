@@ -34,7 +34,7 @@
 ### 5. API 요청 관리 (API Gateway)
 - **역할**: 복수 봇의 API 요청을 중간에서 관리
 - **기능**: 요청 큐잉, 캐싱, Rate Limit 준수
-- **구현**: 계좌별 슬라이딩 윈도우 상한과 TTL 캐시(우선순위 없음)
+- **구현**: 계좌별 슬라이딩 윈도우 상한과 TTL 캐시
 - 상세 설계: [specs/api-gateway/api-gateway.md](../specs/api-gateway/api-gateway.md)
 
 ### 6. 증권사 연동 모듈 (Broker Adapter)

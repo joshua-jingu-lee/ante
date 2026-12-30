@@ -68,6 +68,7 @@ from ante.broker.models import CommissionInfo, LivingOrder, StopLimitTerms
 from ante.broker.unfinished_lists import NAMELESS_FILLS, UnfinishedLists
 from ante.core import clock
 from ante.core.fill_report import known_amount, order_number_key, sent_quantity
+from ante.core.request_line import RequestLine, order_place
 from ante.core.time import default_order_history_range
 
 if TYPE_CHECKING:
@@ -550,7 +551,7 @@ class KISBaseAdapter(BrokerAdapter):
         self._session: Any = None
 
         self._request_times: deque[float] = deque()
-        self._rate_lock = asyncio.Lock()
+        self._request_line = RequestLine()
         self._rate_limit_per_window: int = 1 if self.is_paper else 3
 
         self._max_retries_order: int = config.get(
@@ -743,19 +744,12 @@ class KISBaseAdapter(BrokerAdapter):
 
     async def _rate_limit_wait(self) -> None:
         """창 ``(t-1.15, t]`` 의 한도로 줄 세워 대기하고 인증 확인 뒤 시각을 기록."""
-        async with self._rate_lock:
-            while True:
-                now = clock.monotonic()
-                cutoff = now - _RATE_WINDOW_SECONDS
-                while self._request_times and self._request_times[0] <= cutoff:
-                    self._request_times.popleft()
-                if len(self._request_times) < self._rate_limit_per_window:
-                    break
-                wait_seconds = self._request_times[0] - cutoff
-                logger.debug("Rate limit 대기: %.1f초", wait_seconds)
-                await asyncio.sleep(wait_seconds)
-            await self._ensure_authenticated()
-            self._request_times.append(clock.monotonic())
+        await self._request_line.take(
+            self._request_times,
+            self._rate_limit_per_window,
+            _RATE_WINDOW_SECONDS,
+            self._ensure_authenticated,
+        )
 
     def _get_timeout(self, url: str) -> float:
         """URL 기반 타임아웃 결정."""
@@ -885,7 +879,8 @@ class KISBaseAdapter(BrokerAdapter):
         """토큰과 요청의 창을 기다려 머리말을 준다. 첫 시도는 토큰을 먼저 확인한다."""
         if first:
             await self._ensure_authenticated()
-        await self._rate_limit_wait()
+        with order_place(tr_id in _ORDER_TR_IDS):
+            await self._rate_limit_wait()
         headers = self._get_headers(tr_id)
         if cont_header:
             headers["tr_cont"] = cont_header
@@ -1669,7 +1664,8 @@ class KISDomesticAdapter(KISBaseAdapter):
         """정정하거나 취소할 수 있는 주문. 한 번만 묻고 실패를 차단기에 적지 않는다."""
         if self.is_paper:
             return None
-        rows = await self._pending_rows(_StopLimitCall(lambda _: True))
+        with order_place():
+            rows = await self._pending_rows(_StopLimitCall(lambda _: True))
         orders = [KISLivingRow.from_row(row) for row in rows]
         found = [order for order in orders if order is not None]
         if len(found) < len(orders):

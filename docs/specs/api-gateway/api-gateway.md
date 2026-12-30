@@ -15,7 +15,7 @@ Account 모델 도입에 따라, 단일 BrokerAdapter가 아닌 **AccountService
 **주요 기능**:
 - **Rate Limiter**: 계좌마다 하나의 공통 상한(기본 1초 창에 3회, 증권사·실전·모의를 가리지 않는다). 증권사별 한도는 브로커 어댑터가 따로 지킨다([07](../broker-adapter/07-kis-base-adapter.md))
 - **Response Cache**: 계좌별 네임스페이스로 동일 데이터 요청 중복 호출 방지 (시세 데이터 등)
-- 주문과 조회는 계좌의 한도 앞에서 도착 순으로 같은 줄을 선다(우선순위 없음)
+- 주문과 조회는 계좌의 한도 앞에서 같은 줄을 서고, 차례는 [07](../broker-adapter/07-kis-base-adapter.md#요청의-줄-4010) 「요청의 줄」이 정한다
 
 ## 설계 결정
 
@@ -23,7 +23,7 @@ Account 모델 도입에 따라, 단일 BrokerAdapter가 아닌 **AccountService
 
 > 소스: [`src/ante/gateway/rate_limiter.py`](../../../src/ante/gateway/rate_limiter.py)
 
-슬라이딩 윈도우 방식. `asyncio.Lock`으로 복수 봇의 동시 요청을 직렬화한다. 계좌마다 독립 인스턴스를 두되 설정은 모든 계좌에 같다(`rate_config`, 서버는 기본값을 쓴다). 캐시에 맞은 조회는 한도를 쓰지 않는다. 게이트웨이를 거치지 않는 호출(자금 동기화·체결 폴링·대사·자동 복구·종목 동기화·IPC `broker.*`·데몬 없이 도는 CLI의 직접 연결 등)은 어댑터의 한도만 지난다.
+슬라이딩 윈도우 방식. 복수 봇의 동시 요청은 `src/ante/core/request_line.py`의 `RequestLine`으로 줄을 선다. 계좌마다 독립 인스턴스를 두되 설정은 모든 계좌에 같다(`rate_config`, 서버는 기본값을 쓴다). 캐시에 맞은 조회는 한도를 쓰지 않는다. 게이트웨이를 거치지 않는 호출(자금 동기화·체결 폴링·대사·자동 복구·종목 동기화·IPC `broker.*`·데몬 없이 도는 CLI의 직접 연결 등)은 어댑터의 한도만 지난다.
 
 필드: `src/ante/gateway/rate_limiter.py`의 `RateLimitConfig`(소스가 정본이다).
 
