@@ -22,6 +22,8 @@ from tests.unit._sells_first import (
     NEARLY,
     PERMANENT,
     STOP_LIMIT,
+    TOKEN,
+    UNANSWERED,
     UNREGISTERED,
     measured,
     named,
@@ -31,8 +33,8 @@ REPEATS = 1.0 + 2.0 + 4.0 + 4 * 0.1
 "매도 하나의 되풀이의 상한: 시도 사이의 쉼 셋과 답 넷."
 SLOT = 1.15 + 0.1
 KINDS = {
-    LIMIT: (UNREGISTERED, BUSY),
-    STOP_LIMIT: (BUSY,),
+    LIMIT: (UNREGISTERED, BUSY, TOKEN),
+    STOP_LIMIT: (BUSY, TOKEN),
 }
 "유형마다 다시 보낼 거부. 스톱지정가는 등록되지 않은 거부를 다시 보내지 않는다."
 
@@ -49,6 +51,8 @@ async def test_a_cancel_waits_for_the_refused_sells_as_when_closed(
     assert before.keys() == CELLS.keys()
     late = set()
     for name, (kind, code, count, age) in CELLS.items():
+        if name in UNANSWERED:
+            continue
         now = await measured(tmp_path, name)
         closed = before[named(kind, code, count, CLOSED)]
         if age is CLOSED:
@@ -56,7 +60,7 @@ async def test_a_cancel_waits_for_the_refused_sells_as_when_closed(
             continue
         ended, sold, (stop, _) = now
         assert before[name][1] == 0 and sold > 0, name
-        if code != BUSY:
+        if code not in (BUSY, TOKEN):
             # 표가 세지 않는 거부는 때를 적지 않아 닫힌 차단기와 똑같다
             assert now == closed, name
         assert ended <= closed[0] and sold <= closed[1], name
@@ -84,17 +88,44 @@ COUNTED = {
 때를 지워 나간다."""
 
 
+@pytest.mark.parametrize("code", [BUSY, TOKEN])
 @pytest.mark.parametrize("kind", [LIMIT, STOP_LIMIT])
 @pytest.mark.parametrize(("count", "age"), COUNTED)
 async def test_the_other_cancels_after_a_counted_refusal(
-    tmp_path: Path, kind: str, count: int, age: float
+    tmp_path: Path, kind: str, code: str, count: int, age: float
 ) -> None:
     before = _before()
-    name = named(kind, BUSY, count, age)
+    name = named(kind, code, count, age)
     now = await measured(tmp_path, name)
-    closed = before[named(kind, BUSY, count, CLOSED)]
+    closed = before[named(kind, code, count, CLOSED)]
     ends = [row[2][1] is None for row in (before[name], now, closed)]
     assert tuple(BLOCKED if end else LEFT for end in ends) == COUNTED[count, age]
+
+
+SHUT_AFTER_SILENCE = {(2, 59.0), (3, 59.0), (5, 58.0), (8, 57.0), (12, 56.0)}
+"""답 없는 매도의 수와 차단기의 나이 가운데, 전에 나가던 지정가의 취소가 막히는 칸. 첫
+매도의 답을 기다리는 사이에 회복된 차단기를 둘째 매도가 다시 연다. 매도가 늘어도 나이의
+폭은 넓어지지 않는다."""
+
+
+@pytest.mark.parametrize("kind", [LIMIT, STOP_LIMIT])
+async def test_a_cancel_behind_silent_sells_is_shut_at_one_age(
+    tmp_path: Path, kind: str
+) -> None:
+    """답 없는 매도가 둘 이상일 때만이고, 스톱지정가의 취소는 언제나 나간다."""
+    before = _before()
+    shut = set()
+    for name, (sold, _, count, age) in UNANSWERED.items():
+        if sold != kind:
+            continue
+        (was_stop, was), (stop, now) = (
+            before[name][2],
+            (await measured(tmp_path, name))[2],
+        )
+        assert was_stop is not None and stop is not None, name
+        if was is not None and now is None:
+            shut.add((count, age))
+    assert shut == SHUT_AFTER_SILENCE
 
 
 @pytest.mark.parametrize("kind", [LIMIT, STOP_LIMIT])

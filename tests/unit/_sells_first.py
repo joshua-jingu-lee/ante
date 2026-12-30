@@ -26,6 +26,8 @@ from tests.unit._stop_limit_rig import TEN, Hands, signal, stop_limit, within
 
 BEFORE = Path(__file__).parents[1] / "fixtures" / "sells_first_before.json"
 UNREGISTERED, BUSY, PERMANENT = "ZZZZ9999", "EGW00201", "APBK0919"
+TOKEN, SILENT = "EGW00133", "답 없음"
+"HTTP 500에 붙은 토큰 발급의 한도의 코드와, 답이 오지 않는 매도."
 LIMIT, STOP_LIMIT = "지정가", "스톱지정가"
 COUNTS = (1, 3)
 NEARLY = 59.0
@@ -44,9 +46,17 @@ def named(kind: str, code: str, count: int, age: float | None) -> str:
 CELLS = {
     named(*cell): cell
     for cell in product(
-        (LIMIT, STOP_LIMIT), (UNREGISTERED, BUSY, PERMANENT), COUNTS, AGES
+        (LIMIT, STOP_LIMIT), (UNREGISTERED, BUSY, TOKEN, PERMANENT), COUNTS, AGES
     )
 }
+UNANSWERED = {
+    named(kind, SILENT, count, age): (kind, SILENT, count, age)
+    for kind in (LIMIT, STOP_LIMIT)
+    for count in (1, 2, 3, 5, 8, 12)
+    for age in map(float, range(54, 60))
+}
+"답 없는 매도의 수와, 답을 기다리는 사이에 차단기가 회복되는 나이."
+CELLS |= UNANSWERED
 
 
 class _Step(_Cell):
@@ -63,7 +73,10 @@ class _Step(_Cell):
             if "PDNO" not in json:
                 return cancel(url, headers, json, **more)
             self.sold += 1
-            return _Slow(self.sleeps, refused(self.code), 0.1)
+            if self.code == SILENT:
+                return _Slow(self.sleeps, TimeoutError, 10.0)
+            status = 500 if self.code == TOKEN else 200
+            return _Slow(self.sleeps, refused(self.code, status), 0.1)
 
         exchange.post = post  # type: ignore[method-assign]
 

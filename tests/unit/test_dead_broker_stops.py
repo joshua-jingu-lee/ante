@@ -25,6 +25,8 @@ from tests.unit._dead_broker import (
     HURRIED,
     LAG,
     LAGGED,
+    MORE_AGES,
+    MORE_GONE,
     ORDERS,
     SHIFTED,
     STATES,
@@ -59,8 +61,9 @@ LATE_LIVING = {
     ("S", MIXED): {0.0, 40.0, 48.0, 50.0, 51.0, 52.0, 53.0},
 }
 """살아 있는 주문의 취소가 고치기 전보다 늦은 칸: 유형과 줄과 차단기의 나이. 길 다섯이
-같다. 이 밖에는 없다. 지정가는 줄이 도는 동안 차단기가 회복되는 나이뿐이고, 스톱지정가는
-다른 줄의 취소가 쓰는 창의 자리만큼이다."""
+같다. 잰 나이(``GONE_AGES``)에서는 이 밖에 없다. 그 사이의 나이는 재지 않았다. 지정가는
+줄이 도는 동안 차단기가 회복되는 나이뿐이고, 스톱지정가는 다른 줄의 취소가 쓰는 창의
+자리만큼이다."""
 REFUSED_LATE = {
     "stop": {(MIXED, 52.0), (MIXED, 53.0)},
     "delete": {(THIRTY, 40.0), (MIXED, 40.0), (MIXED, 52.0), (MIXED, 53.0)},
@@ -144,7 +147,7 @@ async def test_a_silent_broker_makes_a_stop_as_late_as_one_request(
 async def test_refused_cancels_keep_a_living_order_waiting_only_where_named(
     tmp_path: Path, how: str
 ) -> None:
-    """이미 끝난 주문의 취소가 앞에 많을 때, 이름 붙인 칸 밖에서는 늦지 않다.
+    """이미 끝난 주문의 취소가 앞에 많을 때, 잰 나이의 이름 붙인 칸 밖에서는 늦지 않다.
 
     지나간 취소는 거부를 받으면 끝나 되풀이하지 않지만 창의 자리는 쓴다. 그만큼 늦게
     시작한 고치기 전의 정지보다 늦은 칸은 없다.
@@ -170,8 +173,10 @@ async def test_refused_cancels_keep_a_living_order_waiting_only_where_named(
                 if answer == REFUSED or old is None:
                     continue
                 assert now is not None, cell
-                latest = max(s[3][index] or float("inf") for s in shifted)
-                assert now <= latest + LAG, cell
+                taken = [s[3][index] for s in shifted if s[3][index] is not None]
+                # 전략의 취소는 늦게 시작하면 막히기도 해, 받아들여진 때와만 견준다
+                assert how == STRATEGY or len(taken) == len(shifted), cell
+                assert now <= max(taken) + LAG, cell
                 if kind == "S":
                     ahead = sum(k == "L" for k, *_ in given)
                     assert now - old <= ahead / 3 * 1.15 + SLOT, cell
@@ -179,6 +184,23 @@ async def test_refused_cancels_keep_a_living_order_waiting_only_where_named(
                     late.setdefault((kind, orders), set()).add(age)
     assert late == LATE_LIVING
     assert overran == REFUSED_LATE.get(how, set())
+
+
+@LATE
+async def test_the_wait_grows_with_the_dead_orders_ahead(tmp_path: Path) -> None:
+    """회복을 만나는 정지의 늦음은 앞에 선 끝난 주문의 수에 따라 자란다."""
+    before = _before()
+    longest = []
+    for orders in MORE_GONE:
+        late = 0.0
+        for age in MORE_AGES:
+            cell = named("stop", age, orders)
+            late = max(
+                late, _lateness(before[cell][3], (await _now(tmp_path, cell))[3])
+            )
+        longest.append(late)
+    twenty, thirty, more = longest
+    assert twenty <= SLOT < thirty < more / 2
 
 
 @pytest.mark.parametrize("how", WAYS)

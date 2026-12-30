@@ -26,6 +26,7 @@ from tests.unit._breaker_entry import (
     BEFORE,
     BUSY,
     CALLS,
+    CANCEL,
     DOWN,
     GONE,
     LATE,
@@ -46,6 +47,7 @@ from tests.unit._breaker_entry import (
     table,
     unpack,
 )
+from tests.unit._kis_wire import ACCEPTED
 
 
 def _before_the_cell(cell: Cell) -> Told:
@@ -178,3 +180,35 @@ async def test_any_failure_before_sending_is_told_and_a_cut_is_not(
     manual_clock.advance(RECOVERY - 0.1)
     with pytest.raises(CircuitOpenError):
         await line.made.cancel_order("777")
+
+
+async def test_a_late_success_forgets_a_failure_of_another_line(
+    manual_clock: ManualClock,
+) -> None:
+    """지나간 취소가 답을 기다리는 사이에 다른 취소가 실패해도, 성공이 때를 지운다."""
+    line = _opened(manual_clock)
+    held, reached = asyncio.Event(), asyncio.Event()
+
+    class Slow:
+        async def __aenter__(self) -> Any:
+            reached.set()
+            await held.wait()
+            return ACCEPTED()
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+    post = line.wire.post
+    line.wire.post = lambda *_, **__: Slow()  # type: ignore[assignment, method-assign]
+    first = asyncio.ensure_future(line.made.cancel_order("777"))
+    try:
+        await asyncio.wait_for(reached.wait(), 5)
+        line.wire.post = post  # type: ignore[method-assign]
+        assert (await line.send(CANCEL, LATE))[0] == 1
+        assert (await line.send(CANCEL, OK))[3].startswith(OPENED)
+        held.set()
+        assert await asyncio.wait_for(first, 5)
+        assert (await line.send(CANCEL, OK))[:2] == [1, ""]
+    finally:
+        held.set()
+        await asyncio.gather(first, return_exceptions=True)

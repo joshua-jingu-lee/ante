@@ -63,6 +63,12 @@ GONE_FIRST["끝난 섞인 서른 뒤의 산 주문 둘"] = [
     ("S", OK, 0),
     ("L", OK, 0),
 ]
+MORE_GONE = {
+    f"끝난 {count} 뒤의 산 주문": [("L", REFUSED, 0)] * count + [("L", OK, 0)]
+    for count in (20, 30, 45)
+}
+MORE_AGES = tuple(map(float, range(45, 56)))
+"앞에 선 끝난 주문의 수에 따라 늦음이 자라는지 보는 줄과 나이. 봇의 정지만 잰다."
 GONE_AGES = (0.0, 40.0, 48.0, 50.0, 51.0, 52.0, 53.0, 55.0, 58.0)
 "회복을 만나지 않는 나이와, 줄이 도는 동안 회복을 만나는 나이."
 LAG = 6.0
@@ -77,6 +83,7 @@ HURRIED: dict[str, list[Order]] = {
 }
 "첫 요청만 일시의 코드로 거부되는 취소."
 ORDERS |= GONE_FIRST | HURRIED
+GROWN = ORDERS | MORE_GONE
 WAIT = 10.0
 "답 없는 요청 하나의 기다림."
 AGES = (0.0, 20.0, 31.0, 35.0, 38.0, 42.0, 45.0, 48.0, 49.5, 52.0, 55.0, 58.0, 59.5)
@@ -110,6 +117,7 @@ CELLS = list(
             *product(WAYS, SHIFTED, STUCK),
             *product(EDGE_WAYS, EDGES, (EDGE_ORDERS,)),
             *product(WAYS, LAGGED, GONE_FIRST),
+            *product(("stop",), MORE_AGES, MORE_GONE),
         )
     )
 )
@@ -122,7 +130,7 @@ async def measured(folder: Path, cell: str) -> Seen:
     if breaker != "닫힘":
         state = HALF if float(breaker) >= 60.0 else float(breaker)
     try:
-        return await halted(path, how, ORDERS[orders], breaker=state)
+        return await halted(path, how, GROWN[orders], breaker=state)
     finally:
         for made in folder.glob(f"{path.stem}.db*"):
             made.unlink()
