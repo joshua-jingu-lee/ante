@@ -42,6 +42,7 @@ ORDERS = [{"order_id": "o-1", "symbol": "005930", "side": "buy"}]
 ACCOUNT_POSITIONS = [{"symbol": "005930", "quantity": 3}]
 ADJUSTMENTS = [{"symbol": "005930", "delta": 1}]
 MISMATCHES = [{"symbol": "000660"}]
+MARKS = ["보유를 묻기 앞의 표지"]
 BROKER_COMMANDS = (
     "broker.status",
     "broker.balance",
@@ -88,6 +89,7 @@ class _Harness:
         account.day_zone = MagicMock(return_value=ZoneInfo("Asia/Seoul"))
         self.account = account
         reconciler = MagicMock()
+        reconciler.rests = MagicMock(return_value=MARKS)
         reconciler.reconcile = AsyncMock(return_value=list(ADJUSTMENTS))
         reconciler.compute_account_diff = AsyncMock(return_value=list(MISMATCHES))
         reconciler.detect_account_level = AsyncMock(return_value=list(MISMATCHES))
@@ -242,7 +244,7 @@ async def test_reconcile_with_fix_corrects_the_single_bot_and_audits() -> None:
     assert response == _ok(_envelope(True, 1, ADJUSTMENTS, fix_applied=True))
     harness.account.get_broker.assert_awaited_once_with(ACCOUNT)
     harness.reconciler.reconcile.assert_awaited_once_with(
-        "b-1", ACCOUNT_POSITIONS, account_id=ACCOUNT, dry_run=False
+        "b-1", ACCOUNT_POSITIONS, account_id=ACCOUNT, dry_run=False, began=MARKS
     )
     harness.reconciler.compute_account_diff.assert_awaited_once_with(
         ACCOUNT_POSITIONS, account_id=ACCOUNT
@@ -265,7 +267,7 @@ async def test_reconcile_without_fix_is_a_dry_run(args: dict[str, Any]) -> None:
     response = await harness.send("broker.reconcile", args)
     assert response == _ok(_envelope(False, 1, ADJUSTMENTS, fix_applied=False))
     harness.reconciler.reconcile.assert_awaited_once_with(
-        "b-1", ACCOUNT_POSITIONS, account_id=ACCOUNT, dry_run=True
+        "b-1", ACCOUNT_POSITIONS, account_id=ACCOUNT, dry_run=True, began=MARKS
     )
     harness.audit_logger.log.assert_not_awaited()
 
@@ -284,7 +286,7 @@ async def test_reconcile_of_two_bots_only_detects() -> None:
     assert response == _ok(_envelope(True, 2, [], fix_applied=False))
     harness.reconciler.reconcile.assert_not_awaited()
     harness.reconciler.detect_account_level.assert_awaited_once_with(
-        ACCOUNT_POSITIONS, account_id=ACCOUNT
+        ACCOUNT_POSITIONS, account_id=ACCOUNT, began=MARKS
     )
     harness.audit_logger.log.assert_not_awaited()
 
@@ -351,7 +353,7 @@ async def test_reconcile_of_a_live_account_passes_the_check(fix: bool) -> None:
     harness.account.ensure_reconcile_applicable.assert_awaited_once_with(ACCOUNT)
     harness.account.get_broker.assert_awaited_once_with(ACCOUNT)
     harness.reconciler.reconcile.assert_awaited_once_with(
-        "b-1", ACCOUNT_POSITIONS, account_id=ACCOUNT, dry_run=not fix
+        "b-1", ACCOUNT_POSITIONS, account_id=ACCOUNT, dry_run=not fix, began=MARKS
     )
 
 
@@ -636,7 +638,7 @@ def test_cli_reconcile_sends_a_boolean_fix(
     ]
     assert type(sent[0][1]["fix"]) is bool
     harness.reconciler.reconcile.assert_awaited_once_with(
-        "b-1", ACCOUNT_POSITIONS, account_id=ACCOUNT, dry_run=dry_run
+        "b-1", ACCOUNT_POSITIONS, account_id=ACCOUNT, dry_run=dry_run, began=MARKS
     )
     corrected = "  자동 보정      : 1건 수행\n" if fix else ""
     assert output == (

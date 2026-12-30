@@ -1225,6 +1225,7 @@ async def _handle_broker_reconcile(
 
     await svc.account.ensure_reconcile_applicable(account_id)
     broker = await svc.account.get_broker(account_id)
+    began = svc.reconciler.rests(account_id)
     broker_positions = one_row_each(await broker.get_account_positions())
 
     bot_manager = getattr(svc, "bot_manager", None)
@@ -1241,6 +1242,7 @@ async def _handle_broker_reconcile(
             broker_positions,
             account_id=account_id,
             dry_run=not fix,
+            began=began,
         )
         if fix and adjustments:
             await svc.audit_logger.log(
@@ -1261,7 +1263,7 @@ async def _handle_broker_reconcile(
         )
 
     mismatches = await svc.reconciler.detect_account_level(
-        broker_positions, account_id=account_id
+        broker_positions, account_id=account_id, began=began
     )
     return _broker_reconcile_envelope(
         account_id=account_id,

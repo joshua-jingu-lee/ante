@@ -36,7 +36,8 @@ ASKED: dict[_Site, str] = {
 }
 "그 함수를 부르는 자리와 넘기는 것."
 DOUBTS: dict[_Site, str] = {
-    (TRACKER, "OrderTracker.known_doubt"): "account_id, Stage",
+    (TRACKER, "OrderTracker._doubts_on"): "account_id, Stage",
+    (TRACKER, "OrderTracker.only_rested"): "account_id, Stage",
     (ENGINE, "RuleEngine._doubts"): "self._account_id",
 }
 "대사와 관문이 ``doubts`` 에 넘기는 것. 넘기지 않으면 모름만이다."

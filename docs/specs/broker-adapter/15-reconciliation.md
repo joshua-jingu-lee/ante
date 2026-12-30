@@ -79,7 +79,7 @@ ambiguity 판정 count 는 **status 무관**이다. 즉 `stopped`/`error` 봇도
 | 시점 | 트리거 | 목적 |
 |------|--------|------|
 | 봇 시작 시 | `BotManager.start_bot()` | 시스템 재시작 후 누락 체결 복구 |
-| 주기적 (30분) | `ReconcileScheduler` | 운영 중 데이터 드리프트 감지 |
+| 주기적 (30분. 미룬 종목만 남으면 [한 번 앞당긴다](../trade/03-07-position-reconciler.md#대사가-미룬-종목의-표지-4000)) | `ReconcileScheduler` | 운영 중 데이터 드리프트 감지 |
 | 수동 요청 | CLI `ante broker reconcile --account <id> [--fix]` | 사용자가 의심 시 즉시 확인 |
 
 수동 대사는 런타임 IPC로 서버 프로세스의 `PositionReconciler`와 BrokerAdapter를

@@ -58,4 +58,4 @@
 
 ### 빠진 체결이 있는 동안의 매수 거부 (#4000)
 
-체결에서 셈한 값을 읽는 한도가 켜져 있으면, 반영하지 못한 체결이 있음을 알거나 체결 내역의 읽기가 기한을 넘겨 이어지지 않는 동안 그 한도의 범위에 드는 매수는 `OrderRejectedEvent(reason="fills_unsettled: <상세>")`로 거부된다. 상태가 끝난 뒤에 다시 낸 매수는 나간다. 매도와 취소와 정정은 이 거부의 대상이 아니다. 판정은 [`rule-engine/07-rule-engine-core.md`](../rule-engine/07-rule-engine-core.md) 「빠진 체결이 있는 동안의 매수 (#4000)」가 정한다.
+체결에서 셈한 값을 읽는 한도가 켜져 있으면, 반영하지 못한 체결이 있음을 알거나 체결 내역의 읽기가 기한을 넘겨 이어지지 않거나 대사가 미룬 종목이 있는 동안 그 한도의 범위에 드는 매수는 `OrderRejectedEvent(reason="fills_unsettled: <상세>")`로 거부된다. 상태가 끝난 뒤에 다시 낸 매수는 나간다. 매도와 취소와 정정은 이 거부의 대상이 아니다. 판정은 [`rule-engine/07-rule-engine-core.md`](../rule-engine/07-rule-engine-core.md) 「빠진 체결이 있는 동안의 매수 (#4000)」가 정한다.

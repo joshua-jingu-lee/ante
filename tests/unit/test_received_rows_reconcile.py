@@ -56,6 +56,7 @@ from tests.unit.test_unfinished_lists_consumers import (
 __all__ = ["hands"]
 
 REASON = "자기 매도의 체결을 다 확인하지 못해 보정하지 않음"
+UNREAD = "마지막 체결 내역을 다 반영하지 못해 보정하지 않음"
 
 
 # ── 어댑터 ──
@@ -212,7 +213,8 @@ async def test_the_two_notices_keep_their_own_pace(hands: Hands) -> None:
 async def test_the_first_reconcile_after_a_boot_puts_off_an_outside_buy_too(
     hands: Hands,
 ) -> None:
-    """따라잡기가 끝까지 오지 않은 계좌의 첫 대사는 받은 종목의 외부 매수도 미룬다."""
+    """따라잡기가 끝까지 오지 않은 계좌의 첫 대사는 받은 종목의 외부 매수도 미룬다.
+    이력을 읽은 뒤의 대사가 고친다."""
     desk, exchange = await holding(hands, LOT + 2)
     await desk.give(_limit(SYMBOL, "sell"))
     exchange.hidden = set()
@@ -227,6 +229,8 @@ async def test_the_first_reconcile_after_a_boot_puts_off_an_outside_buy_too(
     scheduler = made.reconcile_schedulers[ACCOUNT]
     try:
         assert (await desk.trades.get_positions(desk.bot.bot_id))[0].quantity == LOT
+        exchange.cut = {HOLDINGS: NO_KEYS}
+        await poll_through(desk)
         await scheduler.run_once()
         (row,) = await desk.trades.get_positions(desk.bot.bot_id)
         assert row.quantity == LOT + 2
@@ -239,19 +243,23 @@ async def test_the_first_reconcile_after_a_boot_puts_off_an_outside_buy_too(
 
 @pytest.mark.parametrize(
     ("history", "corrections"),
-    [("cut", 1), ("cut_failed", 1), ("paper", 1), ("failed", 0), ("never", 0)],
+    [("cut", 0), ("cut_failed", 0), ("paper", 1), ("failed", 0), ("never", 0)],
 )
 async def test_a_past_buy_does_not_explain_the_manual_reconcile_either(
     hands: Hands, history: str, corrections: int
 ) -> None:
-    """보유가 온전한 수동 대사도 끊긴 목록을 받은 동안만 지난 날의 매수를 뺀다."""
+    """보유가 온전한 수동 대사도 끊긴 목록을 받은 동안만 지난 날의 매수를 뺀다. 마지막
+    이력을 다 반영하지 못했으면 고치지 않고 쉰다(#4000)."""
     ready = await world(hands, "buy_past", history)
     harness = _manual(ready)
     asked = {"account_id": ACCOUNT, "fix": True}
     ready.exchange.positions = {SYMBOL: HELD + 2}
     ready.exchange.cut = {}
+    ready.heard.clear()
     answer = await harness.send("broker.reconcile", asked)
     assert answer["result"]["corrections"] == corrections
+    told = {"cut": UNREAD, "cut_failed": UNREAD, "paper": "외부 매수"}
+    assert told.get(history, "ante 미반영 체결") in str(said(ready.heard))
     assert (await ready.book())[0] == HELD + 2 * corrections
 
     ready.exchange.cut = {HOLDINGS: NO_KEYS}
@@ -280,7 +288,8 @@ async def test_an_unreadable_tracker_only_stops_the_shrinking(
     monkeypatch: pytest.MonkeyPatch,
     history: str,
 ) -> None:
-    """추적기를 읽지 못하면 늘리는 보정은 하고, 이력이 온전하지 않으면 줄이지 않는다."""
+    """추적기를 읽지 못해도 이력을 다 반영했으면 고친다. 아니면 그 종목은 쉬고, 회는
+    예외로 끝나지 않는다(#4000)."""
     ready = await world(hands, "none", history)
 
     async def broken(*args: Any, **given: Any) -> Any:
@@ -295,8 +304,9 @@ async def test_an_unreadable_tracker_only_stops_the_shrinking(
     assert (REASON in str(told)) is not shrunk
     assert ("줄이는 보정을 쉼" in caplog.text) is not shrunk
     ready.exchange.positions = {SYMBOL: 12.0}
-    await ready.reconcile(NO_KEYS)
-    assert (await ready.book())[0] == 12.0
+    told = said(await ready.reconcile(NO_KEYS))
+    assert (await ready.book())[0] == (12.0 if shrunk else HELD)
+    assert (UNREAD in str(told)) is not shrunk
 
 
 @pytest.mark.parametrize("renumbered", [True, False])
@@ -458,10 +468,10 @@ async def test_a_past_sell_explains_until_it_expires(hands: Hands) -> None:
     assert (await ready.book())[0] == HELD - 3
 
 
-async def test_a_past_buy_that_fills_after_the_correction_counts_twice(
+async def test_a_past_buy_that_fills_after_a_cut_list_counts_once(
     hands: Hands,
 ) -> None:
-    """날이 바뀌고 폴이 답을 받기 전의 대사는 증권사의 수량으로 고친다."""
+    """날이 바뀌고 폴이 답을 받기 전의 대사는 쉬어, 뒤의 체결이 한 번만 든다(#4000)."""
     ready = await bench(hands)
     odno = await ready.order("buy")
     await ready.poll(cut=NO_KEYS)
@@ -469,11 +479,10 @@ async def test_a_past_buy_that_fills_after_the_correction_counts_twice(
     ready.exchange.fill(4.0, odno=odno)
     ready.exchange.positions = {SYMBOL: HELD + 4}
     await ready.reconcile(NO_KEYS)
-    assert (await ready.book())[0] == HELD + 4
+    assert (await ready.book())[0] == HELD
     await ready.poll()
-    assert (await ready.book())[0] == HELD + 8
-    await ready.reconcile(NO_KEYS)
     assert (await ready.book())[0] == HELD + 4
+    assert await ready.reconcile(NO_KEYS) == []
 
 
 async def test_a_past_buy_still_explains_when_the_key_is_broken(hands: Hands) -> None:
@@ -484,5 +493,8 @@ async def test_a_past_buy_still_explains_when_the_key_is_broken(hands: Hands) ->
         assert "ante 미반영 체결" in str(said(await ready.reconcile(shape)))
         assert (await ready.book())[0] == HELD
     await ready.poll(cut=NO_KEYS)
+    assert UNREAD in str(said(await ready.reconcile(WHOLE)))
+    assert (await ready.book())[0] == HELD
+    await ready.poll()
     await ready.reconcile(WHOLE)
     assert (await ready.book())[0] == HELD + 2

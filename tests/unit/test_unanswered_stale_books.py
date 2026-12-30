@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -16,8 +16,16 @@ from ante.bot.providers.live import LivePortfolioView
 from ante.core import clock
 from ante.core.fill_report import UnfitFill
 from ante.trade.reconciler import REASON_UNATTRIBUTED_HOLDING
-from tests.unit._fill_verdicts import BOT_APART, LOSS, judged, use
-from tests.unit._stop_limit_rig import ACCOUNT, BOT, SYMBOL, Hands, signal
+from tests.unit._fill_verdicts import (
+    BOT_APART,
+    LOSS,
+    SAME,
+    SIZE,
+    UNREALIZED,
+    judged,
+    use,
+)
+from tests.unit._stop_limit_rig import ACCOUNT, BOT, SYMBOL, Hands, signal, within
 from tests.unit._unanswered_readers import _row, _written, opened
 from tests.unit._unanswered_rig import World, lose
 from tests.unit.test_unanswered_books import book, reconcile
@@ -75,11 +83,17 @@ async def _doubted(at: World, kind: str) -> None:
         await tracker.mark_terminal(order_id, "cancelled")
         tracker._history_seen.clear()
         tracker.asking_history(ACCOUNT, day)
+    elif kind == "UNREAD":
+        [order_id] = await at.desk.give(signal("limit"))
+        await tracker.mark_terminal(order_id, "cancelled")
+        tracker.asking_history(ACCOUNT, day)
     doubt = await tracker.fill_doubt(ACCOUNT, SYMBOL)
     assert (doubt.name if doubt else "") == kind
 
 
-@pytest.mark.parametrize("kind", ["", "UNANSWERED", "NAMELESS", "HELD", "UNSEEN"])
+@pytest.mark.parametrize(
+    "kind", ["", "UNANSWERED", "NAMELESS", "HELD", "UNSEEN", "UNREAD"]
+)
 @pytest.mark.parametrize("side", ["sell", "buy"])
 async def test_a_sell_of_the_whole_book_misses_the_real_holding(
     at: World, side: str, kind: str
@@ -159,9 +173,56 @@ async def test_a_sell_is_booked_at_the_cost_the_reconcile_did_not_correct(
     assert bool(await judged(desk, BOT_APART)) is not unknown
 
 
+@pytest.mark.parametrize("kind", ["", "UNREAD"])
+async def test_outside_trades_that_cancel_out_leave_the_cost_uncorrected(
+    at: World, kind: str
+) -> None:
+    """쉬는 동안의 외부의 매매가 서로 지워져 수량이 같아지면 대사가 평단을 고치지
+    않는다. 미실현 손실의 규칙이 그 평단으로 판정하고, 수량이 다시 달라진 뒤의 대사가
+    고친다. 뒤의 PR이 닫는다."""
+    desk, ledger = at.desk, cast(Any, at.exchange)
+    counted, cost = ledger.holdings, 1000.0
+    ledger.holdings = lambda: {s: (q, q * cost) for s, (q, _) in counted().items()}
+    desk.engine.set_unrecovered_buy_overlap(BOT, True)
+
+    async def bought() -> str:
+        desk.treasury._sync_interval_seconds = 10**9
+        await within(desk.treasury._do_sync(desk.broker, desk.positions))
+        use(desk, UNREALIZED, 5500.0)
+        return await judged(desk, SAME)
+
+    await _doubted(at, kind)
+    _outside(at, "buy")
+    cost = 1100.0
+    await reconcile(at)
+    at.exchange.extra.append(
+        _row(at, "0000000078", 3.0, ord_qty="3", sll_buy_dvsn_cd="01")
+    )
+    await reconcile(at)
+    desk.tracker.history_applied(ACCOUNT)
+    await reconcile(at)
+    held = await desk.positions.get_current(BOT, SYMBOL, account_id=ACCOUNT)
+    assert held["quantity"] == _held(at) == 10.0
+    assert (held["avg_entry_price"] == cost) is (kind == "")
+    assert desk.tracker.rests(ACCOUNT) == []
+    assert (await bought() == "") is (kind != "")
+    at.exchange.extra.append(_row(at, "0000000079", 1.0, ord_qty="1"))
+    await reconcile(at)
+    assert "exceed" in await bought()
+
+
 async def test_a_buy_left_open_after_the_rest_keeps_the_difference(at: World) -> None:
     """보내는 중에 대사와 겹친 매수가 열린 채 남으면, 다음 대사가 그 차이를 그 주문의
-    것으로 보고 건너뛴다. 그 주문이 끝난 뒤의 대사가 고친다."""
+    것으로 보고 건너뛴다. 그 주문이 끝난 뒤의 대사가 고친다. 그동안 그 보유를 읽는
+    규칙의 매수는 막힌다."""
+    desk = at.desk
+    desk.engine.set_unrecovered_buy_overlap(BOT, True)
+
+    async def bought(limit: float) -> str:
+        await within(desk.treasury._do_sync(desk.broker, desk.positions))
+        use(desk, SIZE, limit)
+        return await judged(desk, SAME)
+
     tracker = at.desk.tracker
     await _written(at, BOT, sent=False)
     _outside(at, "buy")
@@ -181,10 +242,14 @@ async def test_a_buy_left_open_after_the_rest_keeps_the_difference(at: World) ->
         submitted_at=clock.now(None).isoformat(),
         order_price=1000.0,
     )
-    assert tracker.doubts(ACCOUNT) == []
     for _ in range(2):
         await reconcile(at)
         assert await book(at) == before != _held(at)
+        for limit in (12000.0, 90000.0):
+            assert await bought(limit) == "fills_unsettled: reconcile_pending"
     await tracker.mark_terminal(at.order_id, "cancelled")
     await reconcile(at)
     assert await book(at) == _held(at)
+    assert tracker.doubts(ACCOUNT) == []
+    assert "exceed" in await bought(12000.0)
+    assert await bought(90000.0) == ""

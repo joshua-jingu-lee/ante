@@ -23,6 +23,7 @@ from ante.eventbus.events import (
     OrderValidatedEvent,
 )
 from ante.rule.engine import build_rules
+from ante.trade.order_tracker import FillDoubt
 from ante.trade.reconciler import PositionReconciler
 from tests.unit import _unanswered_rig as rig
 from tests.unit._async_test_utils import until
@@ -178,11 +179,11 @@ async def _next_day(at: World) -> None:
 
 
 @pytest.mark.parametrize("rule", RULES)
-async def test_after_the_doubt_of_the_day_ends_a_buy_is_judged_by_the_stale_holding(
+async def test_after_the_doubt_of_the_day_ends_a_buy_waits_for_the_reconcile(
     at: World, rule: str
 ) -> None:
-    """받아들이는 대가: 까닭이 풀린 뒤 다음 대사까지는, 대사가 쉬는 동안 고치지 못한
-    보유로 매수를 판정한다. 까닭이 선 동안에는 막히고 대사의 뒤에는 규칙대로다."""
+    """까닭이 풀린 뒤에도 대사가 다시 판정할 때까지는 고치지 못한 보유로 매수를
+    판정하지 않고 막는다. 대사의 뒤에는 규칙대로다."""
     await lose(at, *ORDERS["지정가 매수"], None)
     at.exchange.extra = [_stray(at)]
     await _next_day(at)
@@ -193,8 +194,9 @@ async def test_after_the_doubt_of_the_day_ends_a_buy_is_judged_by_the_stale_hold
     at.exchange.extra[0]["odno"] = "0000000077"
     await _next_day(at)
     assert at.desk.tracker.submissions.unknown(ACCOUNT) == []
-    assert at.desk.tracker.doubts(ACCOUNT) == []
-    assert (await judged(at, rule), await book(at)) == ("", before)
+    assert [d.kind for d in at.desk.tracker.doubts(ACCOUNT)] == [FillDoubt.RESTED]
+    pending = "fills_unsettled: reconcile_pending"
+    assert (await judged(at, rule), await book(at)) == (pending, before)
 
     await reconcile(at)
     assert await book(at) == at.exchange.holdings()[SYMBOL][0] != before
