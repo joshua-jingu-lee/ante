@@ -27,7 +27,7 @@ LIVE, PAPER, GATEWAY = (3, 1.15), (1, 1.15), (3, 1.0)
 "한도와 창. 어댑터의 실전과 모의, 게이트웨이."
 GOES, CUT, FAILS, SLOW = "goes", "cut", "fails", "slow"
 COME, GONE, LEFT = "come", "gone", "left"
-YIELDS = 10
+YIELDS = 2
 
 
 @dataclass(frozen=True)

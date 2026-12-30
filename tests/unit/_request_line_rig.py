@@ -42,7 +42,7 @@ NONE, POLL, DAY, BALANCE, PRICE, PAGES, MIXED, CROWD, READY = (
 )
 """조회의 종류. ``crowd`` 는 섞인 조회에 다른 봇의 새 주문이 끊이지 않는 창이다.
 ``ready`` 는 거기서 그 주문이 매도이고, 모든 매도가 해외의 매도처럼 보유를 묻고 나간다.
-해외 어댑터는 주문을 아직 받지 않아, 실제의 준비만 국내 어댑터의 줄에 함께 세운다."""
+해외 어댑터는 취소를 아직 보내지 않아, 실제의 준비만 국내 어댑터의 줄에 함께 세운다."""
 CROWDS = (CROWD, READY)
 READS = (POLL, DAY, BALANCE, PRICE, PAGES)
 LOADS = (NONE, *READS, MIXED, *CROWDS)
@@ -66,15 +66,22 @@ class Line:
     gone: list[bool] = field(default_factory=list)
     most: int = 0
     "주문 하나가 줄에 선 동안 그 앞에 나간 조회의 최대."
+    apart: float | None = None
+    """조회가 둘 이상 끼어든 주문에서, 첫째 뒤의 조회 하나마다 앞에 나간 주문의 수의
+    최소. 그런 주문이 없으면 없다."""
 
     def watched(self, wait: Callable[[], Awaitable[None]]) -> Any:
         async def waited() -> None:
             reading, before = _READING.get(), len(self.gone)
             await wait()
             passed = sum(self.gone[before:])
+            orders = len(self.gone) - before - passed
             self.gone.append(reading)
             if not reading:
                 self.most = max(self.most, passed)
+                if passed > 1:
+                    apart = orders / (passed - 1)
+                    self.apart = min(apart, self.apart or apart)
 
         return waited
 
@@ -87,6 +94,7 @@ class Times:
     "정지가 거둔 주문마다 증권사가 취소를 받은 때."
     passed: list[int] = field(default_factory=list)
     "게이트웨이의 줄과 어댑터의 줄에서 주문 하나의 앞에 끼어든 조회의 최대."
+    apart: list[float | None] = field(default_factory=list)
 
 
 def waiting(sleeps: _cancel_times.Sleeps) -> Any:
@@ -305,6 +313,7 @@ class LineCell(_Cell):
         return Times(
             done=list(self.seen.done),
             passed=[line.most for line in self.lines],
+            apart=[line.apart for line in self.lines],
         )
 
 
@@ -357,6 +366,7 @@ class Step:
     cancelled: float | None
     rejected: list[str]
     passed: list[int]
+    apart: list[float | None]
 
 
 async def stepped(path: Path, first: str, load: str, limit: int) -> Step:
@@ -393,7 +403,13 @@ async def stepped(path: Path, first: str, load: str, limit: int) -> Step:
             rejected = [
                 u["reason"] for u in desk.script.updates if u["status"] == "rejected"
             ]
-            return Step(cell.placed, cell.seen.done[0], rejected, cell.times().passed)
+            return Step(
+                cell.placed,
+                cell.seen.done[0],
+                rejected,
+                cell.times().passed,
+                cell.times().apart,
+            )
         finally:
             await within(desk.shut())
 

@@ -13,7 +13,7 @@ from ante.core import clock
 
 logger = logging.getLogger(__name__)
 
-YIELDS = 10
+YIELDS = 2
 
 _ORDER: ContextVar[bool] = ContextVar("order_place", default=False)
 

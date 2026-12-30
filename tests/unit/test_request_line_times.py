@@ -6,6 +6,7 @@ import asyncio
 import json
 from collections import deque
 from collections.abc import Awaitable, Iterator
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +42,11 @@ BEFORE: dict[str, Any] = json.loads(
         encoding="utf-8"
     )
 )
+LATE = pytest.mark.deadline_fact(
+    "step",
+    "모의의 창을 다른 주문이 채우면 취소 여덟이 단계의 기한을 넘고 뒤에서 이어진다",
+)
+"고치기 전에도 넘던 칸뿐이다."
 EPSILON = 0.02
 "때는 소수 둘째 자리로 적는다."
 TIMED_OUT = "market_buy_quote_unavailable: timeout"
@@ -55,11 +61,18 @@ def _late(was: float, now: float) -> bool:
     return now > was + EPSILON
 
 
+def _apart(cell: dict[str, Any]) -> bool:
+    """둘째부터의 조회마다 앞에 나간 주문이 둘 이상인지."""
+    return all(orders is None or orders >= 2 for orders in cell["apart"])
+
+
+@LATE
 @pytest.mark.parametrize("how", HALTS)
 async def test_no_cancel_of_a_halt_is_later_or_lost(tmp_path: Path, how: str) -> None:
     """증권사가 취소를 받은 때가 전보다 늦은 주문도, 받지 못한 주문도 없다.
 
-    취소 하나의 앞에 끼어든 조회는 줄마다 많아야 하나다.
+    취소 하나의 앞에 끼어든 조회는, 앞에 선 다른 주문이 둘보다 적으면 줄마다 많아야
+    하나이고 둘마다 하나가 더해진다.
     """
     chosen = [cell for cell in halts() if cell[0] == how]
     seen = await measure(tmp_path, chosen)
@@ -70,7 +83,7 @@ async def test_no_cancel_of_a_halt_is_later_or_lost(tmp_path: Path, how: str) ->
         for name, cell in seen.items()
         if any(map(_late, BEFORE[name]["done"], cell["done"]))
     } == set()
-    assert {name for name, cell in seen.items() if max(cell["passed"]) > 1} == set()
+    assert {name for name, cell in seen.items() if not _apart(cell)} == set()
 
 
 def test_the_table_before_shows_the_waiting() -> None:
@@ -95,7 +108,7 @@ async def test_the_orders_of_one_step_end_as_before_and_no_later(
     for name, now in seen.items():
         was = BEFORE[name]
         assert not _late(was["cancelled"], now["cancelled"]), name
-        assert max(now["passed"]) <= 1, name
+        assert _apart(now), name
         old, new = [[side for _, side in cell["sent"]] for cell in (was, now)]
         if (old, was["rejected"]) != (new, now["rejected"]):
             changed.add(name)
@@ -248,7 +261,7 @@ async def test_the_holdings_a_sell_waits_for_go_before_the_waiting_reads(
 async def test_a_long_list_stays_whole_while_orders_come_between_its_pages(
     sleeps: Sleeps,
 ) -> None:
-    """쪽마다 앞에 선 주문과 뒤에 온 열만 기다리고, 목록은 끝까지 온다."""
+    """쪽마다 앞에 선 주문과 뒤에 온 둘만 기다리고, 목록은 끝까지 온다."""
     wire = Wire()
     made = _real(wire)
     done = asyncio.Event()
@@ -275,7 +288,7 @@ async def test_a_long_list_stays_whole_while_orders_come_between_its_pages(
     assert len(reading.result()) == LAST_PAGE - 1
     places = [i for i, (name, _) in enumerate(wire.got) if name.endswith("ccld")]
     gaps = [b - a - 1 for a, b in zip(places, places[1:], strict=False)]
-    assert gaps == [10, *[3 + 10] * (LAST_PAGE - 2)]
+    assert gaps == [2, *[3 + 2] * (LAST_PAGE - 2)]
 
 
 async def _taken(
@@ -307,23 +320,82 @@ async def test_an_order_waits_only_for_the_slot_of_a_read_already_gone(
     assert seen == [(False, 0.1), (True, 1.1), (False, 2.1)]
 
 
-@pytest.mark.parametrize(("ahead", "reads"), [(0, 1), (9, 1), (10, 2), (19, 2)])
-async def test_the_reads_before_an_order_grow_with_every_ten_orders_ahead(
+@pytest.mark.parametrize(("ahead", "reads"), [(0, 1), (1, 1), (2, 2), (3, 2), (4, 3)])
+async def test_the_reads_before_an_order_grow_with_every_two_orders_ahead(
     sleeps: Sleeps, ahead: int, reads: int
 ) -> None:
-    """이미 열 번 내준 조회 하나와, 앞에 선 주문 열마다 하나가 더 나간다."""
+    """이미 두 번 내준 조회 하나와, 앞에 선 주문 둘마다 하나가 더 나간다."""
     limiter = RateLimiter(RateLimitConfig(max_requests=1, window_seconds=1.0))
     seen = await _taken(
         sleeps,
         (0.25, True, limiter.acquire()),
         *[(0.5, False, limiter.acquire()) for _ in range(3)],
-        *[(0.75, True, limiter.acquire()) for _ in range(10 + ahead)],
-        # 앞의 열이 나가 맨 앞의 조회가 열 번 내준 뒤에 온다
-        (10.5, True, limiter.acquire()),
+        *[(0.75, True, limiter.acquire()) for _ in range(2 + ahead)],
+        # 앞의 둘이 나가 맨 앞의 조회가 두 번 내준 뒤에 온다
+        (2.5, True, limiter.acquire()),
     )
     last = max(number for number, (order, _) in enumerate(seen) if order)
-    between = [order for order, at in seen[:last] if at > 10.5]
+    between = [order for order, at in seen[:last] if at > 2.5]
     assert (between.count(True), between.count(False)) == (ahead, reads)
+
+
+async def test_a_read_after_the_mark_is_a_read_again(sleeps: Sleeps) -> None:
+    """같은 태스크가 주문을 낸 뒤에 묻는 조회는 조회의 자리에 선다.
+
+    표지는 ``with`` 를 나오면 앞의 값으로 돌아온다. 안에서 난 예외로 나와도 그렇다.
+    """
+    limiter = RateLimiter(RateLimitConfig(max_requests=1, window_seconds=1.0))
+    gone: list[str] = []
+
+    async def ask(name: str) -> None:
+        await limiter.acquire()
+        gone.append(name)
+
+    async def ordering() -> None:
+        with order_place():
+            await ask("주문")
+        with suppress(RuntimeError), order_place():
+            raise RuntimeError
+        await ask("그 뒤의 조회")
+
+    async def reading() -> None:
+        await sleeps.sleep(0.25)
+        await ask("먼저 온 조회")
+
+    async def later() -> None:
+        await sleeps.sleep(0.5)
+        with order_place():
+            await ask("늦은 주문")
+
+    async def both() -> None:
+        with order_place():
+            with order_place(False):
+                await ask("안의 표지")
+
+    await sleeps.drive(ordering(), reading(), later(), both())
+    assert gone == ["주문", "안의 표지", "늦은 주문", "그 뒤의 조회", "먼저 온 조회"]
+
+
+async def test_a_request_that_leaves_wakes_the_next_in_time(sleeps: Sleeps) -> None:
+    """깨어 있던 요청이 끊기거나 나가면 다음이 깨어난다. 멎은 줄은 기한에 걸린다."""
+    limiter = RateLimiter(RateLimitConfig(max_requests=1, window_seconds=1.0))
+    await limiter.acquire()
+    gone: list[int] = []
+
+    async def ask(number: int) -> None:
+        await limiter.acquire()
+        gone.append(number)
+
+    asks = [asyncio.ensure_future(ask(number)) for number in range(3)]
+
+    async def cut() -> None:
+        await sleeps.sleep(0.5)
+        asks[0].cancel()
+        await asyncio.wait(asks)
+
+    async with asyncio.timeout(5.0):
+        await sleeps.drive(cut())
+    assert gone == [1, 2]
 
 
 async def test_an_order_that_comes_while_a_read_renews_the_token_goes_first(

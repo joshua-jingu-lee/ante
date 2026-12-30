@@ -8,7 +8,7 @@ from __future__ import annotations
 import ast
 from collections import Counter
 
-from ante.broker import kis
+from ante.broker import kis, kis_overseas
 from tests.unit.contracts.test_order_type_definitions import (
     _changed,
     _nodes,
@@ -138,12 +138,15 @@ def test_only_a_sell_asks_for_the_holdings_it_waits_for() -> None:
 
 def test_the_broker_orders_are_exactly_the_marked_codes() -> None:
     assert ORDERS == kis._ORDER_TR_IDS
+    abroad = [kis_overseas.BUY, kis_overseas.SELL]
+    assert {i for o in abroad for i in (o.live_tr_id, o.paper_tr_id)} <= ORDERS
     assert posts(_sources()) == {
         (KIS, "KISDomesticAdapter.place_order"): 1,
         (KIS, "KISDomesticAdapter.cancel_order"): 1,
         (KIS, "KISDomesticAdapter._cancel_once"): 1,
         (KIS, "KISDomesticAdapter._cancel_stop_limit"): 2,
         (KIS, "KISDomesticAdapter.modify_order"): 1,
+        (OVERSEAS, "KISOverseasAdapter._send_order"): 1,
     }
 
 
