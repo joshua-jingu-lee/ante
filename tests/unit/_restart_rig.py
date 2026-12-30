@@ -48,6 +48,7 @@ from ante.eventbus.events import (
     PositionMismatchEvent,
     ReconcileEvent,
 )
+from ante.rule.global_rules import TotalExposureLimitRule
 from ante.rule.strategy_rules import PositionSizeRule
 from ante.strategy import StrategyMeta
 from ante.strategy.loader import StrategyLoader
@@ -101,6 +102,7 @@ class Shop:
     rows: list[dict[str, Any]] = field(default_factory=list)
     history: str = ""
     holdings: str = ""
+    during: Callable[[], Awaitable[None]] | None = None
     asked: Counter[str] = field(default_factory=Counter)
 
 
@@ -124,6 +126,9 @@ class Till(MockBrokerAdapter):
 
     async def get_account_positions(self) -> list[dict[str, Any]]:
         self.shop.asked["holdings"] += 1
+        if self.shop.during is not None:
+            during, self.shop.during = self.shop.during, None
+            await during()
         return await self._answer(self.shop.holdings, await self.get_positions())
 
     async def _answer(self, how: str, rows: list[Any]) -> list[Any]:
@@ -218,7 +223,7 @@ def restart(path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Restart]:
         applied = await real_migrations(db, data_path=data_path)
         await service_module.AccountService(db=db, eventbus=None).initialize()  # type: ignore[arg-type]
         have = {r["account_id"] for r in await db.fetch_all("SELECT * FROM accounts")}
-        for account_id in made.shops.keys() - have:
+        for account_id in sorted(made.shops.keys() - have):
             await store(db, live(account_id, who=account_id))
         return applied
 
@@ -330,7 +335,7 @@ async def leave(s: main_module.Services, shop: Shop, account_id: str, why: str) 
     if not why:
         return
     await tracker.open(
-        order_id="known",
+        order_id=f"known-{account_id}",
         account_id=account_id,
         bot_id=bot_of(account_id),
         strategy_id="s1",
@@ -344,7 +349,7 @@ async def leave(s: main_module.Services, shop: Shop, account_id: str, why: str) 
         order_price=1000.0,
         exchange="KRX",
     )
-    await tracker.mark_terminal("known", "cancelled")
+    await tracker.mark_terminal(f"known-{account_id}", "cancelled")
     if why == HOLD:
         shop.rows.append(_row("0000001", "sell", 2.0))
 
@@ -369,16 +374,28 @@ async def poll(s: main_module.Services, account_id: str) -> None:
 
 
 async def judged(
-    s: main_module.Services, account_id: str, side: str = "buy", limit: float = 1e9
+    s: main_module.Services,
+    account_id: str,
+    side: str = "buy",
+    limit: float = 1e9,
+    *,
+    nth: int = 1,
+    whole: bool = False,
 ) -> str:
-    """한도를 켠 봇의 주문 하나의 거부의 사유. 통과면 빈 글이다."""
+    """한도를 켠 봇의 주문 하나의 거부의 사유. 통과면 빈 글이다. ``whole`` 이면 계좌의
+    합을 읽는 규칙이고, 아니면 그 봇과 종목만 읽는 규칙이다."""
     treasury = s.treasury_manager.get(account_id)
     broker = await s.account_service.get_broker(account_id)
     await treasury._do_sync(broker, s.position_history)
     engine = s.rule_engine_manager.get(account_id)
     engine._allow_unrecovered_buy_overlap_default = True
     engine.clear_rules()
-    engine.add_account_rule(PositionSizeRule("r", {"max_position_amount": limit}))
+    given = {"max_exposure_percent": 1.0, "max_exposure_amount": limit}
+    engine.add_account_rule(
+        TotalExposureLimitRule("r", given)
+        if whole
+        else PositionSizeRule("r", {"max_position_amount": limit})
+    )
     seen: list[Any] = []
 
     class _Bus:
@@ -390,7 +407,7 @@ async def judged(
         await engine._on_order_request(
             OrderRequestEvent(
                 account_id=account_id,
-                bot_id=bot_of(account_id),
+                bot_id=bot_of(account_id, nth),
                 strategy_id="s1",
                 symbol=SYMBOL,
                 side=side,

@@ -8,11 +8,14 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 import ante.main as main_module
+from ante.ipc.registry import _handle_broker_reconcile
+from ante.ipc.requests import BrokerReconcileRequest
 from ante.main import Services
 from ante.trade.order_tracker import FillDoubt
 from tests.unit._restart_rig import (
@@ -39,6 +42,7 @@ from tests.unit._restart_rig import (
     judged,
     leave,
     make_bot,
+    poll,
     put,
     restart,
     settle,
@@ -171,6 +175,185 @@ async def test_a_restart_after_the_reason_ended_forgets_the_mark(
     await server.up(body)
     assert server.at["_init_ipc"]["marks"] == set()
     assert server.at["_init_ipc"]["asked"] == {DOUBTED: 0}
+
+
+async def _unread_at_the_end(server: Restart) -> None:
+    """마지막 이력의 까닭이 선 채, 표지가 선 채 꺼진다. 사람이 산 것이 장부에 없다."""
+    server.shops[DOUBTED] = shop = Shop()
+
+    async def body(s: Services) -> None:
+        await make_bot(server, s, DOUBTED)
+        await put(s, DOUBTED)
+        await s.bot_manager.start_bot(bot_of(DOUBTED))
+        await leave(s, shop, DOUBTED, UNREAD)
+        shop.held, shop.history = {SYMBOL: 13.0}, "down"
+        with pytest.raises(ConnectionError):
+            await poll(s, DOUBTED)
+        await s.reconcile_schedulers[DOUBTED].run_once()
+        assert await judged(s, DOUBTED) == PENDING
+
+    await server.up(body)
+
+
+def _without_the_round(monkeypatch: pytest.MonkeyPatch) -> None:
+    """복원 뒤의 대사가 없던 때의 기동."""
+
+    async def nothing(_: Services) -> None:
+        return None
+
+    monkeypatch.setattr(main_module, "_rest_restored", nothing, raising=False)
+
+
+async def _passes_until_the_first_round(s: Services) -> None:
+    await s.bot_manager.start_bot(bot_of(DOUBTED))
+    assert await judged(s, DOUBTED, "buy", 12_000.0) == ""
+    await s.reconcile_schedulers[DOUBTED].run_once()
+    assert "exceed" in await judged(s, DOUBTED, "buy", 12_000.0)
+
+
+@pytest.mark.parametrize("before", [False, True])
+async def test_a_reason_the_boot_itself_ends_leaves_no_mark(
+    server: Restart, monkeypatch: pytest.MonkeyPatch, before: bool
+) -> None:
+    """받아들이는 대가: 까닭이 선 채 꺼졌어도 기동의 첫 폴이 이력을 다 읽어 까닭을
+    끝내면 표지가 없다. 복원 뒤의 대사가 없던 때(``before``)와 같다."""
+    await _unread_at_the_end(server)
+    server.shops[DOUBTED].history = ""
+    if before:
+        _without_the_round(monkeypatch)
+    await server.up(_passes_until_the_first_round)
+    assert server.at["_init_ipc"]["marks"] == set()
+    assert server.at["_init_ipc"]["asked"] == {DOUBTED: 0}
+
+
+@pytest.mark.parametrize("before", [False, True])
+async def test_a_reason_ended_while_the_boot_round_asks_leaves_no_mark(
+    server: Restart, monkeypatch: pytest.MonkeyPatch, before: bool
+) -> None:
+    """받아들이는 대가: 기동의 대사가 보유를 묻는 사이에 폴이 까닭을 끝내도 표지가
+    없다. 그 폴이 돈 뒤의 판정은 복원 뒤의 대사가 없던 때와 같다."""
+    await _unread_at_the_end(server)
+    shop = server.shops[DOUBTED]
+    shop.history = ""
+
+    async def stands(s: Services) -> None:
+        shop.history = "down"
+        with pytest.raises(ConnectionError):
+            await poll(s, DOUBTED)
+
+        async def reads() -> None:
+            shop.history = ""
+            await poll(s, DOUBTED)
+
+        shop.during = None if before else reads
+
+    server.before_restore = stands
+    if before:
+        _without_the_round(monkeypatch)
+
+    async def body(s: Services) -> None:
+        if before:
+            shop.history = ""
+            await poll(s, DOUBTED)
+        await _passes_until_the_first_round(s)
+
+    await server.up(body)
+    assert server.at["_init_ipc"]["marks"] == set()
+    assert server.at["_init_ipc"]["asked"] == {DOUBTED: 0 if before else 1}
+
+
+@pytest.mark.parametrize("why", ["", UNREAD])
+async def test_a_manual_fix_before_the_start_closes_what_the_restart_forgot(
+    server: Restart, why: str
+) -> None:
+    """표지가 없는 재기동의 뒤에도, 봇을 시작하기 앞의 ``--fix`` 가 멈춘 봇의 장부를
+    맞춘다. 까닭이 아직 서 있으면 맞추지 못하고 표지가 매수를 막는다."""
+    await _unread_at_the_end(server)
+    shop = server.shops[DOUBTED]
+    shop.history = ""
+
+    async def stands(s: Services) -> None:
+        shop.history = "down"
+        with pytest.raises(ConnectionError):
+            await poll(s, DOUBTED)
+
+    server.before_restore = stands if why else None
+
+    async def body(s: Services) -> None:
+        services: Any = SimpleNamespace(
+            account=s.account_service,
+            reconciler=main_module._build_reconciler(s),
+            bot_manager=s.bot_manager,
+            audit_logger=s.audit_logger,
+        )
+        request = BrokerReconcileRequest(account_id=DOUBTED, fix=True)
+        answer = await _handle_broker_reconcile(services, request, "ops")
+        await s.bot_manager.start_bot(bot_of(DOUBTED))
+        reason = await judged(s, DOUBTED, "buy", 12_000.0)
+        if why:
+            assert ([u["symbol"] for u in answer["unfixed"]], reason) == (
+                [SYMBOL],
+                PENDING,
+            )
+            return
+        assert (answer["corrections"], await book(s, DOUBTED)) == (1, 13.0)
+        assert "exceed" in reason
+
+    await server.up(body)
+
+
+@pytest.mark.parametrize("gone", [False, True])
+@pytest.mark.parametrize("before", [False, True])
+async def test_a_bot_added_beside_the_mark_waits_for_a_round(
+    server: Restart, monkeypatch: pytest.MonkeyPatch, before: bool, gone: bool
+) -> None:
+    """멈춘 봇이나 지운 봇의 표지가 선 계좌에 봇을 더하면, 계좌의 합을 읽는 규칙의
+    매수만 다음 대사까지 막힌다. 복원 뒤의 대사가 없던 때는 막지 않았다."""
+    await down(server, UNANSWERED, 13.0)
+    if before:
+        _without_the_round(monkeypatch)
+
+    async def body(s: Services) -> None:
+        if gone:
+            await s.bot_manager.delete_bot(bot_of(DOUBTED))
+        await make_bot(server, s, DOUBTED, 2)
+        await s.bot_manager.start_bot(bot_of(DOUBTED, 2))
+        await settle(s, server.shops[DOUBTED], DOUBTED)
+        held = "" if before else PENDING
+        assert await judged(s, DOUBTED, nth=2, whole=True) == held
+        assert await judged(s, DOUBTED, nth=2) == ""
+        assert await judged(s, DOUBTED, "sell", nth=2, whole=True) == ""
+        await s.reconcile_schedulers[DOUBTED].run_once()
+        assert await judged(s, DOUBTED, nth=2, whole=True) == ""
+
+    await server.up(body)
+
+
+@pytest.mark.parametrize("holdings", ["down", "hung", *ODD])
+async def test_an_account_that_fails_does_not_cost_the_next_its_mark(
+    server: Restart, monkeypatch: pytest.MonkeyPatch, holdings: str
+) -> None:
+    """앞의 계좌의 대사가 실패하거나 제한 시간을 넘겨도 뒤의 계좌의 표지는 선다."""
+    server.shops.update({DOUBTED: Shop(), PLAIN: Shop()})
+
+    async def first(s: Services) -> None:
+        for account_id, shop in server.shops.items():
+            await make_bot(server, s, account_id)
+            await put(s, account_id)
+            await leave(s, shop, account_id, UNSEEN)
+
+    await server.up(first)
+    monkeypatch.setattr(main_module, "RESTART_RECONCILE_SECONDS", 0.05)
+    for shop in server.shops.values():
+        shop.held, shop.history = {SYMBOL: 13.0}, "cut"
+    server.shops[DOUBTED].holdings = holdings
+
+    async def body(s: Services) -> None:
+        assert list(s.reconcile_schedulers) == [DOUBTED, PLAIN]
+
+    await server.up(body)
+    assert server.at["_init_ipc"]["asked"] == {DOUBTED: 1, PLAIN: 1}
+    assert {mark[0] for mark in server.at["_init_ipc"]["marks"]} == {PLAIN}
 
 
 async def test_a_cut_holding_list_still_rests_what_it_names(server: Restart) -> None:

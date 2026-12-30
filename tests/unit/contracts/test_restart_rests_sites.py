@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 
+import ante.main as main_module
 from tests.unit.contracts.test_order_type_definitions import (
     _changed,
     _nodes,
@@ -88,6 +89,18 @@ def test_only_a_doubted_account_is_asked_and_only_for_so_long() -> None:
     assert called(_sources(), "may_rest") == [BOOT]
     line = "        if s.order_tracker.may_rest(account_id):\n"
     assert guards(_changed(MAIN, line, "        if True:\n")) != expected
+
+
+def test_the_limit_is_one_number() -> None:
+    """계좌마다의 제한이라, 답이 없는 계좌의 수만큼 기동이 늦는다."""
+    assert main_module.RESTART_RECONCILE_SECONDS == 30.0
+    used = [
+        site
+        for site, node in _nodes(_sources())
+        if isinstance(node, ast.Name) and node.id == "RESTART_RECONCILE_SECONDS"
+    ]
+    assert used.count(BOOT) == 1
+    assert {path for path, _ in used} == {MAIN}
 
 
 def test_only_the_periodic_round_marks_for_a_stopped_bot() -> None:

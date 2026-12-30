@@ -1,13 +1,15 @@
 """멈춘 봇의 표지가 있는 동안 주기 대사는 앞당겨 돌지 않는다 (#3945 PR 3c-1).
 
 다시 띄운 뒤의 표지는 봇이 멈춘 채 선다. 멈춘 봇의 대사는 그것을 내리지 못하므로,
-앞당긴 회를 그때 쓰면 봇을 다시 실행한 뒤 온 주기를 막는다.
+앞당긴 회를 그때 쓰면 봇을 다시 실행한 뒤 온 주기를 막는다. 「세 확인 안」은 확인의
+사이마다 읽은 폴이 하나씩 끝날 때의 말이다.
 """
 
 from __future__ import annotations
 
 import pytest
 
+from ante.core import clock
 from tests.unit._received_rows_table import HELD, Bench
 from tests.unit._stop_limit_rig import SYMBOL, hands
 from tests.unit._unfinished_rig import ACCOUNT
@@ -31,6 +33,28 @@ async def test_the_round_comes_forward_after_the_bot_is_started(
     ran = await rounds(ready, monkeypatch, started + 3 * STEP, then=then)
     assert started < ran[0] <= min(started + 3 * STEP, 1800.0)
     assert (await ready.book())[0] == HELD + 3
+    assert ready.desk.tracker.rests(ACCOUNT) == []
+
+
+@pytest.mark.parametrize(("polled", "freed"), [(1000.0, 1020.0), (None, 1800.0)])
+async def test_a_late_poll_frees_the_mark_as_late(
+    ready: Bench, monkeypatch: pytest.MonkeyPatch, polled: float | None, freed: float
+) -> None:
+    """폴이 늦거나 실패하면 그만큼 늦게 풀리고, 읽은 폴이 오지 않으면 다음 주기다."""
+    ready.bots = "stopped"
+    _clear(ready)
+
+    def start() -> None:
+        ready.bots = "running"
+
+    def read() -> None:
+        began = clock.monotonic() + 1.0
+        ready.desk.tracker.expiry_done(ACCOUNT, began, 1e9)
+
+    then: Then = {700.0: start}
+    if polled is not None:
+        then[polled] = read
+    assert await rounds(ready, monkeypatch, 1900.0, then=then, read=False) == [freed]
     assert ready.desk.tracker.rests(ACCOUNT) == []
 
 
