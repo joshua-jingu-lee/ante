@@ -19,6 +19,7 @@ from ante.broker.stop_limit_watch import (
     WatchedPoll,
     notification,
 )
+from ante.broker.unanswered_orders import Answer, UnansweredOrders
 from ante.broker.unfinished_lists import NAMELESS_FILLS, uncounted
 from ante.broker.unfit_fills import UNSEEN, UnfitFills, excuse
 from ante.core import clock
@@ -159,6 +160,10 @@ class FillReconcileScheduler:
             self._symbol_label,
             lambda bot_id: self._tracker.is_refunded(bot_id),
         )
+        self._unanswered = UnansweredOrders(
+            account_id, order_tracker, eventbus, self._symbol_label
+        )
+        self._history_read = False
         self._strays: set[tuple[str, str]] = set()
         self._undated: dict[tuple[str, str], set[object]] = {}
         self._asked_day = ""
@@ -295,11 +300,27 @@ class FillReconcileScheduler:
 
     async def _poll_and_apply(self) -> int:
         """폴 하나를 돌고, 성공하든 실패하든 보류와 해석 오류를 알린다."""
+        self._history_read = False
+        await self._unanswered.look()
         try:
             return await self._poll()
         finally:
             if not cancel_requested():
                 await self._unfit.tell()
+                await self._ask_unanswered_day()
+
+    async def _ask_unanswered_day(self) -> None:
+        """지난 날의 접수 여부를 모르는 주문이 있는 하루를 따로 물어 끝낸다."""
+        with self._logging_watch_failure("접수 여부를 모르는 주문의 대조 실패"):
+            if not (day := self._unanswered.next_day()):
+                return
+            answer = None
+            zone = self._tracker.day_zone(self._account_id)
+            if self._history_read:
+                with self._logging_watch_failure("모르는 주문의 날의 조회 실패"):
+                    with uncounted(), unrecorded():
+                        answer = await self._ask(day, day, zone, apart=True)
+            await self._unanswered.settle(day, answer)
 
     async def _poll(self) -> int:
         """open·감시(만료 전) → history 1콜 → fallback → 만료 → 감시 → 보류된 날."""
@@ -324,6 +345,7 @@ class FillReconcileScheduler:
         if not candidate_dates:
             self._tracker.history_applied(self._account_id, apart_days)
             self._tracker.expiry_done(self._account_id)
+            self._history_read = True
             await self._tell_stop_limits()
             self._unfit.unasked()
             applied = await self._ask_held_day(held, "", today, zone)
@@ -342,7 +364,8 @@ class FillReconcileScheduler:
             rows, incomplete = await self._ask(from_date, today, zone)
         self._tracker.list_cut(self._account_id, incomplete)
         nameless = incomplete is not None and incomplete.query == NAMELESS_FILLS
-        self._unfit.readable(whole=incomplete is None or nameless)
+        self._history_read = incomplete is None or nameless
+        self._unfit.readable(whole=self._history_read)
         past = {o.order_id for o in open_orders if o.submitted_date < today}
         if incomplete is None or nameless:
             self._halted = past if nameless else set()
@@ -396,13 +419,14 @@ class FillReconcileScheduler:
         return all(excuse(o, d, held, self._halted, today) for o, d in asked)
 
     async def _ask(
-        self, start: str, end: str, zone: tzinfo
-    ) -> tuple[list[SeenRow], IncompleteListError | None]:
+        self, start: str, end: str, zone: tzinfo, *, apart: bool = False
+    ) -> Answer:
         """그 기간의 이력의 행과, 온전하지 않은 목록이면 그 오류."""
         try:
             history = await self._broker.get_order_history(from_date=start, to_date=end)
         except IncompleteListError as exc:
-            self._tracker.saw_nameless(self._account_id, start, exc.nameless)
+            if not apart:
+                self._tracker.saw_nameless(self._account_id, start, exc.nameless)
             return read_rows(exc.received, start, end, zone), exc
         return read_rows(history, start, end, zone), None
 

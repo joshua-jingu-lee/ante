@@ -26,7 +26,8 @@ EXCUSED = "self._unfit.reading(excused), unrecorded(excused)"
 REQUESTS: dict[tuple[str, str], str] = {
     ("_poll", "self._ask"): EXCUSED,
     ("_ask_held_day", "self._ask"): "uncounted(), unrecorded(self._excused(asked))",
-    ("_ask", "self._broker.get_order_history"): "부르는 두 자리가 정한다",
+    ("_ask_unanswered_day", "self._ask"): "uncounted(), unrecorded()",
+    ("_ask", "self._broker.get_order_history"): "부르는 세 자리가 정한다",
     ("_apply_position_fallback", "self._broker.get_positions"): ALWAYS,
     ("_ask_numbers", "self._broker.ask_living_orders"): "어댑터가 적지 않는다(#3946)",
 }
@@ -102,6 +103,7 @@ def test_the_failures_are_recorded_in_one_place() -> None:
         ("broker/kis.py", "KISBaseAdapter._request_with_cont")
     ]
     assert callers(sources, "unrecorded") == [
+        (POLLER, f"{OWNER}._ask_unanswered_day"),
         (POLLER, f"{OWNER}._poll"),
         (POLLER, f"{OWNER}._ask_held_day"),
     ]

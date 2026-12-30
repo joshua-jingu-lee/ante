@@ -375,7 +375,7 @@
 
 알림 발송 트리거.
 
-- 만드는 곳: `ante.account.gate`, `ante.account.service`, `ante.approval.handlers`, `ante.approval.service`, `ante.bot.executor`, `ante.bot.hook_line`, `ante.bot.leftover_orders`, `ante.bot.manager`, `ante.broker.circuit_breaker`, `ante.broker.fill_scheduler`, `ante.broker.stop_limit_watch`, `ante.broker.unfinished_lists`, `ante.broker.unfit_fills`, `ante.gateway.gateway`, `ante.main`, `ante.member.auth_service`, `ante.member.recovery_key_manager`, `ante.member.service`, `ante.report.draft`, `ante.rule.config_update`, `ante.rule.engine`, `ante.trade.daily_report`, `ante.trade.fill_applier`, `ante.trade.fill_outbox`, `ante.trade.reconciler`, `ante.trade.recorder`, `ante.treasury.treasury`
+- 만드는 곳: `ante.account.gate`, `ante.account.service`, `ante.approval.handlers`, `ante.approval.service`, `ante.bot.executor`, `ante.bot.hook_line`, `ante.bot.leftover_orders`, `ante.bot.manager`, `ante.broker.circuit_breaker`, `ante.broker.fill_scheduler`, `ante.broker.stop_limit_watch`, `ante.broker.unanswered_orders`, `ante.broker.unfinished_lists`, `ante.broker.unfit_fills`, `ante.gateway.gateway`, `ante.main`, `ante.member.auth_service`, `ante.member.recovery_key_manager`, `ante.member.service`, `ante.report.draft`, `ante.rule.config_update`, `ante.rule.engine`, `ante.trade.daily_report`, `ante.trade.fill_applier`, `ante.trade.fill_outbox`, `ante.trade.reconciler`, `ante.trade.recorder`, `ante.treasury.treasury`
 
 | 필드 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
