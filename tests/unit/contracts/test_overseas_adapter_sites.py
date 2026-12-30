@@ -5,7 +5,8 @@
   못한다.
 - 두 레지스트리와 프리셋에서 이 클래스와 ``kis-overseas`` 의 자리는 하나씩이다.
 - 어댑터의 공개 이름은 닫힌 표다. 기반 클래스에 공개 메서드가 늘어도 붉다.
-- 증권사로 보내는 자리는 두 함수이고 GET이다. 세션에 닿는 곳은 받기에 넘기는 한 줄이다.
+- 증권사로 보내는 자리는 조회의 두 함수(GET)와 신규 주문의 한 함수(POST)다. POST는
+  주문의 표의 행만 받는다. 세션에 닿는 곳은 받기에 넘기는 한 줄이다(#3963).
 - 조회의 표의 행은 조회 도구(``scripts/probe_kis_overseas.py``)의 같은 이름의 행과 같다.
 
 대조군은 실제 소스를 한 곳 바꿔 판정이 달라지는지 본다.
@@ -18,7 +19,7 @@ import importlib.util
 import re
 import sys
 from collections.abc import Mapping
-from dataclasses import replace
+from dataclasses import astuple, replace
 from pathlib import Path
 from typing import Any
 
@@ -26,11 +27,15 @@ import pytest
 
 from ante.account.presets import BROKER_PRESETS
 from ante.account.service import _BROKER_REGISTRY, _register_brokers
-from ante.broker import kis_overseas, unfinished_lists
+from ante.broker import kis, kis_overseas, unfinished_lists
 from ante.broker.base import BrokerAdapter
 from ante.broker.exceptions import BrokerError
 from ante.broker.kis import KISDomesticAdapter
-from ante.broker.kis_overseas import KISOverseasAdapter, OverseasQuery
+from ante.broker.kis_overseas import (
+    KISOverseasAdapter,
+    OverseasOrder,
+    OverseasQuery,
+)
 from ante.broker.registry import BROKER_REGISTRY
 from tests.unit.kis_overseas_adapter_kit import LIVE, master_replies, overseas
 from tests.unit.kis_overseas_master import masters
@@ -186,8 +191,9 @@ ANSWERS = {
     "prepare_order",
     "disconnect",
     "cancel_ends",
+    "place_order",
 }
-REFUSES = {"place_order", "cancel_order", "modify_order"}
+REFUSES = {"cancel_order", "modify_order"}
 INHERITED = {
     "connect",
     "health_check",
@@ -232,7 +238,14 @@ SENDS = {
     f"{CLASS}._get": "self._request",
     f"{CLASS}._get_all": "self._request_paginated",
 }
-"보내는 함수와, 그것이 한 번 부르는 공통부의 요청."
+"조회를 보내는 함수와, 그것이 한 번 부르는 공통부의 요청."
+SEND_ORDER = f"{CLASS}._send_order"
+ORDERS = {
+    "BUY": ("/uapi/overseas-stock/v1/trading/order", "TTTT1002U", "VTTT1002U", ""),
+    "SELL": ("/uapi/overseas-stock/v1/trading/order", "TTTT1006U", "VTTT1001U", "00"),
+}
+"주문의 표의 행: 경로, 실전과 모의투자의 거래 코드, 매도의 칸. 스펙 09의 표다."
+_TABLES = ("OverseasQuery", "OverseasOrder")
 FETCH = f"{CLASS}._fetch"
 _TR_ID = re.compile(r"[A-Z]{3,5}\d{4,}[A-Z]?")
 _FORBIDDEN = {
@@ -241,7 +254,6 @@ _FORBIDDEN = {
     "getattr",
     "vars",
     "__dict__",
-    "POST",
     "ClientSession",
 }
 
@@ -267,14 +279,52 @@ def _attributes(tree: ast.AST, pattern: str) -> list[ast.Attribute]:
 
 
 def _rows(tree: ast.Module) -> list[ast.Call]:
-    """모듈의 맨 위에서 이름에 넣은 조회의 행."""
+    """모듈의 맨 위에서 이름에 넣은 조회와 주문의 행."""
     return [
         node.value
         for node in tree.body
         if isinstance(node, ast.Assign)
         and isinstance(node.value, ast.Call)
-        and ast.unparse(node.value.func) == "OverseasQuery"
+        and ast.unparse(node.value.func) in _TABLES
     ]
+
+
+def _order_violations(tree: ast.Module) -> list[str]:
+    """신규 주문을 보내는 자리의 규칙을 어긴 것."""
+    found = []
+    functions = _functions(tree)
+    sender = functions[SEND_ORDER]
+    posts = [
+        node
+        for node in ast.walk(sender)
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == "self._request"
+    ]
+    written = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and node.value == "POST"
+    ]
+    if len(posts) != 1 or [post.args[0] for post in posts] != written:
+        found.append("POST를 글자로 쓰는 자리가 하나가 아니다")
+    elif [ast.unparse(arg) for arg in posts[0].args[1:]] != [
+        "f'{self.base_url}{order.path}'",
+        "order.paper_tr_id if self.is_paper else order.live_tr_id",
+    ]:
+        found.append("주문의 표의 행을 보내지 않는다")
+    uses = [
+        (where, ast.unparse(node.args[0]))
+        for where, function in functions.items()
+        for node in ast.walk(function)
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == "self._send_order"
+    ]
+    row = "order = BUY if side == 'buy' else SELL"
+    if (
+        uses != [(f"{CLASS}.place_order", "order")]
+        or len(_attributes(tree, "_send_order")) != 1
+        or row not in ast.unparse(functions[f"{CLASS}.place_order"])
+    ):
+        found.append("주문을 보내는 함수를 부르는 자리가 다르다")
+    return found
 
 
 def _violations(source: str) -> list[str]:
@@ -288,7 +338,8 @@ def _violations(source: str) -> list[str]:
         for node in ast.walk(functions[where])
         if isinstance(node, ast.Call) and ast.unparse(node.func) == name
     ]
-    if len(sends) != len(SENDS) or len(_attributes(tree, "_request.*")) != len(SENDS):
+    requests = len(_attributes(tree, "_request.*"))
+    if len(sends) != len(SENDS) or requests != len(SENDS) + 1:
         found.append("요청의 함수를 가리키는 자리가 다르다")
     elif any(ast.unparse(send.args[0]) != "'GET'" for send in sends):
         found.append("요청의 방법이 글자 GET이 아니다")
@@ -298,6 +349,7 @@ def _violations(source: str) -> list[str]:
         for where in SENDS
     ):
         found.append("조회의 표의 행을 보내지 않는다")
+    found += _order_violations(tree)
     sessions = [
         ast.unparse(node)
         for node in ast.walk(functions[FETCH])
@@ -322,10 +374,10 @@ def _violations(source: str) -> list[str]:
     built = [
         node
         for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and ast.unparse(node.func) == "OverseasQuery"
+        if isinstance(node, ast.Call) and ast.unparse(node.func) in _TABLES
     ]
     if len(built) != len(_rows(tree)):
-        found.append("표의 밖에서 조회의 행을 만든다")
+        found.append("표의 밖에서 조회나 주문의 행을 만든다")
     return found
 
 
@@ -388,7 +440,38 @@ _METHOD = "    def get_commission_info(self)"
             _METHOD,
             '    def x(self):\n        return OverseasQuery("a", "b", "c", None)\n\n'
             + _METHOD,
-            "표의 밖에서 조회의 행",
+            "표의 밖에서 조회나 주문의 행",
+        ),
+        (
+            _METHOD,
+            '    async def x(self):\n        await self._request("POST", "", "")\n\n'
+            + _METHOD,
+            "POST를 글자로 쓰는 자리",
+        ),
+        (
+            '                "POST",\n',
+            "                method,\n",
+            "POST를 글자로 쓰는 자리",
+        ),
+        (
+            '                f"{self.base_url}{order.path}",\n',
+            '                f"{self.base_url}{PRICE.path}",\n',
+            "주문의 표의 행을",
+        ),
+        (
+            "order.paper_tr_id if self.is_paper else order.live_tr_id",
+            "order.live_tr_id",
+            "주문의 표의 행을",
+        ),
+        (
+            '        raise _refused("취소")\n',
+            '        return bool(await self._send_order(BUY, {"ODNO": order_id}))\n',
+            "주문을 보내는 함수를 부르는",
+        ),
+        (
+            "order = BUY if side == ",
+            "order = SELL if side == ",
+            "주문을 보내는 함수를 부르는",
         ),
     ],
     ids=[
@@ -405,11 +488,29 @@ _METHOD = "    def get_commission_info(self)"
         "tr-id",
         "path",
         "row-elsewhere",
+        "post-elsewhere",
+        "post-variable",
+        "order-path",
+        "order-code",
+        "cancel-sends",
+        "row-of-the-other-side",
     ],
 )
 def test_control_another_way_out_is_seen(old: str, new: str, why: str) -> None:
     changed = _replaced(_sources()[MODULE], old, new)
     assert any(why in item for item in _violations(changed))
+
+
+def test_the_order_table_is_the_written_two() -> None:
+    rows = {
+        name: astuple(value)
+        for name, value in vars(kis_overseas).items()
+        if type(value) is OverseasOrder
+    }
+    assert rows == ORDERS
+    codes = {code for _, live, paper, _ in rows.values() for code in (live, paper)}
+    assert codes == kis._OVERSEAS_NEW_ORDER_TR_IDS
+    assert codes < kis._NEW_ORDER_TR_IDS and codes < kis._ORDER_TR_IDS
 
 
 # ── 조회 도구와의 대조 ──────────────────────────────────────────────────────

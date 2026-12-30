@@ -2,7 +2,7 @@
 
 소켓을 열지 않는다. ``aiohttp`` 의 세션에서 제품이 쓰는 것만 흉내 낸다. 요청의 방법과
 주소와 인자를 그대로 적고, 리다이렉트는 끄지 않으면 실제처럼 따라간다. 한 주소의 답은
-``Reply`` 이거나 요청의 인자를 받아 답을 만드는 함수다.
+``Reply`` 이거나 요청의 인자나 바디를 받아 답을 만드는 함수다.
 """
 
 from __future__ import annotations
@@ -119,7 +119,8 @@ class FakeWire:
         if self.closed:
             raise RuntimeError("Session is closed")
         follow = options.get("allow_redirects", True)
-        return _Context(self, url, follow, options.get("params") or {})
+        given = options.get("params") or options.get("json") or {}
+        return _Context(self, url, follow, given)
 
     def get(self, url: str, **options: Any) -> _Context:
         return self._sent("GET", url, options)
