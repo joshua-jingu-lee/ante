@@ -18,6 +18,7 @@ from ante.core.amounts import slack
 from ante.core.fill_report import (
     HeldFillError,
     PriceBasis,
+    Stage,
     UnfitFill,
     order_number_key,
     sent_symbol,
@@ -25,7 +26,7 @@ from ante.core.fill_report import (
 from ante.core.time import UnreadableTimezoneError, business_date
 from ante.core.uncancelled import run_to_end
 from ante.trade.order_numbers import FoldedFills, NumberRow, fold_fills, living_number
-from ante.trade.order_submissions import OrderSubmissions, Stage, Submission
+from ante.trade.order_submissions import OrderSubmissions, Submission
 
 if TYPE_CHECKING:
     from ante.broker.exceptions import IncompleteListError

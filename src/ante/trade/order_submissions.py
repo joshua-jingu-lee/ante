@@ -9,9 +9,9 @@ import json
 import logging
 from collections.abc import Awaitable, Callable, Collection
 from dataclasses import astuple, dataclass, replace
-from enum import Enum, auto
 from typing import TYPE_CHECKING, Any
 
+from ante.core.fill_report import Stage
 from ante.core.notice_interval import NoticeInterval
 
 if TYPE_CHECKING:
@@ -72,13 +72,6 @@ class Submission:
     submitted_date: str
     broker_order_id: str | None = None
     absent_at: str | None = None
-
-
-class Stage(Enum):
-    """끝이 정해지지 않은 제출의 때: 보내는 중, 접수 여부를 모름."""
-
-    SENDING = auto()
-    UNKNOWN = auto()
 
 
 @dataclass(eq=False, slots=True)

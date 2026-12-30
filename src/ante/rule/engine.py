@@ -24,7 +24,7 @@ from ante.broker.unfit_fills import (
     missing_notice,
 )
 from ante.core import clock
-from ante.core.fill_report import sent_symbol
+from ante.core.fill_report import Stage, sent_symbol
 from ante.core.market_data_vocab import quantity_fits, symbol_fits, symbol_shape
 from ante.core.notice_interval import NOTICE_INTERVAL_HOURS, NoticeInterval
 from ante.core.price import (
@@ -58,7 +58,6 @@ from ante.rule.strategy_rules import (
     TradeFrequencyRule,
     UnrealizedLossLimitRule,
 )
-from ante.trade.order_submissions import Stage
 
 if TYPE_CHECKING:
     from ante.account.models import Account

@@ -8,7 +8,7 @@ import math
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from enum import StrEnum
+from enum import Enum, StrEnum, auto
 from typing import Any
 
 
@@ -30,6 +30,13 @@ def sent_quantity(quantity: float) -> int:
 def known_amount(value: float | None) -> float | None:
     """유한한 양수면 그 값, 아니면 모름(``None``)."""
     return value if value is not None and math.isfinite(value) and value > 0 else None
+
+
+class Stage(Enum):
+    """끝이 정해지지 않은 제출의 때: 보내는 중, 접수 여부를 모름."""
+
+    SENDING = auto()
+    UNKNOWN = auto()
 
 
 class PriceBasis(StrEnum):

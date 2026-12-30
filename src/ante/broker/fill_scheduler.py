@@ -28,6 +28,7 @@ from ante.core.fill_report import (
     FillMismatchError,
     FillReport,
     PriceBasis,
+    Stage,
     UnfitFill,
     known_amount,
     order_number_key,
@@ -37,7 +38,6 @@ from ante.core.time import business_date, day_bounds
 from ante.core.time import business_date_kst as business_date_kst
 from ante.core.uncancelled import cancel_requested
 from ante.eventbus.events import NotificationEvent
-from ante.trade.order_submissions import Stage
 
 if TYPE_CHECKING:
     from ante.broker.base import BrokerAdapter
