@@ -120,6 +120,24 @@ async def test_only_an_unknown_overseas_order_leaves_its_record(
     assert desk.titles() == (["주문 접수 여부 미상"] if unknown else [])
 
 
+async def test_an_order_limited_to_the_end_fails_and_leaves_no_record(
+    desk: Desk,
+) -> None:
+    """끝까지 한도인 주문은 실패로 끝나고 추적과 제출의 기록이 남지 않는다."""
+    wallet = Wallet()
+    place_overseas(desk, wallet)
+    limited = Reply.of({"rt_cd": "1", "msg_cd": "EGW00201"})
+    wallet.wire.replies[f"{LIVE}{ORDER_PATH}"] = limited
+    wallet.adapter._retry_handler._backoff_base = 0.0
+    for given in (1, 2):
+        await desk.give(signal("limit", quantity=1.0))
+        assert desk.codes() == ["EGW00201"] * given
+        assert [m for m, _, _ in wallet.wire.calls].count("POST") == 4 * given
+        for table in ("order_tracker", "order_submissions"):
+            assert await desk.db.fetch_all(f"SELECT * FROM {table}") == [], table
+        assert (desk.reserved(), desk.titles()) == ({}, [])
+
+
 async def test_the_overseas_order_is_tracked_by_its_number(desk: Desk) -> None:
     """나간 주문은 받은 번호로 추적되고, 정수가 아닌 수량은 요청 없이 실패한다."""
     bodies = place_overseas(desk, Wallet())

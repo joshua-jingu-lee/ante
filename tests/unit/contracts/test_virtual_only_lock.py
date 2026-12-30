@@ -28,7 +28,10 @@ from typing import Any
 import pytest
 
 from ante.account import service as service_module
-from ante.account.errors import AccountImmutableFieldError, InvalidBrokerTypeError
+from ante.account.errors import (
+    AccountImmutableFieldError,
+    InvalidBrokerTypeError,
+)
 from ante.account.models import TradingMode
 from ante.account.presets import VIRTUAL_ONLY_BROKER_TYPES
 from ante.account.readiness import ReadinessFlag
@@ -589,6 +592,62 @@ async def test_control_the_gate_keeps_the_cancel_and_modify_from_the_adapter(
         if isinstance(e, OrderCancelFailedEvent | OrderModifyRejectedEvent)
     ]
     assert refused == [OrderModifyRejectedEvent, OrderCancelFailedEvent] * 2
+
+
+# ── 삭제 ────────────────────────────────────────────────────────────────────
+
+
+class _Keeping(dict[str, Any]):
+    """꺼내도 남는 사전. 삭제가 어댑터를 버리지 않는 대조군이다."""
+
+    def pop(self, key: str, *default: Any) -> Any:
+        return self.get(key, *default)
+
+
+@pytest.mark.parametrize("keeps", [False, True], ids=["product", "control"])
+async def test_a_deleted_account_leaves_no_adapter(
+    accounts: AccountService, monkeypatch: pytest.MonkeyPatch, keeps: bool
+) -> None:
+    """삭제된 계좌의 어댑터는 남지 않는다. 버리지 않게 바꾼 대조군에서는 남는다."""
+
+    async def connect(_: Any) -> None:
+        return None
+
+    monkeypatch.setattr(KISOverseasAdapter, "connect", connect)
+    await accounts.create(us_account())
+    if keeps:
+        accounts._brokers = _Keeping()
+    made = await accounts.get_broker(US)
+    assert isinstance(made, KISOverseasAdapter)
+    await accounts.delete(US, deleted_by="시험")
+    assert (await accounts.get_cached_broker(US) is made) is keeps
+
+
+def _forgets(sources: dict[str, str], name: str) -> list[str]:
+    """계좌마다의 사전에서 꺼내거나 비우는 메서드."""
+    return [
+        method.name
+        for method in ast.walk(ast.parse(sources[SERVICE]))
+        if isinstance(method, ast.AsyncFunctionDef | ast.FunctionDef)
+        for node in ast.walk(method)
+        if (
+            isinstance(node, ast.Call)
+            and ast.unparse(node.func)
+            in {f"self.{name}.{way}" for way in ("pop", "popitem", "clear")}
+        )
+        or (isinstance(node, ast.Delete) and f"self.{name}[" in ast.unparse(node))
+    ]
+
+
+def test_the_account_and_its_adapter_are_forgotten_together() -> None:
+    """계좌를 잊는 자리는 삭제 하나이고 어댑터도 거기서 버린다."""
+    sources = _sources()
+    assert _forgets(sources, "_accounts") == ["delete"]
+    assert _forgets(sources, "_brokers") == ["delete"]
+    line = "        self._brokers.pop(account_id, None)\n"
+    assert sources[SERVICE].count(line) == 1
+    kept = {**sources, SERVICE: sources[SERVICE].replace(line, "")}
+    assert _forgets(kept, "_brokers") == []
 
 
 # ── 잠금을 뗀 대조군 ────────────────────────────────────────────────────────
