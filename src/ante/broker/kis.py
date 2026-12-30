@@ -26,6 +26,7 @@ from ante.broker.error_codes import (
     TRANSIENT_MSG_CODES,
     UNSURE_MSG_CODES,
     describe_error_body,
+    error_code_values,
     get_error_message,
     is_retryable_http_status,
     is_retryable_msg_code,
@@ -60,6 +61,7 @@ from ante.broker.kis_response import (
     KISPrice,
     KISResponse,
     KISTokenResponse,
+    text_or_empty,
 )
 from ante.broker.models import CommissionInfo, LivingOrder, StopLimitTerms
 from ante.broker.unfinished_lists import NAMELESS_FILLS, UnfinishedLists
@@ -102,7 +104,15 @@ _TR_CONT_HAS_NEXT = frozenset({"F", "M"})
 _TR_CONT_LAST = frozenset({"D", "E"})
 DEFAULT_MAX_PAGINATION_PAGES = 100
 
-_ORDER_TR_IDS = frozenset(
+_OVERSEAS_NEW_ORDER_TR_IDS = frozenset(
+    {"VTTT1002U", "TTTT1002U", "VTTT1001U", "TTTT1006U"}
+)
+
+_NEW_ORDER_TR_IDS = _OVERSEAS_NEW_ORDER_TR_IDS | frozenset(
+    {"VTTC0012U", "TTTC0012U", "VTTC0011U", "TTTC0011U"}
+)
+
+_ORDER_TR_IDS = _OVERSEAS_NEW_ORDER_TR_IDS | frozenset(
     {
         "VTTC0012U",
         "TTTC0012U",
@@ -113,14 +123,17 @@ _ORDER_TR_IDS = frozenset(
     }
 )
 
-_NEW_ORDER_TR_IDS = frozenset({"VTTC0012U", "TTTC0012U", "VTTC0011U", "TTTC0011U"})
-
 _UNKNOWN_OUTCOME_HTTP_STATUSES = frozenset({500, 502, 503, 504})
 
 _ORDER_OUTCOME_UNKNOWN_PREFIX = "주문 접수 여부 미상 — 다시 보내지 않음: "
 
 _RT_CD_MISSING_ATTR = "_kis_rt_cd_missing"
 _ANSWERED_ATTR = "_kis_answered_refusal"
+_LIMITED_ATTR = "_kis_call_limited"
+_MAYBE_PLACED_ATTR = "_kis_maybe_placed"
+
+_CALL_LIMIT_MSG_CODE = "EGW00201"
+_OVERSEAS_ACCEPTED_EXAMPLE_MSG_CODE = "APBK0013"
 
 _REGISTERED_MSG_CODES = (
     PERMANENT_MSG_CODES | TRANSIENT_MSG_CODES | {TOKEN_RATE_LIMIT_MSG_CODE}
@@ -270,12 +283,29 @@ def _described(
     )
 
 
-def _order_outcome_unknown(error: Exception) -> bool:
-    """접수 여부를 알 수 없는 실패인지. 직전 거래를 확인하라는 코드와 3xx도 든다."""
+def _order_outcome_unknown(error: Exception, tr_id: str = "") -> bool:
+    """접수 여부를 알 수 없는 실패인지. 해외의 신규 주문은 한도와 거부 밖의 모두다."""
     unsure = isinstance(error, APIError) and (
         error.error_code in UNSURE_MSG_CODES or 300 <= error.status_code < 400
     )
-    return unsure or _unanswered(error)
+    unread = tr_id in _OVERSEAS_NEW_ORDER_TR_IDS and not (
+        getattr(error, _LIMITED_ATTR, False) or _overseas_refused(error, tr_id)
+    )
+    return unsure or unread or _unanswered(error)
+
+
+def _overseas_refused(error: Exception, tr_id: str) -> bool:
+    """해외의 신규 주문에 증권사가 거부라고 답한 응답인지. 다시 보내지 않는다."""
+    return (
+        tr_id in _OVERSEAS_NEW_ORDER_TR_IDS
+        and isinstance(error, APIError)
+        and bool(getattr(error, _ANSWERED_ATTR, False))
+        and not getattr(error, _MAYBE_PLACED_ATTR, False)
+        and error.status_code < 500
+        and error.status_code != 408
+        and error.error_code != _OVERSEAS_ACCEPTED_EXAMPLE_MSG_CODE
+        and error.error_code.strip() in ("", error.error_code)
+    )
 
 
 def _unanswered(error: Exception) -> bool:
@@ -306,13 +336,23 @@ def _unanswered(error: Exception) -> bool:
 
 
 def _marked(error: APIError, resp: KISResponse) -> APIError:
-    """증권사가 답한 분명한 거부에 표지를 단다. 차단기의 실패로 세지 않는다."""
+    """증권사가 답한 분명한 거부와, 호출의 한도로 돌려보낸 응답에 표지를 단다."""
     refused = isinstance(resp.rt_cd, str) and resp.rt_cd.strip() not in ("", "0")
     coded = error.status_code == 0 or bool(resp.code.strip())
     busy = error.status_code == 429 or resp.code in TRANSIENT_MSG_CODES
     if refused and coded and not busy:
         gateway = resp.code.startswith(GATEWAY_MSG_CODE_PREFIXES)
         setattr(error, _ANSWERED_ATTR, not gateway)
+    over = error.status_code == 429
+    told = refused or (over and "rt_cd" not in resp.body)
+    codes = error_code_values(resp.body)
+    named = resp.code == _CALL_LIMIT_MSG_CODE or (over and not codes)
+    alone = all(code == _CALL_LIMIT_MSG_CODE for code in codes)
+    placed = KISOrderOutput.from_body(resp.body).odno not in (None, "")
+    unsure = any(text_or_empty(code).strip() in UNSURE_MSG_CODES for code in codes)
+    heard = error.status_code == 0 or is_retryable_http_status(error.status_code)
+    setattr(error, _LIMITED_ATTR, told and named and alone and not placed and heard)
+    setattr(error, _MAYBE_PLACED_ATTR, placed or unsure)
     return error
 
 
@@ -747,11 +787,12 @@ class KISBaseAdapter(BrokerAdapter):
                 )
                 raise _marked(coded, resp)
             summary = describe_error_body(payload)
-            raise APIError(
+            plain = APIError(
                 f"HTTP {response.status}: {summary}",
                 status_code=response.status,
                 retryable=retryable,
             )
+            raise _marked(plain, resp) if resp is not None and text else plain
 
         decoded = True
         try:
@@ -840,14 +881,15 @@ class KISBaseAdapter(BrokerAdapter):
                 self._circuit_breaker.record_success()
                 return result
             except Exception as e:
-                refused = isinstance(e, APIError) and not _order_outcome_unknown(e)
-                call.in_doubt = not refused
+                doubtful = _order_outcome_unknown(e, tr_id)
+                call.in_doubt = doubtful or not isinstance(e, APIError)
                 if call.refused(e):
                     raise
                 retryable, record_failure = KISErrorClassifier.classify(e)
                 once = call.no_resend or tr_id in _NEW_ORDER_TR_IDS
-                unknown = once and _order_outcome_unknown(e)
-                if not retryable and not unknown:
+                unknown = once and doubtful
+                again = retryable and not _overseas_refused(e, tr_id)
+                if not again and not unknown:
                     raise
                 last_error = KISErrorClassifier.to_api_error(e, timeout)
                 if (

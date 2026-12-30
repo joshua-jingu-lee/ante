@@ -414,7 +414,7 @@ async def _not_ready(made: Ends) -> None:
 
 async def _deleted(made: Ends) -> None:
     made.gateway._bot_gate = SimpleNamespace(
-        refuses=lambda *_: True, running=lambda _: None
+        refuses=lambda *_: True, running=lambda _: None, moment=lambda _: None
     )
 
 

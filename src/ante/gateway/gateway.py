@@ -54,6 +54,7 @@ logger = logging.getLogger(__name__)
 _NOTIFY_REASON_MAX = 200
 _BOT_DELETED_REASON = "bot_deleted"
 _BOT_STOPPED_REASON = "bot_stopped"
+_NOT_PREPARED = "order_not_prepared"
 _NOT_RECORDED = "submission_not_recorded"
 _NOT_RECORDED_REASON = "보내기 전에 제출을 적지 못해 매수를 내지 않았습니다"
 _TOLD_REASONS = frozenset(
@@ -96,6 +97,10 @@ class BotGate(Protocol):
         """그 봇의 멈추지 않은 실행."""
         ...
 
+    def moment(self, bot_id: str) -> object:
+        """그 봇의 지금의 때. ``run`` 으로 주면 그때와 지금이 같은지 본다."""
+        ...
+
 
 @dataclass(eq=False, slots=True)
 class _Submit:
@@ -105,6 +110,7 @@ class _Submit:
     ``answered`` 는 증권사가 답했다는 표지다. ``refused`` 는 증권사의 분명한 거부이고
     ``number`` 는 받은 주문번호, ``recorded`` 는 보내기 전에 적었다는 표지, ``closing``
     은 제출의 기록을 끝내는 태스크, ``run`` 은 매수가 기다리기 앞에 돌던 실행이다.
+    ``moment`` 는 그때의 봇의 때이고, 준비가 기다렸으면 ``run`` 의 자리에 넘긴다.
     """
 
     bot_id: str
@@ -117,6 +123,7 @@ class _Submit:
     recorded: bool = False
     closing: asyncio.Task[None] | None = None
     run: object = None
+    moment: object = None
 
     @property
     def alive(self) -> bool:
@@ -186,8 +193,9 @@ def _drop_refused(ledger: ExitStack[bool | None], error: Exception) -> None:
 
 
 def _log_failure(what: str, order_id: str, error: Exception) -> None:
-    """실패를 오류 로그로 남긴다 — 봇의 관문의 거부는 정상이라 경고다."""
-    level = logging.WARNING if _refused(error) else logging.ERROR
+    """실패를 오류 로그로 남긴다 — 봇의 관문의 거부와 준비의 실패는 경고다."""
+    expected = _refused(error) or _error_code(error) == _NOT_PREPARED
+    level = logging.WARNING if expected else logging.ERROR
     logger.log(level, "%s: %s — %s", what, order_id, error)
 
 
@@ -619,7 +627,7 @@ class APIGateway:
     async def _prepare_submit(
         self, event: OrderApprovedEvent, submit: _Submit
     ) -> BrokerAdapter:
-        """한도 대기·브로커 획득·적기·준비 관문을 차례로 거친 브로커를 준다."""
+        """한도 대기·브로커 획득·보낼 준비·적기·계좌 관문을 거친 브로커를 준다."""
         from ante.account.scoping import require_account_id
 
         account_id = event.account_id
@@ -628,6 +636,12 @@ class APIGateway:
         rate_limiter = self._get_rate_limiter(account_id)
         await rate_limiter.acquire()
         broker = await self._get_broker(account_id)
+        try:
+            waited = await broker.prepare_order(event.symbol, event.side)
+        except BrokerError as error:
+            raise _api_error(str(error), _NOT_PREPARED) from error
+        if waited is True and submit.moment is not None:
+            submit.run = submit.moment
         submit.recorded = await self._record_submission(event)
         if not submit.recorded and event.side == "buy":
             raise _api_error(_NOT_RECORDED_REASON, _NOT_RECORDED)
@@ -921,6 +935,7 @@ class APIGateway:
             return
         if event.side == "buy" and self._bot_gate is not None:
             submit.run = self._bot_gate.running(event.bot_id)
+            submit.moment = self._bot_gate.moment(event.bot_id)
         if await self._skips_broker_submit(event.account_id):
             logger.warning(
                 "가상 실행기가 받지 않은 가상 계좌의 주문을 내지 않음: %s "

@@ -26,7 +26,9 @@ STOP = ("bot/executor.py", "BotEffects._cancel_orders")
 SWEEP = ("bot/manager.py", "BotManager._sweep_account")
 ACTIONS = ("bot/bot.py", "Bot._publish_actions")
 GATEWAY = ("gateway/gateway.py", "APIGateway.cancel_order")
-MARK = "_ANSWERED_ATTR"
+MARK, LIMIT_MARK = "_ANSWERED_ATTR", "_LIMITED_ATTR"
+UNKNOWN = (KIS, "_order_outcome_unknown")
+OVERSEAS_REFUSED = (KIS, "_overseas_refused")
 
 
 def _calls(sources: _Sources, name: str) -> Counter[_Site]:
@@ -72,10 +74,43 @@ def redirecting_posts(sources: _Sources) -> list[_Site]:
 def test_the_breaker_counts_in_one_place_and_reads_the_mark() -> None:
     sources = _sources()
     assert _calls(sources, "record_failure") == {REQUEST: 1}
-    assert _calls(sources, "_marked") == {READ: 2}
-    assert _names(sources, MARK) == {(KIS, ""): 1, (KIS, "_marked"): 1, REQUEST: 1}
+    assert _calls(sources, "_marked") == {READ: 3}
+    assert _names(sources, MARK) == {
+        (KIS, ""): 1,
+        (KIS, "_marked"): 1,
+        REQUEST: 1,
+        OVERSEAS_REFUSED: 1,
+    }
     [guard] = recording_guards(sources)
     assert f"unknown or not getattr(e, {MARK}, False)" in guard
+
+
+def test_one_definition_decides_the_overseas_orders() -> None:
+    """한도의 표지와 해외의 거래 코드를 읽는 자리 (#3963)."""
+    sources = _sources()
+    assert _names(sources, LIMIT_MARK) == {
+        (KIS, ""): 1,
+        (KIS, "_marked"): 1,
+        UNKNOWN: 1,
+    }
+    assert _names(sources, "_MAYBE_PLACED_ATTR") == {
+        (KIS, ""): 1,
+        (KIS, "_marked"): 1,
+        OVERSEAS_REFUSED: 1,
+    }
+    assert _names(sources, "_OVERSEAS_NEW_ORDER_TR_IDS") == {
+        (KIS, ""): 3,
+        UNKNOWN: 1,
+        OVERSEAS_REFUSED: 1,
+    }
+    assert _calls(sources, "_overseas_refused") == {UNKNOWN: 1, REQUEST: 1}
+    codes = {"TTTT1002U", "TTTT1006U", "VTTT1002U", "VTTT1001U"}
+    written = [
+        site
+        for site, node in _nodes({KIS: sources[KIS]})
+        if isinstance(node, ast.Constant) and node.value in codes
+    ]
+    assert written == [(KIS, "")] * len(codes)
 
 
 def test_every_breaker_is_made_once_and_bound() -> None:

@@ -213,6 +213,9 @@ async def _deleting(desk: Desk) -> None:
         def running(self, bot_id: str) -> object:
             return None
 
+        def moment(self, bot_id: str) -> object:
+            return None
+
     desk.gateway._bot_gate = Gate()
 
 

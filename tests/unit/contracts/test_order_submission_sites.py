@@ -1,6 +1,7 @@
 """새 주문의 제출의 기록이 기대는 사실을 소스에서 잠근다 (#2998).
 
 - 제출 기록의 표의 SQL은 한 파일에만 있다.
+- 보낼 준비는 적기의 앞이고 부르는 자리는 하나이며, 일하는 어댑터는 해외 하나다(#3963).
 - 적기는 계좌 관문의 앞이고, 적기를 부르는 자리와 끝내는 자리는 하나씩이다.
 - 계좌 관문을 지난 뒤 증권사를 부르기까지 기다림이 없다.
 - 끝내기는 처리기의 ``finally`` 에서 띄워 어느 길로 나가도 지난다. 기다리는 자리는 끝을
@@ -30,7 +31,13 @@ SUBMISSIONS = "src/ante/trade/order_submissions.py"
 TRACKER = "src/ante/trade/order_tracker.py"
 _SQL = re.compile(r"\b(FROM|INTO|UPDATE|TABLE|EXISTS)\s+order_submissions\b")
 
-PREPARE = ["acquire", "_get_broker", "_record_submission", "_readiness_gate"]
+PREPARE = [
+    "acquire",
+    "_get_broker",
+    "prepare_order",
+    "_record_submission",
+    "_readiness_gate",
+]
 "보내기 앞의 기다림의 차례."
 CALLS = {
     "record_submission": [(_GATEWAY, "APIGateway._record_submission")],
@@ -347,6 +354,35 @@ def test_control_another_reader_of_the_table_is_found() -> None:
     sources = _sources()
     sources[_MAIN] += '\n\nQ = "SELECT 1 FROM order_submissions"\n'
     assert sql_files(sources) == {SUBMISSIONS, _MAIN}
+
+
+def sites(sources: dict[str, str], *, defined: bool = False) -> list[tuple[str, str]]:
+    """``prepare_order`` 를 부르는 자리나 정의한 자리."""
+    return [
+        (path, owner)
+        for path, source in sources.items()
+        for node, owner in _walk(ast.parse(source))
+        if (
+            isinstance(node, ast.AsyncFunctionDef) and node.name == "prepare_order"
+            if defined
+            else isinstance(node, ast.Call) and _called(node) == "prepare_order"
+        )
+    ]
+
+
+def test_the_preparation_is_asked_once_and_only_overseas_works() -> None:
+    sources = _sources()
+    assert sites(sources) == [(_GATEWAY, "APIGateway._prepare_submit")]
+    assert {path for path, _ in sites(sources, defined=True)} == {
+        "src/ante/broker/base.py",
+        "src/ante/broker/kis_overseas.py",
+    }
+    prepare = (
+        "            waited = await broker.prepare_order(event.symbol, event.side)\n"
+    )
+    twice = _changed(_GATEWAY, prepare, prepare * 2)
+    assert len(sites(twice)) == 2
+    assert prepare_waits(twice[_GATEWAY]) != PREPARE
 
 
 def test_control_a_record_after_the_gate_or_a_wait_is_found() -> None:

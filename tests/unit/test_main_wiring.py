@@ -136,6 +136,9 @@ class _FakeBroker:
     async def get_current_price(self, symbol: str) -> float:
         return 100.0
 
+    async def prepare_order(self, *_: Any) -> bool:
+        return False
+
     async def place_order(self, *args: Any, **kwargs: Any) -> str:
         self.placed.append({"args": args, **kwargs})
         return f"BRK-{self.account_id}-{len(self.placed)}"
