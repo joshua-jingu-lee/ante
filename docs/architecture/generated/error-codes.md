@@ -7,7 +7,7 @@
 > 생성 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_error_codes.py`
 > Check 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_error_codes.py --check`
 
-- 코드: **165**개 (예외 클래스 매핑 있음 **158** / 없음 **7**)
+- 코드: **166**개 (예외 클래스 매핑 있음 **159** / 없음 **7**)
 
 코드·분류·종료 코드·의미는 그 코드의 `ErrorSpec`의 `code`·`category`·`exit_code`·`description`에서, 예외 클래스는 `EXCEPTION_TO_SPEC`에서 그 코드를 가진 `ErrorSpec`에 연결된 클래스에서 얻습니다. 예외 클래스가 `—`인 코드는 `EXCEPTION_TO_SPEC`에 연결된 클래스가 없고, 의미가 `—`인 코드는 `description`이 비어 있습니다. 분류의 뜻과 명명 규칙은 [error-taxonomy.md](../../specs/contracts/error-taxonomy.md)에서 봅니다.
 
@@ -66,6 +66,7 @@
 | `BOT_STRATEGY_ALREADY_RUNNING` | `state_conflict` | 1 | `ante.bot.exceptions.BotStrategyAlreadyRunningError` | — |
 | `BROKER_API_ERROR` | `external` | 1 | `ante.broker.exceptions.APIError` | — |
 | `BROKER_AUTH_FAILED` | `external` | 1 | `ante.broker.exceptions.AuthenticationError` | — |
+| `BROKER_CANCEL_UNCONFIRMED` | `external` | 1 | `ante.broker.exceptions.CancelUnconfirmedError` | — |
 | `BROKER_CIRCUIT_OPEN` | `service_unavailable` | 1 | `ante.broker.exceptions.CircuitOpenError` | — |
 | `BROKER_INVALID_TYPE` | `validation` | 1 | `ante.broker.registry.InvalidBrokerTypeError` | — |
 | `BROKER_MODIFY_NOT_APPLIED` | `state_conflict` | 1 | `ante.broker.exceptions.ModifyNotAppliedError` | — |

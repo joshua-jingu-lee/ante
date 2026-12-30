@@ -152,6 +152,15 @@ class CircuitOpenError(BrokerError):
     code: str = "BROKER_CIRCUIT_OPEN"
 
 
+class CancelUnconfirmedError(BrokerError):
+    """취소를 보냈고 증권사가 받았으나 취소됐는지는 모름.
+
+    취소됐다는 답이 아니다. 끝은 증권사의 목록을 확인한 쪽이 낸다.
+    """
+
+    code: str = "BROKER_CANCEL_UNCONFIRMED"
+
+
 class ModifyNotAppliedError(BrokerError):
     """정정이 들어가지 않은 것이 분명함 — 보내지 않았거나 증권사가 거부했다.
 
