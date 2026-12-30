@@ -1,9 +1,10 @@
 """새 주문이 보낼 준비에서 기다리는 사이에 정지가 온 칸 (#3963).
 
-게이트웨이, 추적기, 자금, 봇 관리자가 실제다. 준비는 실제 해외 어댑터가 하고 그
-목록의 받기, 보유의 조회, 토큰의 발급을 붙든다. 그 어댑터는 주문을 거부하므로 보내기는
-시험용 어댑터가 받는다. ``connect`` 는 기다리지 않는 준비의 바로 앞(어댑터의 획득)을
-붙든 칸이고, 고치기 전의 코드의 답은 ``fixtures/prepare_windows_before.json`` 에 있다.
+게이트웨이, 추적기, 자금, 봇 관리자가 실제다. 준비와 보내기는 실제 해외 어댑터가 하고
+그 목록의 받기, 보유의 조회, 토큰의 발급을 붙든다. 나간 요청은 가짜 연결이 받아 틀의
+증권사에 적는다. 해외의 취소는 없어 취소는 국내 어댑터가 낸다. ``connect`` 는 기다리지
+않는 준비의 바로 앞(어댑터의 획득)을 붙든 칸이고 국내 어댑터가 보낸다. 고치기 전의
+코드의 답은 ``fixtures/prepare_windows_before.json`` 에 있다.
 """
 
 from __future__ import annotations
@@ -28,8 +29,10 @@ from tests.unit._stop_limit_rig import (
     signal,
 )
 from tests.unit._stop_windows import Held
+from tests.unit.kis_overseas_adapter_kit import LIVE, ORDER_PATH
 from tests.unit.kis_overseas_replies import holding_row
 from tests.unit.kis_overseas_wallet import Wallet
+from tests.unit.kis_overseas_wire import Reply
 
 AT = ("running", "stopping:cancel", "stopping:reclaim", "stopped")
 "게이트웨이가 주문을 받을 때의 봇."
@@ -74,6 +77,35 @@ def before(cell: str) -> str:
     return cell.rsplit("/", 1)[0] + "/connect"
 
 
+def place_overseas(desk: Desk, wallet: Wallet) -> list[Any]:
+    """새 주문의 준비와 보내기를 통장의 해외 어댑터에 맡긴다. 나간 바디를 준다."""
+    seas, exchange = wallet.adapter, desk.exchange
+    bodies: list[Any] = []
+
+    def answer(body: dict[str, str]) -> Reply:
+        bodies.append(body)
+        selling = body["SLL_TYPE"] == "00"
+        told = {
+            "PDNO": SYMBOL,
+            "ORD_QTY": body["ORD_QTY"],
+            "ORD_UNPR": body["OVRS_ORD_UNPR"],
+        }
+        exchange.sent.append(("TTTC0011U" if selling else "TTTC0012U", told))
+        exchange._place(told)
+        return Reply.of({"rt_cd": "0", "output": {"ODNO": list(exchange.orders)[-1]}})
+
+    async def prepare_order(symbol: str, side: str) -> bool:
+        return bool(await seas.prepare_order("AAPL", side))
+
+    async def place_order(*, symbol: str, **order: Any) -> str:
+        return await seas.place_order("AAPL", **order)
+
+    wallet.wire.replies[f"{LIVE}{ORDER_PATH}"] = answer
+    desk.broker.prepare_order = prepare_order
+    desk.broker.place_order = place_order
+    return bodies
+
+
 async def _hold(desk: Desk, place: str) -> tuple[Held, Any]:
     """준비의 그 자리를 붙든다. 해외의 어댑터가 준비를 맡는다."""
     held = Held()
@@ -97,11 +129,7 @@ async def _hold(desk: Desk, place: str) -> tuple[Held, Any]:
 
         seas._issue_token = held.before(issue)
         seas._rate_limit_wait = seas._ensure_authenticated
-
-    async def prepare_order(symbol: str, side: str) -> bool:
-        return bool(await seas.prepare_order("AAPL", side))
-
-    desk.broker.prepare_order = prepare_order
+    seas.bodies = place_overseas(desk, wallet)
     return held, seas
 
 
@@ -208,6 +236,8 @@ async def window(desk: Desk, cell: str) -> str:
     if seas is not None and seas._asking is not None:
         await asyncio.wait({seas._asking[1]}, timeout=5.0)
         assert seas._asking[1].exception() is None
+    if seas is not None:
+        assert len(seas.bodies) == len(desk.exchange.orders) - sent
     if len(desk.exchange.orders) > sent:
         assert desk.codes() == []
         return "나감"
@@ -232,4 +262,4 @@ async def windows(folder: Path, chosen: list[str]) -> dict[str, str]:
     return found
 
 
-__all__ = ["SYMBOL", "before", "cells", "window", "windows"]
+__all__ = ["SYMBOL", "before", "cells", "place_overseas", "window", "windows"]

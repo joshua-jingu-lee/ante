@@ -8,6 +8,7 @@ import json
 import logging
 from abc import abstractmethod
 from collections import OrderedDict, deque
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, cast
@@ -71,7 +72,7 @@ from ante.core.request_line import RequestLine, order_place
 from ante.core.time import default_order_history_range
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Mapping
+    from collections.abc import Awaitable, Callable, Iterator, Mapping
 
     import aiohttp
 
@@ -441,6 +442,33 @@ class KISErrorClassifier:
         if isinstance(error, RateLimitError):
             return "Rate limit"
         return "API 오류"
+
+
+@contextmanager
+def _unsent_as_refused(call: _StopLimitCall, timeout: float) -> Iterator[None]:
+    """신규 주문을 보내기 전의 실패를 ``BrokerError`` 로 바꾼다."""
+    try:
+        yield
+    except BrokerError:
+        raise
+    except Exception as e:
+        if call.in_doubt:
+            raise
+        cause = str(KISErrorClassifier.to_api_error(e, timeout))
+        raise BrokerError(
+            f"주문을 보내기 전에 실패했습니다: {cause or type(e).__name__}"
+        ) from e
+
+
+def _placed_output(body: dict[str, Any]) -> tuple[str, str | None]:
+    """신규 주문의 주문번호와 조직번호. 번호를 읽지 못하면 접수 여부 미상이다."""
+    output = KISOrderOutput.from_body(body)
+    if output.order_id is None:
+        raise APIError(
+            f"{_ORDER_OUTCOME_UNKNOWN_PREFIX}성공 응답의 주문 번호를 읽지 못했다",
+            error_code=ORDER_OUTCOME_UNKNOWN,
+        )
+    return output.order_id, output.exchange_orgno
 
 
 class KISRetryHandler:
@@ -1336,27 +1364,12 @@ class KISDomesticAdapter(KISBaseAdapter):
 
         stop_limit = order_type == "stop_limit"
         call = _StopLimitCall(_clearly_refused) if stop_limit else _StopLimitCall()
-        try:
+        with _unsent_as_refused(call, self._timeout_auth):
             result = await self._request(
                 "POST", url, tr_id, json_data=order_data, stop_limit=call
             )
-        except BrokerError:
-            raise
-        except Exception as e:
-            if call.in_doubt:
-                raise
-            cause = str(KISErrorClassifier.to_api_error(e, self._timeout_auth))
-            raise BrokerError(
-                f"주문을 보내기 전에 실패했습니다: {cause or type(e).__name__}"
-            ) from e
-        order_output = KISOrderOutput.from_body(result)
-        broker_order_id = order_output.order_id
-        if broker_order_id is None:
-            raise APIError(
-                f"{_ORDER_OUTCOME_UNKNOWN_PREFIX}성공 응답의 주문 번호를 읽지 못했다",
-                error_code=ORDER_OUTCOME_UNKNOWN,
-            )
-        self._cache_krx_fwdg_orgno(broker_order_id, order_output.exchange_orgno)
+        broker_order_id, orgno = _placed_output(result)
+        self._cache_krx_fwdg_orgno(broker_order_id, orgno)
         logger.info(
             "주문 접수: %s %s %s %.0f주 → %s",
             side,

@@ -10,6 +10,9 @@
 - 해외 어댑터를 가리키는 제품의 파일이 두 레지스트리뿐이라는 것은
   ``test_overseas_adapter_sites.py`` 가 잠근다.
 
+막히는 자리의 테스트는 실제로 보내는 어댑터 위에서 돈다(#3963). 제품의 조립에서 나간
+주문은 0이고, 시험에서만 집합의 이름을 빼면 1이다.
+
 대조군은 실제 소스를 한 곳 바꿔 판정이 달라지는지 본다. 이어 붙여 만든 이름과
 ``getattr`` 로 얻은 것은 보지 못한다.
 """
@@ -25,9 +28,13 @@ from typing import Any
 import pytest
 
 from ante.account import service as service_module
-from ante.account.errors import AccountImmutableFieldError, InvalidBrokerTypeError
+from ante.account.errors import (
+    AccountImmutableFieldError,
+    InvalidBrokerTypeError,
+)
 from ante.account.models import TradingMode
 from ante.account.presets import VIRTUAL_ONLY_BROKER_TYPES
+from ante.account.readiness import ReadinessFlag
 from ante.account.service import AccountService
 from ante.broker.exceptions import BrokerError
 from ante.broker.kis_overseas import KISOverseasAdapter
@@ -49,7 +56,23 @@ from ante.eventbus.events import (
 from ante.gateway.gateway import APIGateway
 from tests.conftest import ManualClock
 from tests.unit._budget_overlap_rig import within
-from tests.unit._us_account import BOT, STRATEGY, US, Server, server, us_account
+from tests.unit._us_account import (
+    BOT,
+    STRATEGY,
+    US,
+    Server,
+    replies,
+    server,
+    us_account,
+)
+from tests.unit.kis_overseas_adapter_kit import (
+    BALANCE_PATH,
+    BUYABLE_PATH,
+    LIVE,
+    ORDER_PATH,
+)
+from tests.unit.kis_overseas_replies import buyable_output
+from tests.unit.kis_overseas_wire import Answer, Reply
 
 _SRC = Path(__file__).resolve().parents[3] / "src" / "ante"
 SET = "VIRTUAL_ONLY_BROKER_TYPES"
@@ -569,3 +592,146 @@ async def test_control_the_gate_keeps_the_cancel_and_modify_from_the_adapter(
         if isinstance(e, OrderCancelFailedEvent | OrderModifyRejectedEvent)
     ]
     assert refused == [OrderModifyRejectedEvent, OrderCancelFailedEvent] * 2
+
+
+# ── 삭제 ────────────────────────────────────────────────────────────────────
+
+
+class _Keeping(dict[str, Any]):
+    """꺼내도 남는 사전. 삭제가 어댑터를 버리지 않는 대조군이다."""
+
+    def pop(self, key: str, *default: Any) -> Any:
+        return self.get(key, *default)
+
+
+@pytest.mark.parametrize("keeps", [False, True], ids=["product", "control"])
+async def test_a_deleted_account_leaves_no_adapter(
+    accounts: AccountService, monkeypatch: pytest.MonkeyPatch, keeps: bool
+) -> None:
+    """삭제된 계좌의 어댑터는 남지 않는다. 버리지 않게 바꾼 대조군에서는 남는다."""
+
+    async def connect(_: Any) -> None:
+        return None
+
+    monkeypatch.setattr(KISOverseasAdapter, "connect", connect)
+    await accounts.create(us_account())
+    if keeps:
+        accounts._brokers = _Keeping()
+    made = await accounts.get_broker(US)
+    assert isinstance(made, KISOverseasAdapter)
+    await accounts.delete(US, deleted_by="시험")
+    assert (await accounts.get_cached_broker(US) is made) is keeps
+
+
+def _forgets(sources: dict[str, str], name: str) -> list[str]:
+    """계좌마다의 사전에서 꺼내거나 비우는 메서드."""
+    return [
+        method.name
+        for method in ast.walk(ast.parse(sources[SERVICE]))
+        if isinstance(method, ast.AsyncFunctionDef | ast.FunctionDef)
+        for node in ast.walk(method)
+        if (
+            isinstance(node, ast.Call)
+            and ast.unparse(node.func)
+            in {f"self.{name}.{way}" for way in ("pop", "popitem", "clear")}
+        )
+        or (isinstance(node, ast.Delete) and f"self.{name}[" in ast.unparse(node))
+    ]
+
+
+def test_the_account_and_its_adapter_are_forgotten_together() -> None:
+    """계좌를 잊는 자리는 삭제 하나이고 어댑터도 거기서 버린다."""
+    sources = _sources()
+    assert _forgets(sources, "_accounts") == ["delete"]
+    assert _forgets(sources, "_brokers") == ["delete"]
+    line = "        self._brokers.pop(account_id, None)\n"
+    assert sources[SERVICE].count(line) == 1
+    kept = {**sources, SERVICE: sources[SERVICE].replace(line, "")}
+    assert _forgets(kept, "_brokers") == []
+
+
+# ── 잠금을 뗀 대조군 ────────────────────────────────────────────────────────
+
+
+def _open_wire() -> dict[str, Answer]:
+    """잔고와 주문까지 답하는 가짜 연결."""
+    empty = {"rt_cd": "0", "output1": []}
+    cash = {"rt_cd": "0", "output": buyable_output(ovrs_ord_psbl_amt="1000.00")}
+    placed = {"rt_cd": "0", "output": {"ODNO": "0000000007"}}
+    return {
+        **replies(),
+        f"{LIVE}{BALANCE_PATH}": Reply.of(empty, tr_cont="D"),
+        f"{LIVE}{BUYABLE_PATH}": Reply.of(cash),
+        f"{LIVE}{ORDER_PATH}": Reply.of(placed),
+    }
+
+
+def _direct(side: str) -> OrderApprovedEvent:
+    return OrderApprovedEvent(
+        account_id=US,
+        bot_id=BOT,
+        strategy_id=STRATEGY,
+        order_id=f"direct-{side}",
+        symbol="AAPL",
+        side=side,
+        quantity=1.0,
+        price=100.0,
+        order_type="limit",
+        exchange="US",
+    )
+
+
+@pytest.mark.parametrize("side", ["buy", "sell"])
+@pytest.mark.parametrize("named", [True, False], ids=["product", "name-removed"])
+async def test_only_the_set_keeps_the_order_of_a_live_row_from_the_broker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, named: bool, side: str
+) -> None:
+    """같은 실전의 행의 주문이 제품에서는 0, 시험에서 집합의 이름을 빼면 1이다.
+
+    봇의 관문은 뗀다. 이 틀의 봇은 관리자의 목록에 없어 새 주문이 거기서도 막힌다.
+    멈춘 시계에서는 요청의 창이 지나지 않아 그 기다림도 뗀다.
+    """
+
+    async def at_once(_: Any) -> None:
+        return None
+
+    monkeypatch.setattr(APIGateway, "_ask_bot_gate", lambda *_: None)
+    monkeypatch.setattr(KISOverseasAdapter, "_rate_limit_wait", at_once)
+    if not named:
+        opened = VIRTUAL_ONLY_BROKER_TYPES - {"kis-overseas"}
+        monkeypatch.setattr(service_module, SET, opened)
+    given = us_account(trading_mode=TradingMode.LIVE)
+    path = tmp_path / "a.db"
+    with clock.use_clock(ManualClock(NOON)):
+        async with server(path, monkeypatch, given, answers=_open_wire()) as made:
+            for flag in ReadinessFlag:
+                made.services.runtime_readiness.mark_ready(US, flag)
+            await within(made.bus.publish(_direct(side)))
+            sent = [f"POST {LIVE}{ORDER_PATH}"]
+            assert made.net.orders == ([] if named else sent)
+            submitted = [e.broker_order_id for e in made.of(OrderSubmittedEvent)]
+            assert submitted == ([] if named else ["0000000007"])
+            assert len(made.of(OrderFailedEvent)) == int(named)
+
+
+@pytest.mark.parametrize("gated", [True, False])
+async def test_the_gate_keeps_the_new_order_of_a_virtual_account_from_the_broker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gated: bool
+) -> None:
+    """가상 계좌의 새 주문은 게이트웨이의 두 자리를 모두 떼야 나간다."""
+
+    async def opened(*_: Any, **__: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(APIGateway, "_ask_bot_gate", lambda *_: None)
+    if not gated:
+        monkeypatch.setattr(APIGateway, "_skips_broker_submit", opened)
+        monkeypatch.setattr(APIGateway, "_readiness_gate", opened)
+    path = tmp_path / "a.db"
+    with clock.use_clock(ManualClock(NOON)):
+        async with server(
+            path, monkeypatch, us_account(), answers=_open_wire()
+        ) as made:
+            for side in ("buy", "sell"):
+                await within(made.bus.publish(_direct(side)))
+            assert len(made.net.orders) == (0 if gated else 2)
