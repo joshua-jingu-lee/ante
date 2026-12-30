@@ -1058,6 +1058,8 @@ def _stub_init_gateway_followups(s: Any, monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(main_module, "_start_readiness_self_healing", _noop_sync)
 
     class _FakeGateway:
+        cancel_confirm = None
+
         def __init__(self, **kwargs: Any) -> None:
             pass
 
@@ -1079,6 +1081,7 @@ def _stub_init_gateway_followups(s: Any, monkeypatch: pytest.MonkeyPatch) -> Non
     s.bot_manager = SimpleNamespace(
         _context_factory=None,
         set_pending_submits=lambda _reader: None,
+        set_cancel_confirm=lambda _confirm: None,
         list_bots=lambda: [],
     )
 
@@ -1364,6 +1367,8 @@ def _stub_init_gateway_infra_only(s: Any, monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(main_module, "_start_readiness_self_healing", _noop_sync)
 
     class _FakeGateway:
+        cancel_confirm = None
+
         def __init__(self, **kwargs: Any) -> None:
             pass
 
@@ -1384,6 +1389,7 @@ def _stub_init_gateway_infra_only(s: Any, monkeypatch: pytest.MonkeyPatch) -> No
     s.bot_manager = SimpleNamespace(
         _context_factory=None,
         set_pending_submits=lambda _reader: None,
+        set_cancel_confirm=lambda _confirm: None,
     )
     # treasury 는 실제 _init_treasury_sync 가 쓰므로 reserve-price-resolver 주입
     # 블록(_init_gateway 후반)도 통과하도록 더블에 메서드를 추가한다.

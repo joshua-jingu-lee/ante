@@ -44,10 +44,13 @@ AWAITS = {
     (MANAGER, "BotManager._stop_supervised"): 1,
     (MANAGER, "BotManager._delete_supervised"): 1,
     SAVE: 2,
-    (EXECUTOR, "BotEffects._cancel_orders"): 2,
+    (EXECUTOR, "BotEffects._cancel_orders"): 3,
     ("account/service.py", "AccountService.suspend_all"): 1,
 }
-"정지, 삭제, 계좌 정지, 킬 스위치의 길에서 기다리는 자리의 수(#3957 앞의 소스의 값)."
+"""정지, 삭제, 계좌 정지, 킬 스위치의 길에서 기다리는 자리의 수(#3957 앞의 소스의 값).
+
+``_cancel_orders`` 의 셋째는 삭제만 지나는 확인의 기다림이다(#3965).
+"""
 
 
 def calls(sources: _Sources, name: str) -> Counter[_Site]:

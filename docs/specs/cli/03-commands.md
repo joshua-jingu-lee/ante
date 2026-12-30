@@ -313,7 +313,7 @@ fallback이 없다 — 서버가 정지된 상태에서는 `BotManager`가 부�
 - `ante bot stop <bot_id>`: live
   `BotManager.get_bot(bot_id)` 후 `BotManager.stop_bot()` 호출, audit action `bot.stop`을
   기록한다. 응답 payload는 `{"bot": bot.get_info(), "cleanup": {...}}`(위와 같이 CLI JSON에서는
-  `data.bot`, `data.cleanup`). 이미 멈춘 봇의 정지는 성공이고 `cleanup`의 `cancelled`·`failed`·`incomplete`·`steps_failed`는 0이고 `lookup_failed`는 `false`다. cold-path fallback은 없다.
+  `data.bot`, `data.cleanup`). 확인을 기다리는 주문이 있으면 `cleanup`에 `awaiting_confirmation`이 더해진다([ipc.md](../ipc/ipc.md)의 Bot 절). 이미 멈춘 봇의 정지는 성공이고 `cleanup`의 `cancelled`·`failed`·`incomplete`·`steps_failed`는 0이고 `lookup_failed`는 `false`다. cold-path fallback은 없다.
 - `ante bot status <bot_id>`: read-only live
   `BotManager.get_bot(bot_id)` 조회. 응답 payload는 `{"bot": info}`(CLI JSON에서는
   `data.bot`)이며 가능한 경우

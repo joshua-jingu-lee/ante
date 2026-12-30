@@ -37,6 +37,7 @@ class _Sent:
     end: End
     since: float
     asked: int = 0
+    over: asyncio.Event = field(default_factory=asyncio.Event)
 
 
 @dataclass(eq=False, slots=True)
@@ -76,7 +77,8 @@ class CancelConfirm:
 
     ``confirmable`` 은 확인을 연 계좌다. 없으면 묻지 않는다. 셋이 모두 근거와 함께 선
     계좌만 넣는다: 체결 내역의 날짜의 기준이 현지다. 같은 현지 날짜에 주문번호가 다시
-    쓰이지 않는다. 취소의 행이 부분 취소인지 가를 수 있다.
+    쓰이지 않는다. 취소의 행이 부분 취소인지 가를 수 있다. ``ever_unconfirmed`` 는
+    확인하지 못함으로 끝난 적이 있는 주문이다. 메모리에만 있다.
     """
 
     def __init__(self, tracker: Any, get_broker: Callable[[str], Awaitable[Any]]):
@@ -87,6 +89,8 @@ class CancelConfirm:
         self._ends: set[asyncio.Task[Any]] = set()
         self._limit = inf
         self.confirmable: set[str] = set()
+        self.ever_unconfirmed: set[str] = set()
+        self._ending: set[_Sent] = set()
         self.closed = False
 
     @contextmanager
@@ -107,6 +111,18 @@ class CancelConfirm:
         if line.task is None or line.task.done():
             run = self._run(order.account_id, line)
             line.task = asyncio.create_task(run, context=Context())
+
+    def holds(self, order_id: str) -> bool:
+        """그 주문의 취소의 끝을 맡고 있는지."""
+        lines = self._lines.values()
+        return any(x.order.order_id == order_id for y in lines for x in y.waiting)
+
+    async def ended(self, order_ids: list[str]) -> None:
+        """그 주문들의 맡은 끝과 내고 있는 끝을 모두 낼 때까지 기다린다."""
+        held = [x for line in self._lines.values() for x in line.waiting]
+        for one in (*self._ending, *held):
+            if one.order.order_id in order_ids:
+                await one.over.wait()
 
     async def close(self) -> None:
         """더 맡지 않고 맡은 것을 모두 끝낸다. 여러 번 불러도 기한은 처음의 하나다."""
@@ -216,8 +232,14 @@ class CancelConfirm:
         if one not in line.waiting:
             return
         line.waiting.remove(one)
+        self._ending.add(one)
         if why:
+            self.ever_unconfirmed.add(one.order.order_id)
             why = f"{UNCONFIRMED}: {why}"
             logger.warning("%s (order_id=%s)", why, one.order.order_id)
-        with suppress(Exception):
-            await one.end(why)
+        try:
+            with suppress(Exception):
+                await one.end(why)
+        finally:
+            self._ending.discard(one)
+            one.over.set()

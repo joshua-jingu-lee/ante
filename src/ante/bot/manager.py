@@ -109,6 +109,7 @@ if TYPE_CHECKING:
     from ante.bot.signal_key import SignalKeyManager
     from ante.core.database import Database
     from ante.eventbus.bus import EventBus
+    from ante.gateway.cancel_confirm import CancelConfirm
     from ante.strategy.context import StrategyContext
     from ante.strategy.registry import StrategyRecord
     from ante.strategy.snapshot import StrategySnapshot
@@ -234,6 +235,7 @@ class StopCleanup:
     skipped: int = 0
     incomplete: int = 0
     steps_failed: int = 0
+    awaiting_confirmation: int = 0
 
     @property
     def order_failed(self) -> int:
@@ -249,29 +251,36 @@ class StopCleanup:
                 f"취소하지 않고 남긴 열린 주문: {self.skipped}건 "
                 "(다른 정리가 취소 중이거나 실행·삭제 중인 봇)"
             )
+        if self.awaiting_confirmation:
+            lines.append(f"취소를 보내고 확인을 기다림: {self.awaiting_confirmation}건")
         if self.lookup_failed:
             lines.append("열린 주문 조회 실패 — 직접 확인 필요")
         return lines
 
     def payload(self) -> dict[str, Any]:
-        """IPC의 정리 결과: 취소·실패·미완·단계의 실패의 건수와 조회 실패의 참거짓."""
+        """IPC의 정리 결과. 확인을 기다리는 주문의 수는 있을 때만 싣는다."""
+        waiting = self.awaiting_confirmation
         return {
             "cancelled": self.cancelled,
             "failed": self.failed,
             "lookup_failed": self.lookup_failed,
             "incomplete": self.incomplete,
             "steps_failed": self.steps_failed,
+            **({"awaiting_confirmation": waiting} if waiting else {}),
         }
 
 
 def _tally(cleanup: StopCleanup, outcome: str) -> StopCleanup:
-    """취소 요청 하나의 결과(cancelled·failed·skipped·closed)를 더한다."""
+    """취소 요청 하나의 결과(cancelled·failed·skipped·sent·closed)를 더한다."""
     if outcome == "cancelled":
         return dataclasses.replace(cleanup, cancelled=cleanup.cancelled + 1)
     if outcome == "failed":
         return dataclasses.replace(cleanup, failed=cleanup.failed + 1)
     if outcome == "skipped":
         return dataclasses.replace(cleanup, skipped=cleanup.skipped + 1)
+    if outcome == "sent":
+        waiting = cleanup.awaiting_confirmation + 1
+        return dataclasses.replace(cleanup, awaiting_confirmation=waiting)
     return cleanup
 
 
@@ -284,6 +293,7 @@ def _cleanup_of(tally: Tally) -> StopCleanup:
         skipped=tally.skipped,
         incomplete=tally.incomplete,
         steps_failed=tally.steps_failed,
+        awaiting_confirmation=tally.awaiting_confirmation,
     )
 
 
@@ -330,6 +340,7 @@ class BotManager:
         self._creating_bot_ids: set[str] = set()
         self._order_tracker = order_tracker
         self._pending_submits: Callable[[str], Sequence[str]] | None = None
+        self._confirm: CancelConfirm | None = None
         self._shutting_down = False
         self._cancelling_order_ids: dict[str, asyncio.Event] = {}
         self._handed: dict[str, list[_Handed]] = {}
@@ -348,6 +359,14 @@ class BotManager:
     def set_pending_submits(self, reader: Callable[[str], Sequence[str]]) -> None:
         """그 봇의 제출 중인 주문을 읽는 게이트웨이의 함수를 주입한다."""
         self._pending_submits = reader
+
+    def set_cancel_confirm(self, confirm: CancelConfirm) -> None:
+        """보낸 취소의 끝을 맡는 게이트웨이의 확인을 주입한다."""
+        self._confirm = confirm
+
+    def confirm_failed(self, order_id: str) -> bool:
+        """그 주문의 취소의 확인이 확인하지 못함으로 끝난 적이 있는지."""
+        return self._confirm is not None and order_id in self._confirm.ever_unconfirmed
 
     def _read_pending_submits(self, bot_id: str) -> Sequence[str]:
         """그 봇의 제출 중인 주문 ID(게이트웨이가 이어지지 않았으면 없음)."""
@@ -1161,7 +1180,7 @@ class BotManager:
         wait: bool = False,
         retry: bool = False,
     ) -> str:
-        """취소 요청의 유일한 출구: 진행 중(wait면 한 번 기다린 뒤)·skip이면 skipped."""
+        """취소의 유일한 출구: 진행 중(wait면 기다림)·skip은 skipped, 맡긴 것은 sent."""
         order_id = record.order_id
         in_flight = self._cancelling_order_ids.get(order_id)
         waits = (1 + (order_id in self._handed)) if wait else 0
@@ -1180,6 +1199,8 @@ class BotManager:
                 return "closed"
             if skip is not None and skip(record):
                 return "skipped"
+            if self._confirm is not None and self._confirm.holds(order_id):
+                return "sent"
             event = OrderCancelEvent(
                 account_id=record.account_id,
                 bot_id=record.bot_id,
@@ -1310,7 +1331,7 @@ class BotManager:
         return current is not None and current.status in _OPEN_ORDER_STATUSES
 
     async def _cancel_outcome(self, order_id: str) -> str:
-        """취소 요청 뒤 추적기의 상태가 cancelled면 cancelled, 아니면 failed."""
+        """추적기에서 취소됐으면 cancelled, 열렸고 맡긴 것이면 sent, 아니면 failed."""
         tracker = self._order_tracker
         assert tracker is not None
         try:
@@ -1320,7 +1341,20 @@ class BotManager:
             return "failed"
         if after is not None and after.status == "cancelled":
             return "cancelled"
-        return "failed"
+        held = self._confirm is not None and self._confirm.holds(order_id)
+        return "sent" if held and after is not None and after.is_open else "failed"
+
+    async def _confirmed(self, order_ids: list[str], seconds: float) -> list[str]:
+        """보낸 취소의 확인을 그 시간까지만 기다린 뒤의 결과들."""
+        if self._confirm is not None and seconds > 0:
+            waits = asyncio.ensure_future(self._confirm.ended(order_ids))
+            deadline = asyncio.ensure_future(self._sleep(seconds))
+            try:
+                await _within(deadline, [waits])
+            finally:
+                deadline.cancel()
+                waits.cancel()
+        return [await self._cancel_outcome(order_id) for order_id in order_ids]
 
     async def get_signal_key(self, bot_id: str) -> str | None:
         """봇의 시그널 키 조회. 현재 전략이 외부 시그널을 받지 않으면 ``None``."""
@@ -1551,6 +1585,7 @@ class BotManager:
             cancel_order=lambda record, wait, stale: self._request_cancel(
                 record, "bot_stopped", lambda _: stale(), wait=wait
             ),
+            confirmed=self._confirmed,
             treasury=self._treasury_manager,
             signal_keys=self._signal_key_manager,
             snapshot=self._snapshot,
