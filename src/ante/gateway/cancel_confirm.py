@@ -74,8 +74,9 @@ def doubt(order: OrderTrackerRecord, rows: list[dict[str, Any]]) -> str | None:
 class CancelConfirm:
     """계좌마다 태스크 하나로, 취소가 멎은 뒤 증권사의 목록을 물어 끝을 낸다.
 
-    ``local_dates`` 는 체결 내역의 날짜의 기준이 현지로 알려진 계좌다. 없으면 모름이고
-    묻지 않는다.
+    ``confirmable`` 은 확인을 연 계좌다. 없으면 묻지 않는다. 셋이 모두 근거와 함께 선
+    계좌만 넣는다: 체결 내역의 날짜의 기준이 현지다. 같은 현지 날짜에 주문번호가 다시
+    쓰이지 않는다. 취소의 행이 부분 취소인지 가를 수 있다.
     """
 
     def __init__(self, tracker: Any, get_broker: Callable[[str], Awaitable[Any]]):
@@ -85,7 +86,7 @@ class CancelConfirm:
         self._lines: dict[str, _Line] = {}
         self._ends: set[asyncio.Task[Any]] = set()
         self._limit = inf
-        self.local_dates: set[str] = set()
+        self.confirmable: set[str] = set()
         self.closed = False
 
     @contextmanager
@@ -148,8 +149,8 @@ class CancelConfirm:
         batch, rows = list(line.waiting), None
         for one in batch:
             one.asked += 1
-        known = account_id in self.local_dates
-        if known and (line.asking is None or line.asking.done()):
+        opened = account_id in self.confirmable
+        if opened and (line.asking is None or line.asking.done()):
             query = self._query(account_id, min(x.order.submitted_date for x in batch))
             line.asking = asyncio.create_task(query)
             await asyncio.wait({line.asking}, timeout=ANSWER_SECONDS)

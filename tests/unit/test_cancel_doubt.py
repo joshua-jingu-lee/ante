@@ -106,7 +106,7 @@ async def answer(rows: list[Any]) -> list[dict[str, Any]]:
 async def test_the_real_answers_end_only_the_named_cells(raw: None) -> None:
     """원주문의 칸을 하나씩 바꾼 것과 다른 행의 모든 꼴과 추적의 꼴의 곱.
 
-    날짜의 기준을 현지로 알고 실제로도 현지인 세계다. 일부 체결된 채 끝난 행이 둘이면
+    확인을 여는 조건이 모두 선 세계다. 일부 체결된 채 끝난 행이 둘이면
     어댑터가 맞지 않는 주문으로 보고 목록 전체를 오류로 올린다.
     """
     wrong, tally = [], Counter[bool]()

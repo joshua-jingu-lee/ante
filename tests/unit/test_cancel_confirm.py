@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from ante.bot.supervisor import _ACTIVE, in_supervisor
 from ante.broker import kis
 from ante.broker.exceptions import IncompleteListError
 from ante.broker.models import LivingAnswer, LivingOrder
@@ -581,6 +582,50 @@ async def test_a_request_that_never_left_starts_the_calm_again(desk: Confirms) -
     await desk.settle()
     assert desk.street.asked[0][0] == start + 1.5
     assert len(desk.street.sent) == 1
+
+
+async def test_the_question_starts_at_the_earliest_order(desk: Confirms) -> None:
+    """제출일이 다른 주문을 함께 맡으면 가장 이른 제출일부터 묻는다."""
+    ends: list[str] = []
+
+    async def end(why: str) -> None:
+        ends.append(why)
+
+    records: list[Any] = []
+    for day in (DAY, "20261227", "20261228"):
+        order_id, _ = await desk.open()
+        record = await desk.tracker.get(order_id)
+        assert record is not None
+        records.append(replace(record, submitted_date=day))
+    for record in records:
+        desk.gateway._confirm.hand(record, end)
+    await desk.settle()
+    assert [since for _, since in desk.street.asked] == ["20261227"] * 2
+    assert len(ends) == 3
+
+
+async def test_the_confirm_leaves_the_context_of_the_cancel(desk: Confirms) -> None:
+    """봇의 감독자의 문맥에서 낸 취소라도, 물음과 끝은 어느 봇의 문맥도 아니다."""
+    order_id, number = await desk.open()
+    inside: list[bool] = []
+
+    def answer(_: Any) -> list[dict[str, Any]]:
+        inside.append(in_supervisor())
+        return rows(number)(desk.street) or []
+
+    desk.street.answers = [answer]
+    desk.stack.bus.subscribe(
+        OrderCancelledEvent, lambda _: inside.append(in_supervisor())
+    )
+    supervisor: Any = object()
+    token = _ACTIVE.set(supervisor)
+    try:
+        await desk.stack.bus.publish(desk.request(order_id))
+        assert in_supervisor()
+    finally:
+        _ACTIVE.reset(token)
+    await desk.settle()
+    assert inside == [False, False]
 
 
 BETWEEN = {

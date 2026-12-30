@@ -242,9 +242,9 @@ def confirm_tasks() -> list[asyncio.Task[Any]]:
 
 @asynccontextmanager
 async def confirms(
-    path: Path, *, confirming: bool = True, local: bool = True
+    path: Path, *, confirming: bool = True, opened: bool = True
 ) -> AsyncIterator[Confirms]:
-    """새 DB 위의 자리. ``local`` 이면 날짜의 기준을 현지로 안다.
+    """새 DB 위의 자리. ``opened`` 면 확인을 연 계좌다(제품에는 없다).
 
     실패해도 붙든 것을 놓고 확인과 DB를 닫는다.
     """
@@ -260,8 +260,8 @@ async def confirms(
         gateway._default_rate_config = RateLimitConfig(100_000, 60)
         if hasattr(gateway, "_confirm"):
             gateway._confirm._sleep = naps.sleep
-            if local:
-                gateway._confirm.local_dates.add(ACCOUNT)
+            if opened:
+                gateway._confirm.confirmable.add(ACCOUNT)
         try:
             yield Confirms(stack, naps)
         finally:
