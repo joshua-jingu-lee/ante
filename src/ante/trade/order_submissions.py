@@ -7,9 +7,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import astuple, dataclass, replace
 from typing import TYPE_CHECKING, Any
+
+from ante.core.notice_interval import NoticeInterval
 
 if TYPE_CHECKING:
     from ante.core.database import Database
@@ -89,8 +91,9 @@ class _Sending:
 class OrderSubmissions:
     """제출 기록의 저장소. 이 표의 SQL은 이 파일에만 있다.
 
-    보내는 중인 주문은 메모리로 가른다. 행이 있고 메모리에 없으면 접수 여부를 모르는
-    주문이다.
+    보내는 중인 주문은 메모리로 가른다. 보내기를 마치고 남은 행은 접수 여부를 모르는
+    주문이고 메모리에 거울이 있다. 거울은 커밋의 뒤에만 옮긴다. ``notices`` 는 그
+    주문들을 마지막으로 알린 때다.
     """
 
     def __init__(
@@ -99,10 +102,14 @@ class OrderSubmissions:
         self._db = db
         self._sleep = sleep
         self._sending: dict[str, _Sending] = {}
+        self._left: dict[str, Submission] = {}
+        self.notices = NoticeInterval()
 
     async def initialize(self) -> None:
-        """표를 만든다."""
+        """표를 만들고 남은 행을 메모리로 읽는다."""
         await self._db.execute_script(ORDER_SUBMISSIONS_SCHEMA)
+        rows = await self._db.fetch_all("SELECT * FROM order_submissions")
+        self._left = {row["order_id"]: Submission(**row) for row in rows}
 
     async def record(self, submission: Submission) -> bool:
         """적고 커밋했으면 참이다. 기한을 넘긴 쓰기는 끊지 않고 거짓을 준다.
@@ -145,8 +152,9 @@ class OrderSubmissions:
             )
 
     def tracked(self, order_id: str) -> None:
-        """**post-commit 전용** 추적 기록이 생긴 주문을 보내는 중에서 뺀다."""
+        """**post-commit 전용** 추적 기록이 생긴 주문을 메모리에서 뺀다."""
         self._sending.pop(order_id, None)
+        self._left.pop(order_id, None)
 
     async def close(self, order_id: str, *, alive: bool, number: str | None) -> None:
         """보내기를 마친 제출을 끝낸다. 추적 기록이 생긴 주문이면 할 일이 없다.
@@ -162,15 +170,18 @@ class OrderSubmissions:
         await self._sweep()
 
     async def _keep(self, sending: _Sending, number: str | None) -> None:
-        """행을 남긴다. 더 적을 것이 있을 때만 저장한다."""
+        """행과 거울을 남긴다. 더 적을 것이 있을 때만 저장한다."""
         order_id = sending.submission.order_id
         await self._landed(order_id)
+        left = replace(sending.submission, broker_order_id=number)
         if number is not None or not sending.written:
-            left = replace(sending.submission, broker_order_id=number)
             await self._tried(
                 "증권사에 있을 수 있는 주문을 적지 못함", self._save(left), [order_id]
             )
-        self._sending.pop(order_id, None)
+        if self._sending.pop(order_id, None) is not None:
+            self._left[order_id] = left
+            with self.notices.claim((order_id,)):
+                pass
 
     async def _sweep(self) -> None:
         """끝난 주문의 행을 지운다. 실패하면 메모리에 남긴다."""
@@ -198,12 +209,22 @@ class OrderSubmissions:
             return False
         return True
 
-    async def unknown(self) -> list[Submission]:
-        """접수 여부를 모르는 주문. 보내는 중인 것과 ``absent_at`` 이 있는 것은 뺀다."""
-        sending = set(self._sending)
-        rows = await self._db.fetch_all(
-            "SELECT * FROM order_submissions WHERE absent_at IS NULL"
-            " ORDER BY submitted_at, order_id"
+    async def end(self, orders: Collection[str], at: str) -> None:
+        """찾지 못해 끝냈다고 적는다."""
+        await self._db.execute(
+            """UPDATE order_submissions SET absent_at = ?
+                WHERE absent_at IS NULL
+                  AND order_id IN (SELECT value FROM json_each(?))""",
+            (at, json.dumps([*orders])),
         )
-        sending |= self._sending.keys()
-        return [Submission(**row) for row in rows if row["order_id"] not in sending]
+        for order_id in self._left.keys() & set(orders):
+            self._left[order_id] = replace(self._left[order_id], absent_at=at)
+
+    def left(self, account_id: str) -> list[Submission]:
+        """그 계좌의 보내기를 마치고 남은 주문. 보낸 차례다. 끝낸 것도 든다."""
+        found = [s for s in self._left.values() if s.account_id == account_id]
+        return sorted(found, key=lambda s: (s.submitted_at, s.order_id))
+
+    def unknown(self, account_id: str) -> list[Submission]:
+        """그 계좌의 접수 여부를 모르는 주문. ``absent_at`` 이 있는 것은 뺀다."""
+        return [s for s in self.left(account_id) if s.absent_at is None]

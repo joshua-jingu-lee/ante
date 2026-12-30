@@ -19,6 +19,7 @@ from ante.broker.stop_limit_watch import (
     WatchedPoll,
     notification,
 )
+from ante.broker.unanswered_orders import UnansweredOrders
 from ante.broker.unfinished_lists import NAMELESS_FILLS, uncounted
 from ante.broker.unfit_fills import UNSEEN, UnfitFills, excuse
 from ante.core import clock
@@ -159,6 +160,9 @@ class FillReconcileScheduler:
             self._symbol_label,
             lambda bot_id: self._tracker.is_refunded(bot_id),
         )
+        self._unanswered = UnansweredOrders(
+            account_id, order_tracker, eventbus, self._symbol_label
+        )
         self._strays: set[tuple[str, str]] = set()
         self._undated: dict[tuple[str, str], set[object]] = {}
         self._asked_day = ""
@@ -295,6 +299,7 @@ class FillReconcileScheduler:
 
     async def _poll_and_apply(self) -> int:
         """폴 하나를 돌고, 성공하든 실패하든 보류와 해석 오류를 알린다."""
+        await self._unanswered.look()
         try:
             return await self._poll()
         finally:
