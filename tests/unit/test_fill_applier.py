@@ -277,7 +277,7 @@ async def test_crash_during_apply_rolls_back(
     orig_on_trade = position_history.on_trade
     boom = {"fired": False}
 
-    async def _boom(record):
+    async def _boom(record, **_):
         boom["fired"] = True
         raise RuntimeError("simulated crash mid-transaction")
 
@@ -345,7 +345,7 @@ async def test_rollback_does_not_advance_sync_open_cache(
 
     orig_on_trade = position_history.on_trade
 
-    async def _boom(record):
+    async def _boom(record, **_):
         raise RuntimeError("simulated crash mid-transaction")
 
     monkeypatch.setattr(position_history, "on_trade", _boom)
@@ -446,13 +446,13 @@ async def test_second_apply_waits_for_first_transaction_before_reading(
     orig_on_trade = position_history.on_trade
     on_trade_calls = 0
 
-    async def _paused_on_trade(trade):
+    async def _paused_on_trade(trade, **given):
         nonlocal on_trade_calls
         on_trade_calls += 1
         if on_trade_calls == 1:
             entered.set()
             await release.wait()
-        await orig_on_trade(trade)
+        await orig_on_trade(trade, **given)
 
     lookups: list[str] = []
     orig_lookup = tracker.order_by_number

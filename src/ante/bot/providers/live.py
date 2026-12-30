@@ -30,17 +30,20 @@ class LivePortfolioView(PortfolioView):
         treasury: Treasury,
         position_history: PositionHistory,
         account_id: str,
+        order_tracker: OrderTracker | None = None,
     ) -> None:
+        """``order_tracker`` 가 있으면 대사가 미룬 종목은 잠정 보유로 답한다."""
         self._treasury = treasury
         self._position_history = position_history
         self._account_id = account_id
+        self._order_tracker = order_tracker
 
     def get_positions(self, bot_id: str) -> dict[str, Any]:
         """현재 보유 포지션 조회 (인메모리 캐시, 봇 계좌 스코프)."""
         snapshots = self._position_history.get_positions_sync(
             bot_id, account_id=self._account_id
         )
-        return {
+        found: dict[str, dict[str, Any]] = {
             s.symbol: {
                 "symbol": s.symbol,
                 "quantity": s.quantity,
@@ -49,6 +52,13 @@ class LivePortfolioView(PortfolioView):
             }
             for s in snapshots
         }
+        if self._order_tracker is not None:
+            for name, row in found.items():
+                mark = self._order_tracker.rested(self._account_id, bot_id, name)
+                if mark and (held := mark.held):
+                    row["quantity"] = min(held.quantity, row["quantity"])
+                    row["avg_entry_price"] = held.avg_price
+        return {name: row for name, row in found.items() if row["quantity"] > 0}
 
     def get_balance(self, bot_id: str) -> dict[str, float]:
         """봇 할당 자금 현황 조회 (인메모리 캐시)."""

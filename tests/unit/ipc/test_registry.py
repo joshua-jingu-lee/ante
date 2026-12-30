@@ -17,6 +17,7 @@ from ante.ipc.requests import (
     BrokerReconcileRequest,
 )
 from ante.strategy.exceptions import StrategyNotFoundError
+from ante.trade.order_tracker import Began
 from tests.unit.ipc.request_fixtures import NoArgsRequest
 
 
@@ -693,6 +694,7 @@ def _make_reconcile_svc(
     bot_manager.list_bots = MagicMock(return_value=bots)
 
     reconciler = AsyncMock()
+    reconciler.asks = MagicMock(return_value=Began())
     reconciler.rests = MagicMock(return_value=[])
     reconciler.reconcile = AsyncMock(return_value=[])
     reconciler.detect_account_level = AsyncMock(return_value=[])

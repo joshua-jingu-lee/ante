@@ -255,7 +255,9 @@ class FillApplier:
                     currency=currency,
                 )
                 await self._save_trade(trade)
-                await self._position_history.on_trade(trade)
+                mark = self._tracker.rested(account_id, trade.bot_id, trade.symbol)
+                cost = mark.held.avg_price if mark and mark.held else None
+                await self._position_history.on_trade(trade, cost=cost)
 
                 if self._outbox is not None:
                     fill_dedup_key = make_fill_dedup_key(
@@ -277,6 +279,7 @@ class FillApplier:
         self._tracker.mirror_fill_to_cache(
             order_id, result.confirmed_cumulative, result.new_status
         )
+        self._tracker.mirror_rested(trade)
 
         if fees is None:
             self._tell_unusable(account_id, order_id, unread)
