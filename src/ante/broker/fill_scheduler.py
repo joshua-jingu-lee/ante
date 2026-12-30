@@ -152,6 +152,7 @@ class FillReconcileScheduler:
         self._running = False
         self._fallback_verify: dict[str, _FallbackVerifyEntry] = {}
         self._last_success_poll_date: str | None = None
+        self._read_day: str = "" if previous is None else previous._read_day
         self._halted: set[str] = set()
         self._stop_limit_watch = StopLimitWatch()
         self._unknown_polls: dict[str, int] = {}
@@ -323,10 +324,11 @@ class FillReconcileScheduler:
         zone = self._tracker.day_zone(self._account_id)
         today = business_date(started, zone)
 
-        watching = await self._tracker.get_late_fill_watch(
-            self._account_id, self._late_fill_watch_since(today, zone)
-        )
-        await self._hold_unlooked({o.order_id for o in watching})
+        self._read_day = self._read_day or today
+        since = self._late_fill_watch_since(today, zone)
+        watching = await self._tracker.get_late_fill_watch(self._account_id, since)
+        read = self._late_fill_watch_since(self._read_day, zone)
+        await self._hold_unlooked({o.order_id for o in watching}, read, since)
         held = self._tracker.held_fills(self._account_id)
         apart = {h.record.order_id for h in held if h.unfit.date < today}
         everything = await self._tracker.get_open_orders(self._account_id)
@@ -340,6 +342,7 @@ class FillReconcileScheduler:
         if not candidate_dates:
             self._tracker.history_applied(self._account_id, apart_days)
             self._tracker.expiry_done(self._account_id, began, self._read_interval)
+            self._read_day = today
             await self._tell_stop_limits()
             self._unfit.unasked()
             applied = await self._ask_held_day(held, "", today, zone)
@@ -380,7 +383,7 @@ class FillReconcileScheduler:
         if incomplete is None or nameless:
             self._unfit.readable()
             self._expire_stale_fallback_verify(before_date=today)
-            self._last_success_poll_date = today
+            self._last_success_poll_date = self._read_day = today
         await self._watch_stop_limits(
             [row for row in rows if row.date],
             open_orders,
@@ -429,9 +432,12 @@ class FillReconcileScheduler:
         reason = "만료를 기다리는 지난 날의 주문이다"
         self._tracker.looked(self._account_id, dict.fromkeys(freed, reason) | stuck)
 
-    async def _hold_unlooked(self, watched: set[str]) -> None:
-        """다시 띄운 뒤 못 본 채 감시의 창을 지난 주문을 그 날의 답까지 보류한다."""
-        for record in self._tracker.unlooked(self._account_id):
+    async def _hold_unlooked(self, watched: set[str], read: str, since: str) -> None:
+        """못 본 채 감시의 창(``since`` 부터)을 지난 주문을 그 날의 답까지 보류한다."""
+        unread = self._tracker.unlooked(self._account_id)
+        if read < since:
+            unread += await self._tracker.get_late_fill_watch(self._account_id, read)
+        for record in unread:
             if record.order_id not in watched:
                 unfit = UnfitFill("", record.submitted_date, UNSEEN, filled=False)
                 await self._hold(record, unfit)

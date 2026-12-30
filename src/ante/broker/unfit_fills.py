@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _REPEATED = 3
-UNSEEN = "다시 띄운 뒤 그 날의 내역을 보지 못했다"
+UNSEEN = "그 날의 내역을 끝까지 보지 못했다"
 "보류의 까닭. 온전하지 않은 행이 아니라 아직 묻지 못한 날이다."
 _HISTORY = ("", "")
 "폴의 실패를 세는 열쇠. 보류의 열쇠는 (주문, 견주는 번호)다."
@@ -32,7 +32,7 @@ class Excuse(StrEnum):
     """이력의 조회의 실패를 차단기에 적지 않는 까닭. 묻는 주문이 모두 가져야 한다."""
 
     HELD = "보류가 걸려 있다"
-    UNSEEN = "다시 띄운 뒤 못 본 날이다"
+    UNSEEN = "아직 못 본 날이다"
     NAMELESS = "번호 없는 체결로 만료가 멈췄다"
 
 
@@ -110,7 +110,7 @@ def _least_scope(
 def missing_notice(event: OrderRequestEvent, missing: MissingFill) -> NotificationEvent:
     """빠진 체결이 있어 매수를 거부한 알림. 까닭과 끝나는 길을 적는다."""
     record = missing.record
-    why = "다시 띄운 뒤 그 날의 체결 내역을 끝까지 읽지 못했습니다. 읽으면 풀립니다."
+    why = "그 날의 체결 내역을 끝까지 읽지 못했습니다. 읽으면 풀립니다."
     if missing.detail == _DETAILS["UNREAD"]:
         why = "체결 내역을 기한 안에 끝까지 읽지 못했습니다. 다시 읽으면 풀립니다."
     if missing.detail == _DETAILS["NAMELESS"]:
