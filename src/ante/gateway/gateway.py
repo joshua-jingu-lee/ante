@@ -345,6 +345,11 @@ class APIGateway:
         self._stop_failures_told = NoticeInterval()
         self._confirm = CancelConfirm(order_tracker, self._get_broker)
 
+    @property
+    def cancel_confirm(self) -> CancelConfirm:
+        """보낸 취소의 확인."""
+        return self._confirm
+
     async def _get_broker(self, account_id: str) -> BrokerAdapter:
         """AccountService에서 브로커 인스턴스를 획득한다."""
         return await self._account_service.get_broker(account_id)

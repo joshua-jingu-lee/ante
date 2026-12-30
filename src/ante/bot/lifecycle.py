@@ -148,6 +148,7 @@ class Tally:
     incomplete: int = 0
     skipped: int = 0
     steps_failed: int = 0
+    awaiting_confirmation: int = 0
 
     def __add__(self, other: Tally) -> Tally:
         return Tally(
@@ -157,6 +158,7 @@ class Tally:
             self.incomplete + other.incomplete,
             self.skipped + other.skipped,
             self.steps_failed + other.steps_failed,
+            self.awaiting_confirmation + other.awaiting_confirmation,
         )
 
     @property
@@ -936,9 +938,14 @@ def _summed(tally: Tally, event: StepEnded) -> Tally:
     if event.outcome is not Outcome.FAILED and event.tally.lookup_failed == 0:
         own = _step_tally(event.outcome, event.tally)
         return replace(
-            tally + own, failed=own.failed, lookup_failed=0, skipped=own.skipped
+            tally + own,
+            failed=own.failed,
+            lookup_failed=0,
+            skipped=own.skipped,
+            awaiting_confirmation=own.awaiting_confirmation,
         )
-    own = _step_tally(event.outcome, replace(event.tally, failed=0, skipped=0))
+    kept = replace(event.tally, failed=0, skipped=0, awaiting_confirmation=0)
+    own = _step_tally(event.outcome, kept)
     lookup = int(tally.lookup_failed > 0 or own.lookup_failed > 0)
     return replace(tally + own, lookup_failed=lookup)
 

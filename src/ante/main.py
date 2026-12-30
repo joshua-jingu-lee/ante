@@ -862,6 +862,7 @@ async def _init_gateway(s: Services) -> None:
     )
     if s.bot_manager is not None:
         s.bot_manager.set_pending_submits(s.api_gateway.pending_submits)
+        s.bot_manager.set_cancel_confirm(s.api_gateway.cancel_confirm)
     s.api_gateway.start()
     logger.info("APIGateway 시작 완료")
 
