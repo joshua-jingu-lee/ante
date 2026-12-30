@@ -98,6 +98,8 @@ class Seen:
     pending: list[str]
     cancelled: bool
     submission: dict[str, Any] | None = None
+    next: tuple[str, ...] = ()
+    "다음 폴의 앞에서 난 알림의 제목."
 
     @property
     def ends(self) -> list[Any]:
@@ -283,6 +285,8 @@ class Ends:
             await desk.db.execute(f"DELETE FROM {name}")
         await self._tracker._warm_open_cache()
         self._tracker.submissions._sending.clear()
+        await self._tracker.submissions.initialize()
+        self._tracker.submissions.notices = NoticeInterval()
 
     def approved(self, kind: str, side: str) -> OrderApprovedEvent:
         return OrderApprovedEvent(
@@ -342,7 +346,7 @@ class Ends:
         rows = await desk.db.fetch_all(
             "SELECT status FROM trades WHERE order_id = ? ORDER BY rowid", (ORDER,)
         )
-        return Seen(
+        seen = Seen(
             lane=lane,
             events=[e for e in self.events if e is not event],
             updates=list(desk.script.updates),
@@ -356,6 +360,12 @@ class Ends:
                 "SELECT * FROM order_submissions WHERE order_id = ?", (ORDER,)
             ),
         )
+        if seen.submission is None or not hasattr(desk.poller, "_unanswered"):
+            return seen
+        told = len(self.events)
+        await desk.poller._unanswered.look()
+        later = [e for e in self.events[told:] if isinstance(e, NotificationEvent)]
+        return replace(seen, next=tuple(e.title for e in later))
 
     async def set_row(self, name: str, value: Any) -> None:
         """추적 기록의 값 하나를 바꾼다."""

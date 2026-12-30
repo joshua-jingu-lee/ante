@@ -826,6 +826,12 @@ class APIGateway:
                     category="trade",
                 )
             )
+            self._told_unanswered(submitted.order_id)
+
+    def _told_unanswered(self, order_id: str) -> None:
+        """끝을 모르게 된 주문의 알림의 발행을 마쳤다. 폴이 6시간 뒤에 다시 알린다."""
+        if self._order_tracker is not None:
+            self._order_tracker.submissions.told(order_id)
 
     async def _tell_stop_limit_failed(
         self, event: OrderApprovedEvent, error_code: str, reason: str, *, lane: str
@@ -891,6 +897,7 @@ class APIGateway:
                     category="trade",
                 )
             )
+            self._told_unanswered(event.order_id)
         if error_code == _BOT_DELETED_REASON:
             await self._eventbus.publish(
                 NotificationEvent(

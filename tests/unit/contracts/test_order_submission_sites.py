@@ -14,6 +14,8 @@ from __future__ import annotations
 import ast
 import re
 
+import pytest
+
 from tests.unit.contracts.test_broker_departures import (
     _GATEWAY,
     _MAIN,
@@ -172,6 +174,175 @@ def test_the_record_begins_and_ends_in_one_place() -> None:
     sources = _sources()
     assert {name: calls(sources, name) for name in CALLS} == CALLS
     assert closed_in_finally(sources[_GATEWAY])
+
+
+ENDS = {
+    ("src/ante/broker/unanswered_orders.py", "UnansweredOrders.look"),
+    ("src/ante/broker/unanswered_orders.py", "UnansweredOrders.settle"),
+}
+"끝을 적는 자리: 환수한 봇, 그 날의 목록의 답."
+WRITES_LEFT = [
+    ("OrderSubmissions.__init__", "self._left"),
+    ("OrderSubmissions.initialize", "self._left"),
+    ("OrderSubmissions.tracked", "self._left.pop(order_id, None)"),
+    ("OrderSubmissions._keep", "self._left[order_id]"),
+    ("OrderSubmissions.end", "self._left[order_id]"),
+    ("OrderSubmissions.end", "self._left.pop(order_id, None)"),
+]
+"거울을 쓰는 자리."
+_CHANGES = re.compile(r"\._left\.(pop|popitem|update|clear|setdefault|__\w+__)$")
+"거울을 고치는 메서드."
+
+
+def ends(sources: dict[str, str]) -> set[tuple[str, str]]:
+    """``submissions`` 의 ``end`` 를 부르거나 넘기는 자리."""
+    return {
+        (path, owner)
+        for path, source in sources.items()
+        for node, owner in _walk(ast.parse(source))
+        if isinstance(node, ast.Attribute)
+        and node.attr == "end"
+        and any(w in ast.unparse(node.value) for w in ("submissions", "store"))
+    }
+
+
+def absent_writers(sources: dict[str, str]) -> set[tuple[str, str]]:
+    """``absent_at`` 을 적는 SQL이 있는 자리."""
+    return {
+        (path, owner)
+        for path, source in sources.items()
+        for node, owner in _walk(ast.parse(source))
+        if isinstance(node, ast.Constant)
+        and re.search(r"SET\s+absent_at", str(node.value))
+    }
+
+
+def left_writes(sources: dict[str, str]) -> list[tuple[str, str]]:
+    """거울에 넣거나 빼는 자리."""
+    found = []
+    for path, source in sources.items():
+        for node, owner in _walk(ast.parse(source)):
+            text = ""
+            if isinstance(node, ast.Call) and _CHANGES.search(ast.unparse(node.func)):
+                text = ast.unparse(node)
+            elif isinstance(node, ast.Attribute | ast.Subscript):
+                text = "" if isinstance(node.ctx, ast.Load) else ast.unparse(node)
+            named = ("submissions", "store")
+            ours = path == SUBMISSIONS or any(name in text for name in named)
+            if ours and re.match(r"\S*\._left\b", text):
+                found.append((owner, text))
+    return found
+
+
+def commits_before(source: str, function: str) -> bool:
+    """그 함수가 거울을 고치는 것은 저장을 기다린 뒤다."""
+    body = _function(source, function)
+    writes = [
+        node.lineno
+        for node in ast.walk(body)
+        if isinstance(node, ast.Subscript)
+        and isinstance(node.ctx, ast.Store)
+        and "_left" in ast.unparse(node)
+    ]
+    waits = [node.lineno for node in ast.walk(body) if isinstance(node, ast.Await)]
+    return max(waits) < min(writes)
+
+
+def test_the_mirror_is_written_in_these_places_after_the_commit() -> None:
+    sources = _sources()
+    assert left_writes(sources) == WRITES_LEFT
+    assert ends(sources) == ENDS
+    assert absent_writers(sources) == {(SUBMISSIONS, "OrderSubmissions.end")}
+    for name in ("_keep", "end"):
+        assert commits_before(sources[SUBMISSIONS], f"OrderSubmissions.{name}")
+
+
+def test_the_nameless_fills_of_a_day_asked_apart_have_one_reader() -> None:
+    """대사와 매수의 관문이 같은 읽기(``doubts``)만 지난다."""
+    sources = _sources()
+    assert calls(sources, "nameless") == [(TRACKER, "OrderTracker.doubts")]
+    assert calls(sources, "saw_nameless_apart") == []
+    kept = [
+        (path, owner)
+        for path, source in sources.items()
+        for node, owner in _walk(ast.parse(source))
+        if isinstance(node, ast.Attribute) and node.attr == "saw_nameless_apart"
+    ]
+    assert kept == [("src/ante/broker/unanswered_orders.py", "UnansweredOrders.settle")]
+
+
+def after_a_publish(source: str) -> list[str]:
+    """표지를 부르는 함수. 바로 앞의 문장이 알림의 발행이 아니면 빈 글이다."""
+    found = []
+    for node, owner in _walk(ast.parse(source)):
+        for body in (getattr(node, "body", []), getattr(node, "orelse", [])):
+            texts = [ast.unparse(s) for s in body] if isinstance(body, list) else []
+            for at, text in enumerate(texts):
+                if text.startswith("self._told_unanswered("):
+                    published = at and texts[at - 1].startswith(
+                        "await self._eventbus.publish(NotificationEvent("
+                    )
+                    found.append(owner.split(".")[-1] if published else "")
+    return found
+
+
+def test_an_order_is_marked_told_in_one_place_after_the_publish() -> None:
+    sources = _sources()
+    told = [
+        (path, owner)
+        for path, source in sources.items()
+        for node, owner in _walk(ast.parse(source))
+        if isinstance(node, ast.Attribute)
+        and node.attr == "told"
+        and "submissions" in ast.unparse(node.value)
+    ]
+    assert told == [(_GATEWAY, "APIGateway._told_unanswered")]
+    assert after_a_publish(sources[_GATEWAY]) == ["_check_tracked", "_fail_order"]
+    line = "            self._told_unanswered(event.order_id)\n"
+    early = _changed(_GATEWAY, line, "")[_GATEWAY].replace(
+        "        if error_code == ORDER_OUTCOME_UNKNOWN:\n",
+        "        if error_code == ORDER_OUTCOME_UNKNOWN:\n" + line,
+    )
+    assert after_a_publish(early) == ["_check_tracked", ""]
+    claims = [
+        (path, owner)
+        for path, source in sources.items()
+        for node, owner in _walk(ast.parse(source))
+        if isinstance(node, ast.Attribute)
+        and node.attr == "claim"
+        and re.search(r"(submissions|^self)\.notices$", ast.unparse(node.value))
+    ]
+    assert claims == [
+        ("src/ante/broker/unanswered_orders.py", "UnansweredOrders._told"),
+        (SUBMISSIONS, "OrderSubmissions.told"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "t.submissions._left.update(x)",
+        "t.submissions._left.clear()",
+        "store = t.submissions; store._left.update(x)",
+        "t.submissions._left.setdefault('o', x)",
+        "del t.submissions._left['o']",
+        "t.submissions._left |= x",
+    ],
+)
+def test_control_another_writer_of_the_mirror_is_found(line: str) -> None:
+    sources = _sources()
+    sources[_MAIN] += f"\n\ndef _p(t, x):\n    {line}\n"
+    assert left_writes(sources) != WRITES_LEFT
+
+
+def test_control_a_mirror_moved_before_the_commit_is_found() -> None:
+    first = "        async with self._db.transaction():\n"
+    moved = _changed(SUBMISSIONS, first, "        self._left['x'] = None\n" + first)
+    assert not commits_before(moved[SUBMISSIONS], "OrderSubmissions.end")
+    assert left_writes(moved) != WRITES_LEFT
+    sources = _sources()
+    sources[_MAIN] += "\n\nasync def _p(t):\n    await t.submissions.end(['o'], '')\n"
+    assert ends(sources) != ENDS
 
 
 def test_the_product_gives_the_gateway_a_tracker() -> None:
