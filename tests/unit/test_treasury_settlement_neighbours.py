@@ -30,6 +30,7 @@ from tests.unit._budget_overlap_rig import (
     ACCOUNT,
     ALLOCATED,
     BOT,
+    BUY_RATE,
     LIVE,
     VIRTUAL,
     Stack,
@@ -50,7 +51,9 @@ from tests.unit.test_virtual_fill_overlap import suspend
 
 PRICE = 50_000.0
 LOT = 10.0
-RESERVED = round(LOT * PRICE * 1.00015, 4)
+COST = round(PRICE * (1 + BUY_RATE), 4)
+"수수료까지 더한 한 주의 비용."
+RESERVED = LOT * COST
 FIRST = 4.0
 Boot = Callable[..., Awaitable[Stack]]
 
@@ -112,9 +115,9 @@ async def test_a_stop_that_cancels_keeps_the_unsettled_part(boot: Boot) -> None:
     await stack.fill(placed, FIRST, PRICE)
     await within(manager.stop_bot(BOT))
     assert stack.broker.cancelled == [placed]
-    cost = FIRST * PRICE
+    cost = FIRST * COST
     assert funds(stack) == (ALLOCATED - cost, cost, 0.0)
-    assert stack.treasury.get_reservations(BOT) == {order_id: cost}
+    assert stack.treasury.get_reservations(BOT) == pytest.approx({order_id: cost})
     assert await stack.publisher.catch_up_once() == 1
     assert_ended(stack, cost)
 
@@ -126,9 +129,9 @@ async def test_the_first_settlement_keeps_the_part_of_the_second(boot: Boot) -> 
     await stack.fill(placed, FIRST, PRICE)
     await stack.fill(placed, LOT, PRICE)
     await settle_one(stack)
-    first, second = FIRST * PRICE, (LOT - FIRST) * PRICE
+    first, second = FIRST * COST, (LOT - FIRST) * COST
     assert funds(stack) == (ALLOCATED - first - second, second, first)
-    assert stack.treasury.get_reservations(BOT) == {order_id: second}
+    assert stack.treasury.get_reservations(BOT) == pytest.approx({order_id: second})
     await settle_one(stack)
     assert_ended(stack, first + second)
 
@@ -156,12 +159,12 @@ async def test_a_fill_recorded_while_a_later_order_is_checked_is_kept(
     assert stack.treasury.get_reservations(BOT) == pytest.approx({order_id: RESERVED})
     assert funds(stack) == (ALLOCATED - RESERVED, RESERVED, 0.0)
     assert await stack.publisher.catch_up_once() == 1
-    assert_ended(stack, FIRST * PRICE)
+    assert_ended(stack, FIRST * COST)
 
 
 # ── 푸는 길마다: 취소의 네 길, 실패, 만료 ──
 
-A_COST = FIRST * PRICE
+A_COST = FIRST * COST
 CUMULATIVES = {1: [FIRST], 2: [FIRST, 7.0]}
 "기다리는 체결의 수마다의 누적. 어느 쪽도 전량이 아니다."
 
@@ -173,12 +176,12 @@ async def partly_filled(stack: Stack, fills: int = 1) -> tuple[str, str, float]:
     order_id, placed = await buy(stack)
     for cumulative in CUMULATIVES[fills]:
         await stack.fill(placed, cumulative, PRICE)
-    return order_id, placed, CUMULATIVES[fills][-1] * PRICE
+    return order_id, placed, CUMULATIVES[fills][-1] * COST
 
 
 def assert_only_the_fills_are_held(stack: Stack, order_id: str, cost: float) -> None:
     assert funds(stack) == (ALLOCATED - cost, cost, 0.0)
-    assert stack.treasury.get_reservations(BOT) == {order_id: cost}
+    assert stack.treasury.get_reservations(BOT) == pytest.approx({order_id: cost})
 
 
 async def _status(stack: Stack, order_id: str) -> str:
@@ -253,7 +256,7 @@ async def test_an_expiry_frees_and_logs_only_the_unfilled_part(
     stack.tracker.awaiting_settlement = then_filled  # type: ignore[method-assign]
     with caplog.at_level(logging.INFO, logger="ante.treasury.treasury"):
         await stack.treasury._release_expired_reservations()
-    cost = CUMULATIVES[fills][-1] * PRICE
+    cost = CUMULATIVES[fills][-1] * COST
     assert_only_the_fills_are_held(stack, order_id, cost)
     [line] = [m for m in caplog.messages if m.startswith("만료 주문 예약 회수:")]
     assert f"1건, {RESERVED - cost:,.0f}원" in line
@@ -273,7 +276,7 @@ async def test_the_last_settlement_of_an_expired_order_frees_the_rest(
         await stack.fill(placed, cumulative, PRICE)
     assert funds(stack) == (ALLOCATED - RESERVED, RESERVED, 0.0)
     assert await stack.publisher.catch_up_once() == fills
-    assert_ended(stack, CUMULATIVES[fills][-1] * PRICE)
+    assert_ended(stack, CUMULATIVES[fills][-1] * COST)
 
 
 async def cancelled(stack: Stack, order_id: str) -> None:
@@ -319,7 +322,7 @@ async def test_a_fill_that_costs_more_than_the_reservation_holds_all_of_it(
     await cancelled(stack, order_id)
     assert_only_the_fills_are_held(stack, order_id, RESERVED)
     assert await stack.publisher.catch_up_once() == 1
-    assert_ended(stack, 540_000.0)
+    assert_ended(stack, 540_081.0)
 
 
 @pytest.mark.parametrize("closed_by", ["full", "cancel"])
@@ -337,7 +340,7 @@ async def test_a_fractional_price_leaves_nothing_and_warns_nothing(
         await cancelled(stack, order_id)
     assert await stack.publisher.catch_up_once() == len(cumulatives)
     assert "market_order_reserve_shortfall" not in caplog.text
-    assert_ended(stack, round(cumulatives[-1] * price, 4))
+    assert_ended(stack, round(cumulatives[-1] * price * (1 + BUY_RATE), 4))
 
 
 async def test_the_share_counts_only_the_unsettled_buys_of_the_order(
@@ -588,7 +591,7 @@ async def test_a_fill_whose_settlement_failed_is_freed_by(
     if freed_by == "last settlement":
         await stack.fill(placed, LOT, PRICE)
         assert await stack.publisher.catch_up_once() == 1
-        spent = (LOT - FIRST) * PRICE
+        spent = (LOT - FIRST) * COST
     elif freed_by == "cancel":
         await cancelled(stack, order_id)
     elif freed_by == "fail":
@@ -647,7 +650,7 @@ async def test_the_mark_leaves_with_the_reservation(boot: Boot, by: str) -> None
         assert await stack.publisher.catch_up_once() == 1
     elif by == "reload":
         await treasury.load_from_db()
-        assert treasury.get_reservations(BOT) == {order_id: cost}
+        assert treasury.get_reservations(BOT) == pytest.approx({order_id: cost})
     elif by == "delete":
         await treasury.release_budget(BOT)
     else:
@@ -675,7 +678,7 @@ async def test_the_mark_of_a_virtual_buy_leaves_with_its_settlement(
     assert set(stack.treasury.get_reservations(BOT)) == {order_id}
     assert stack.treasury._released == {order_id}
     assert await stack.publisher.catch_up_once() == 1
-    assert_ended(stack, round(PRICE * 1.00015, 4))
+    assert_ended(stack, COST)
 
 
 @pytest.mark.parametrize("by", ["settlement", "release", "stop"])

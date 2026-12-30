@@ -36,6 +36,7 @@ from ante.account.models import (
     Account,
     AccountStatus,
     TradingMode,
+    commission_rates,
     is_storable_rate,
     is_usable_rate,
     missing_required_credentials,
@@ -558,6 +559,10 @@ class AccountService:
         """읽은 계좌(삭제된 것 포함)의 시장. 모르면 예외다."""
         place = self._facts(account_id)
         return market_of(place.broker_type, place.exchange, place.currency)
+
+    def commission_rates(self, account_id: str) -> tuple[float, float] | None:
+        """메모리의 계좌의 매수와 매도의 요율. 쓸 수 없거나 계좌가 없으면 ``None``."""
+        return commission_rates(self._accounts.get(account_id))
 
     def _remember(self, account: Account) -> Account:
         """메모리에 두지 않는 계좌의 시장과 하루의 재료를 기억한다."""

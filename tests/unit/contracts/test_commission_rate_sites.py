@@ -41,7 +41,7 @@ FROM_ACCOUNT = tuple(f"float(account.{rate})" for rate in RATES)
 FROM_ROW = tuple(f"Decimal(str(row['{rate}']))" for rate in RATES)
 UNSET = ("", "")
 
-FEES = Counter({(VIRTUAL, "*rates"): 1})
+FEES = Counter({(VIRTUAL, "*rates"): 1, ("main.py", "*rates"): 1})
 "어댑터 밖에서 수수료를 셈하는 자리와 그 율."
 READER = (MODELS, "commission_rates")
 READS = {

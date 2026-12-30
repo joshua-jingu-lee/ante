@@ -25,6 +25,7 @@ from ante.eventbus.events import (
     OrderRequestEvent,
 )
 from tests.unit._async_test_utils import until
+from tests.unit._budget_overlap_rig import BUY_RATE
 from tests.unit._stop_limit_rig import (
     ACCOUNT,
     BOT,
@@ -45,6 +46,8 @@ from tests.unit.test_account_suspend_all_blocks_first import _make_account
 __all__ = ["desk", "hands"]
 
 ALLOCATED = 1_000_000.0
+PART_COST = 4.0 * LIMIT * (1 + BUY_RATE)
+"4주의 비용."
 CLEANUP = "봇 정리 미완 — 직접 확인 필요"
 SWEEP = "계좌 정지 — 주문 정리 결과"
 
@@ -223,11 +226,11 @@ async def test_a_stop_ends_while_a_settlement_is_stuck(desk: Desk) -> None:
         await within(entered.wait())
         cleanup = await desk.stop()
         assert (cleanup.cancelled, cleanup.failed, cleanup.incomplete) == (1, 0, 0)
-        assert desk.reserved() == {order_id: 4.0 * LIMIT}
+        assert desk.reserved() == {order_id: pytest.approx(PART_COST)}
     finally:
         gate.set()
         await within(drain)
-    assert (desk.reserved(), desk.available()) == ({}, ALLOCATED - 4.0 * LIMIT)
+    assert (desk.reserved(), desk.available()) == ({}, ALLOCATED - PART_COST)
     assert desk.problems() == []
 
 
@@ -253,7 +256,7 @@ async def test_an_account_halt_cancels_only_after_the_bots_settled(
     await desk.swept()
     assert bodies(desk) == [("2", "22")]
     assert await desk.status(second) == "cancelled"
-    assert (desk.reserved(), desk.available()) == ({}, ALLOCATED - LOT * LIMIT)
+    assert (desk.reserved(), desk.available()) == ({}, ALLOCATED - COST)
     assert desk.problems() == []
 
 
@@ -299,7 +302,7 @@ async def test_the_rest_of_a_partly_filled_order_is_cancelled(
 
     assert bodies(desk) == [("1", "22")]
     assert await desk.status(order_id) == "cancelled"
-    assert (desk.reserved(), desk.available()) == ({}, ALLOCATED - 4.0 * LIMIT)
+    assert (desk.reserved(), desk.available()) == ({}, ALLOCATED - PART_COST)
     assert desk.problems() == []
 
 
