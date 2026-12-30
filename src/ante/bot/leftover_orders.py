@@ -151,7 +151,7 @@ class LeftoverOrders:
     async def _again(
         self, record: OrderTrackerRecord, number: int, seen: set[tuple[str, str]]
     ) -> bool:
-        """대상이면 한 번 다시 취소한다. 취소를 냈으면 참이다."""
+        """대상이면 한 번 다시 취소한다. 냈고 남으면 알릴 것이면 참이다."""
         manager, bot_id = self._manager, record.bot_id
         if self._tracker.is_past_day(record):
             return False
@@ -172,11 +172,12 @@ class LeftoverOrders:
                 return True
             return not manager.still_owed(bot_id, record.account_id, owed)
 
-        if await manager.recancel(record, owed.reason, skip) in ("skipped", "closed"):
+        outcome = await manager.recancel(record, owed.reason, skip)
+        if outcome in ("skipped", "closed"):
             return False
         watch = self._watches.setdefault(bot_id, _Watch(record.account_id))
         watch.orders.add(record.order_id)
-        return True
+        return outcome != "sent" or manager.confirm_failed(record.order_id)
 
     async def _waited(self, key: tuple[str, str], owed: Owed, number: int) -> bool:
         """앞의 회차에 같은 까닭의 대상으로 적힌 뒤 한 간격이 지났는지."""
