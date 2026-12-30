@@ -203,7 +203,11 @@ def _blocked(name: str, symbol: str, sent: Sent) -> bool:
 
 
 def compared(day: str, found: dict[str, Sent]) -> tuple[list[str], int, set[str]]:
-    """앞의 두 소스와의 어긋남, 다시 나가게 된 매수의 수, 가용이 사실보다 큰 칸."""
+    """앞의 두 소스와의 어긋남, 다시 나가게 된 매수의 수, 가용이 사실보다 큰 칸.
+
+    매도는 모두 나간다. 취소는 전에 나가던 것이 모두 그대로고, 조회의 실패가 연
+    차단기가 막던 것이 더 나간다(#4010).
+    """
     before = json.loads(TABLE.read_text(encoding="utf-8"))
     asked = [(name, *order) for name in OPEN_LIMITS for order in ORDERS]
     asked.append(("없음", ORDERED, "cancel"))
@@ -216,10 +220,14 @@ def compared(day: str, found: dict[str, Sent]) -> tuple[list[str], int, set[str]
         ):
             at = f"{cell} / {name} / {symbol} / {side}: {was}{had}{now}"
             blocked = side == "buy" and _blocked(name, symbol, sent)
-            if now != ("0" if blocked else had):
+            if side == "sell" and now != "1":
+                wrong.append(f"{at} 막혔다")
+            if side == "cancel" and now != had != "0":
                 wrong.append(at)
-            if side != "buy" and was > now:
+            if side == "cancel" and was > now:
                 wrong.append(f"{at} 나갔던 것이 막혔다")
+            if side == "buy" and now != ("0" if blocked else had):
+                wrong.append(at)
             if side == "buy" and was < now:
                 restored += 1
                 if sent.excess > ROUNDING:
