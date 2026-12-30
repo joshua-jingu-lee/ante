@@ -354,9 +354,9 @@ CONTROLS: tuple[tuple[Check, str, str, str], ...] = (
     (
         check_cache_before_release,
         APPLIER,
-        "                await self._position_history.on_trade(trade)\n\n",
+        "                await self._position_history.on_trade(trade, cost=cost)\n\n",
         "                self._tracker.mirror_fill_to_cache(order_id, 0.0, '')\n"
-        "                await self._position_history.on_trade(trade)\n\n",
+        "                await self._position_history.on_trade(trade, cost=cost)\n\n",
     ),
     (
         check_cache_on_exit,

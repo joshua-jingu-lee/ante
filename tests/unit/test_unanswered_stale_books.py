@@ -1,7 +1,8 @@
 """대사가 쉬는 동안 고쳐지지 않은 장부가 닿는 곳 (#3945, 스펙 18 4.8절의 대가).
 
-지금의 동작을 잠근다. 뒤의 PR이 닫는다. 증권사는 제가 받은 주문과 외부의 매매의 장부로
-보유를 답하고, 가진 것보다 많은 매도를 거부한다.
+증권사의 보유가 장부보다 적으면 전략과 실현 손익은 잠정 보유를 본다. 많으면 장부다.
+증권사는 제가 받은 주문과 외부의 매매의 장부로 보유를 답하고, 가진 것보다 많은 매도를
+거부한다.
 """
 
 from __future__ import annotations
@@ -57,7 +58,7 @@ def _held(at: World) -> float:
 async def _sell_all(at: World) -> bool:
     """전략이 보는 보유를 모두 시장가로 판다. 증권사가 받았으면 참이다."""
     desk, exchange = at.desk, at.exchange
-    view = LivePortfolioView(desk.treasury, desk.positions, ACCOUNT)
+    view = LivePortfolioView(desk.treasury, desk.positions, ACCOUNT, desk.tracker)
     quantity = view.get_positions(BOT)[SYMBOL]["quantity"]
     exchange.holding, before = _held(at), len(exchange.orders)
     await desk.give(signal("market", side="sell", quantity=quantity))
@@ -98,16 +99,15 @@ async def _doubted(at: World, kind: str) -> None:
 async def test_a_sell_of_the_whole_book_misses_the_real_holding(
     at: World, side: str, kind: str
 ) -> None:
-    """대사가 쉬면 장부가 실제보다 많을 때 증권사가 거부하고 적을 때 남는다. 쉬지 않으면
-    실제의 보유를 모두 판다."""
+    """대사가 쉬어도 실제가 장부보다 적으면 그만큼 모두 팔린다. 많으면 장부의 수량만
+    나가 남는다. 쉬지 않으면 실제의 보유를 모두 판다."""
     unknown = kind != ""
     await _doubted(at, kind)
     _outside(at, side)
     await reconcile(at)
     assert (await book(at) == _held(at)) is not unknown
-    accepted = await _sell_all(at)
-    assert accepted is not (unknown and side == "sell")
-    assert (_held(at) > 0) is unknown
+    assert await _sell_all(at)
+    assert (_held(at) > 0) is (unknown and side == "buy")
 
 
 @pytest.mark.parametrize("unknown", [False, True])
@@ -115,7 +115,7 @@ async def test_what_is_left_after_the_whole_book_is_sold_is_only_told(
     at: World, unknown: bool
 ) -> None:
     """모두 팔아 장부가 0이 된 뒤 남은 보유는 까닭이 풀린 뒤의 대사도 고치지 않고
-    미귀속 보유로 알리기만 한다. 대사가 쉬지 않았으면 남지 않는다. 뒤의 PR이 닫는다."""
+    미귀속 보유로 알리기만 한다. 대사가 쉬지 않았으면 남지 않는다."""
     store = at.desk.tracker.submissions
     if unknown:
         await lose(at, "limit", "buy", None)
@@ -138,20 +138,25 @@ async def test_what_is_left_after_the_whole_book_is_sold_is_only_told(
         assert [n.title for n in at.told] == ["포지션 불일치"] * len(told)
 
 
-@pytest.mark.parametrize("unknown", [False, True])
-async def test_a_sell_is_booked_at_the_cost_the_reconcile_did_not_correct(
-    at: World, unknown: bool
+@pytest.mark.parametrize(
+    ("side", "unknown"),
+    [("buy", False), ("buy", True), ("sell", False), ("sell", True)],
+)
+async def test_a_sell_is_booked_at_the_cost_the_reconcile_saw_if_the_broker_has_less(
+    at: World, side: str, unknown: bool
 ) -> None:
-    """그동안 판 것의 실현 손익은 고쳐지지 않은 평단으로 적히고, 일일 손실의 판정에
-    닿는다. 뒤의 대사는 적힌 것을 고치지 않는다."""
+    """그동안 판 것의 실현 손익은 실제가 장부보다 적으면 증권사의 평단으로, 많으면
+    고쳐지지 않은 평단으로 적히고, 일일 손실의 판정에 닿는다. 뒤의 대사는 적힌 것을
+    고치지 않는다."""
     ledger: Any = at.exchange
     counted = ledger.holdings
     ledger.holdings = lambda: {s: (q, q * 1100.0) for s, (q, _) in counted().items()}
     desk = at.desk
     if unknown:
         await lose(at, "limit", "buy", None)
-    _outside(at, "buy")
+    _outside(at, side)
     await reconcile(at)
+    stale = unknown and side == "buy"
     await desk.give(signal("market", side="sell", quantity=5.0))
     at.exchange.fill(5.0, 950.0)
     await at.poll()
@@ -162,7 +167,7 @@ async def test_a_sell_is_booked_at_the_cost_the_reconcile_did_not_correct(
     row = await desk.db.fetch_one("SELECT SUM(realized_pnl) AS pnl FROM positions")
     assert row is not None
     lost = -float(row["pnl"])
-    assert (lost > 5 * (1100.0 - 950.0) - 1.0) is not unknown
+    assert (lost > 5 * (1100.0 - 950.0) - 1.0) is not stale
     use(desk, LOSS, 500.0)
     desk.engine.set_unrecovered_buy_overlap(BOT, True)
     await desk.db.execute(
@@ -170,7 +175,7 @@ async def test_a_sell_is_booked_at_the_cost_the_reconcile_did_not_correct(
         " VALUES (?, '2026-12-28', 10000000)",
         (ACCOUNT,),
     )
-    assert bool(await judged(desk, BOT_APART)) is not unknown
+    assert bool(await judged(desk, BOT_APART)) is not stale
 
 
 @pytest.mark.parametrize("kind", ["", "UNREAD"])
@@ -179,7 +184,7 @@ async def test_outside_trades_that_cancel_out_leave_the_cost_uncorrected(
 ) -> None:
     """쉬는 동안의 외부의 매매가 서로 지워져 수량이 같아지면 대사가 평단을 고치지
     않는다. 미실현 손실의 규칙이 그 평단으로 판정하고, 수량이 다시 달라진 뒤의 대사가
-    고친다. 뒤의 PR이 닫는다."""
+    고친다."""
     desk, ledger = at.desk, cast(Any, at.exchange)
     counted, cost = ledger.holdings, 1000.0
     ledger.holdings = lambda: {s: (q, q * cost) for s, (q, _) in counted().items()}
