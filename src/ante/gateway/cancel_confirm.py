@@ -111,10 +111,8 @@ class CancelConfirm:
         runs = {line.task for line in lines if line.task is not None}
         for run in runs:
             run.cancel()
-        await self._wait(runs)
-        for line in lines:
-            await self._give_up(line)
-        await self._wait(self._ends | {x.asking for x in lines if x.asking})
+        await self._give_up(*lines)
+        await self._wait(runs | self._ends | {x.asking for x in lines if x.asking})
 
     async def _run(self, account_id: str, line: _Line) -> None:
         """맡은 것이 없어질 때까지 묻는다. 예외와 취소에서도 모두 끝낸 뒤 나간다."""
@@ -185,9 +183,10 @@ class CancelConfirm:
             current = await self._tracker.get(order_id)
         return current
 
-    async def _give_up(self, line: _Line) -> None:
-        """남은 것을 모두 확인하지 못함으로 끝낸다."""
-        await self._each(self._end(line, x, "확인이 끊겼다") for x in line.waiting)
+    async def _give_up(self, *lines: _Line) -> None:
+        """남은 것을 한 묶음으로 모두 확인하지 못함으로 끝낸다."""
+        left = [(line, one) for line in lines for one in line.waiting]
+        await self._each(self._end(line, one, "확인이 끊겼다") for line, one in left)
 
     async def _each(self, works: Iterable[Coroutine[Any, Any, None]]) -> None:
         """일마다 태스크를 띄우고 기한까지만 기다린다. 멈춘 구독자의 것은 두고 간다."""

@@ -29,11 +29,9 @@ CONFIRM = ("gateway/cancel_confirm.py", "CancelConfirm._query")
 IMPORTS = {
     "__future__",
     "collections.abc",
-    "datetime",
     "ante.broker.kis_response",
     "ante.core.fill_report",
 }
-FROM_DATETIME = {"date"}
 CLOCKS = {"now", "today", "utcnow", "monotonic", "time"}
 
 
@@ -45,11 +43,8 @@ def impurities(source: str) -> list[str]:
         if isinstance(node, ast.Import):
             found += [alias.name for alias in node.names]
         elif isinstance(node, ast.ImportFrom):
-            names = {alias.name for alias in node.names}
             if node.module not in IMPORTS:
                 found.append(str(node.module))
-            elif node.module == "datetime" and not names <= FROM_DATETIME:
-                found.append("datetime")
         elif isinstance(node, ast.Attribute) and node.attr in CLOCKS:
             found.append(node.attr)
         elif isinstance(
@@ -133,7 +128,7 @@ def test_only_the_definition_reads_the_new_cells(cell: str) -> None:
         "import aiohttp",
         "from ante.trade.order_tracker import OrderTracker",
         "from ante.eventbus import EventBus",
-        "from datetime import datetime",
+        "from datetime import date",
         "TODAY = date.today()",
         "async def ask() -> None: ...",
     ],

@@ -197,9 +197,9 @@ def test_control_a_changed_handover_is_caught(old: str, new: str) -> None:
             "",
         ),
         (
-            "            await self._give_up(line)\n        await self._wait(",
-            "            await self._give_up(line)\n"
-            "            await line.waiting[0].end('')\n        await self._wait(",
+            "        await self._give_up(*lines)\n",
+            "        await self._give_up(*lines)\n"
+            "        await lines[0].waiting[0].end('')\n",
         ),
     ],
     ids=["unasked", "underway", "late", "twice", "another_end"],

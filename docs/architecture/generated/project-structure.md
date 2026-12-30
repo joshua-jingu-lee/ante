@@ -105,7 +105,7 @@ src/ante/
 │   ├── fill_scheduler.py
 │   ├── kis.py                        # KISAdapter — 한국투자증권 API 구현체
 │   ├── kis_overseas.py
-│   ├── kis_overseas_end.py
+│   ├── kis_overseas_end.py           # 해외의 주문이 취소로 끝났는지의 정의
 │   ├── kis_overseas_listing.py
 │   ├── kis_response.py
 │   ├── mock.py                       # MockBroker — 테스트/모의투자용 브로커 구현체
@@ -259,7 +259,7 @@ src/ante/
 ├── gateway/
 │   ├── __init__.py
 │   ├── cache.py                      # ResponseCache — TTL 기반 응답 캐시
-│   ├── cancel_confirm.py
+│   ├── cancel_confirm.py             # CancelConfirm — 보낸 취소를 계좌마다 줄 밖에서 확인해 끝을 낸다
 │   ├── data_provider.py              # GatewayDataProvider — 시세 조회 래퍼
 │   ├── gateway.py                    # APIGateway — rate limit, 캐시, 이벤트 기반 주문
 │   ├── queue.py                      # OrderQueue — 주문 큐 관리

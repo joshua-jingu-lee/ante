@@ -429,12 +429,80 @@ async def test_both_exits_together_wait_only_one_limit(
     assert desk.street.cut == 0
 
 
+async def test_a_stuck_end_takes_no_time_from_the_others(
+    desk: Confirms, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """멈춘 구독자가 있어도 다른 계좌의 끝의 구독자는 DB가 닫히기 전에 마저 쓴다."""
+    monkeypatch.setattr(cancel_confirm, "ANSWER_SECONDS", 0.5)
+    stuck_id, late_id = (await desk.open())[0], (await desk.open())[0]
+    stuck, db = asyncio.Event(), desk.stack.db
+    wrote: list[object] = []
+
+    async def hang(_: Any) -> None:
+        await stuck.wait()
+
+    async def end(_: str) -> None:
+        for _step in range(3):
+            if db._writer is None:
+                wrote.append("닫힌 DB")
+                return
+            await db.execute("UPDATE order_tracker SET symbol = symbol")
+        wrote.append("다 썼다")
+
+    desk.stack.bus.subscribe(OrderCancelFailedEvent, hang, priority=-5)
+    await desk.cancel(stuck_id)
+    await desk.rest()
+    record = await desk.tracker.get(late_id)
+    assert record is not None
+    desk.gateway._confirm.hand(replace(record, account_id="other"), end)
+    loop = asyncio.get_running_loop()
+    began = loop.time()
+    try:
+        await asyncio.wait_for(_shutdown(desk.stack.services()), 10.0)
+        await asyncio.wait_for(_close_db_on_exit(desk.stack.services()), 10.0)
+        assert loop.time() - began < 0.9
+        await until(lambda: wrote)
+        assert wrote == ["다 썼다"]
+    finally:
+        stuck.set()
+    await until(lambda: confirm_tasks() == [])
+
+
+async def test_a_cut_confirm_still_reaches_every_subscriber(desk: Confirms) -> None:
+    """끝을 내는 도중에 확인이 끊겨도 그 끝은 맨 뒤의 구독자까지 한 번 닿는다."""
+    order_id, number = await desk.open()
+    desk.street.answers = [rows(number)]
+    held, reached = asyncio.Event(), []
+
+    async def first(_: Any) -> None:
+        reached.append("앞")
+        await held.wait()
+
+    desk.stack.bus.subscribe(OrderCancelledEvent, first, priority=200)
+    desk.stack.bus.subscribe(
+        OrderCancelledEvent, lambda _: reached.append("뒤"), priority=-9
+    )
+    await desk.cancel(order_id)
+    await desk.rest()
+    desk.naps.wake()
+    await until(lambda: reached)
+    assert desk.task is not None
+    desk.task.cancel()
+    held.set()
+    await until(lambda: confirm_tasks() == [])
+    assert reached == ["앞", "뒤"]
+    assert desk.ended() == {(order_id, CANCELLED): 1}
+    assert await desk.status(order_id) == "cancelled"
+
+
 async def test_a_close_cut_short_is_finished_by_the_next(desk: Confirms) -> None:
-    """서버의 종료의 기한이 닫기를 끊어도 다음 출구가 남은 것을 끝낸다."""
+    """서버의 종료의 기한이 닫기를 끊어도 다음 출구가 남은 끝을 기다린다."""
     order_id, _ = await desk.open()
     told: list[str] = []
 
     async def end(why: str) -> None:
+        for _ in range(3):
+            await desk.tracker.get(order_id)
         told.append(why)
 
     record = await desk.tracker.get(order_id)

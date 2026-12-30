@@ -106,14 +106,14 @@ ENDED = {
     "체결": ("없음", "일부"),
     "상태명": ("완료",),
     "거부사유": ("비었다",),
-    "취소의 행": ("완료", "다음 날", "완료의 같은 행이 둘", "거부된 다른 번호와 완료"),
+    "취소의 행": ("완료", "완료의 같은 행이 둘", "거부된 다른 번호와 완료"),
     "정정의 행": ("없음", "거부"),
     "같은 번호": ("하나", "같은 행이 둘"),
     "날짜": ("현지", "한국"),
 }
 """취소인 칸의 전부. 축마다 이 값들이고, 하나라도 다르면 취소가 아니다.
 
-같은 번호가 다음 날 다시 쓰였으면 다음 날의 취소도 취소가 아니다."""
+다른 날의 같은 번호의 행이 있는지는 판정을 바꾸지 않는다."""
 
 
 def _cancels(days: tuple[str, ...]) -> dict[str, list[KISOverseasOrderRow]]:
@@ -220,13 +220,13 @@ def test_the_grid_of_the_seven_conditions() -> None:
                 expected = all(
                     value in allowed
                     for value, allowed in zip(cell, ENDED.values(), strict=True)
-                ) and (sent, again) != ("다음 날", "다음 날에")
+                )
                 found = cancel_ended(order, rows)
                 tally[found] += 1
                 if found is not expected:
                     wrong.append((*cell, again))
     assert wrong[:5] == []
-    assert tally == {True: 352, False: 2_624_400 - 352}
+    assert tally == {True: 288, False: 2_624_400 - 288}
 
 
 NAMED: dict[str, tuple[dict[str, Any], list[KISOverseasOrderRow]]] = {
@@ -289,20 +289,20 @@ def test_the_numbers_are_compared_without_the_leading_zeros(
 
 
 @pytest.mark.parametrize(
-    ("day", "after", "ended"),
+    ("day", "of_cancel", "ended"),
     [
-        ("20261231", "20270101", True),
-        ("20280228", "20280229", True),
-        ("20270228", "20270301", True),
-        ("20280228", "20280301", False),
+        ("20261231", "20261231", True),
+        ("20261231", "20270101", False),
+        ("20280228", "20280229", False),
         ("20261130", "20261231", False),
+        ("20270101", "20261231", False),
     ],
 )
-def test_the_next_day_is_the_day_of_the_calendar(
-    day: str, after: str, ended: bool
+def test_only_the_cancel_of_the_same_date_counts(
+    day: str, of_cancel: str, ended: bool
 ) -> None:
     order = row(ORDER, ord_dt=day)
-    assert cancel_ended(order, [order, cancel(ord_dt=after)]) is ended
+    assert cancel_ended(order, [order, cancel(ord_dt=of_cancel)]) is ended
 
 
 def test_the_row_of_another_day_with_the_same_number_is_another_order() -> None:
@@ -338,10 +338,11 @@ def test_the_second_cancel_counts_when_the_first_was_refused() -> None:
 
 
 def test_the_cancel_of_tomorrows_order_is_not_of_todays() -> None:
-    """번호가 날마다 다시 쓰인다. 다음 날의 취소는 그 날 그 번호의 주문의 것이다."""
+    """번호가 날마다 다시 쓰인다. 다음 날의 같은 번호의 주문의 취소는 제출일의 주문의
+    것으로 읽지 않는다. 그 주문의 행이 목록에 아직 없어도 같다."""
     order, again = row(ORDER), row(ORDER, ord_dt="20261229")
     late = cancel(ord_dt="20261229")
-    assert cancel_ended(order, [order, late])
+    assert not cancel_ended(order, [order, late])
     assert not cancel_ended(order, [order, again, late])
     assert cancel_ended(again, [order, again, late])
     same_day = cancel()

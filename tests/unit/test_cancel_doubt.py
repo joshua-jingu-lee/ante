@@ -132,7 +132,6 @@ async def test_the_real_answers_end_only_the_named_cells(raw: None) -> None:
                     and sent in ends.ENDED["취소의 행"]
                     and changed in ends.ENDED["정정의 행"]
                     and twin in ends.ENDED["같은 번호"]
-                    and (sent, again) != ("다음 날", "다음 날에")
                     and (name, twin) != ("일부", "같은 행이 둘")
                 )
                 filled = float(cells["filled"])
