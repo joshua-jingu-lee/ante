@@ -35,6 +35,8 @@ CANCEL_ONCE = (KIS, "KISDomesticAdapter._cancel_once")
 "멈춘 봇의 남은 주문의 취소: 유형과 관계없이 한 번만 보내고 실패를 적지 않는다."
 PLACE = (KIS, "KISDomesticAdapter.place_order")
 "새 주문: 다른 유형도 표지를 넘기지만(#3945) 거부 규칙은 스톱지정가만 켠다."
+PLACE_OVERSEAS = ("broker/kis_overseas.py", "KISOverseasAdapter._send_order")
+"해외의 새 주문: 보내기 전의 실패를 가르려고 표지를 넘긴다(#3963)."
 MODIFY = (KIS, "KISDomesticAdapter.modify_order")
 "정정: 접수 여부를 모르는 실패를 다시 보내지 않는다(#3946). 거부 규칙은 켜지 않는다."
 PAGES = (KIS, "KISBaseAdapter._request_paginated")
@@ -125,6 +127,7 @@ def test_the_condition_price_is_written_in_two_bodies() -> None:
 def test_only_a_stop_limit_turns_the_refusal_rule_on() -> None:
     assert refusal_keyword_sites(_sources()) == {
         PLACE: 1,
+        PLACE_OVERSEAS: 1,
         CANCEL_BODY: 2,
         CANCEL_ONCE: 1,
         MODIFY: 1,
