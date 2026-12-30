@@ -17,12 +17,13 @@ import pytest
 
 from ante.account.models import TradingMode
 from ante.broker.exceptions import BrokerError
+from ante.broker.stop_limit_watch import StopLimitWatch, WatchedPoll
 from ante.eventbus.events import OrderFailedEvent, OrderSubmittedEvent
 from tests.unit._async_test_utils import hooks_done, until
 from tests.unit._ending_rig import BOT, KINDS, NEW, SIDES, ends
 from tests.unit._prepare_windows import AT, before, cells, place_overseas, windows
 from tests.unit._send_failure_cells import Wired
-from tests.unit._stop_limit_rig import Desk, desk, hands, signal
+from tests.unit._stop_limit_rig import STOP, Desk, desk, hands, signal
 from tests.unit._stop_windows import Held
 from tests.unit.kis_overseas_adapter_kit import LIVE, ORDER_PATH
 from tests.unit.kis_overseas_replies import holding_row
@@ -131,6 +132,38 @@ async def test_the_overseas_order_is_tracked_by_its_number(desk: Desk) -> None:
     [failed] = desk.seen[OrderFailedEvent]
     assert (failed.error_code, len(bodies)) == ("", 1)
     assert "양의 정수" in failed.error_message
+
+
+@pytest.mark.parametrize("kind", ["limit", "stop_limit"])
+async def test_an_overseas_limit_is_not_watched_as_a_stop_limit(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """감시의 폴마다의 재료가 0이다. 대조군은 국내 어댑터가 낸 스톱지정가다(#3858)."""
+    polls: list[WatchedPoll] = []
+    judge = StopLimitWatch.judge
+
+    def noted(watch: Any, poll: WatchedPoll, unknown: Any) -> None:
+        polls.append(poll)
+        judge(watch, poll, unknown)
+
+    monkeypatch.setattr(StopLimitWatch, "judge", noted)
+    await desk.hold()
+    polls.clear()
+    if kind == "limit":
+        bodies = place_overseas(desk, Wallet())
+    stop = {"stop_price": STOP} if kind == "stop_limit" else {}
+    await desk.give(signal(kind, "sell", 2.0, **stop))
+    assert kind == "stop_limit" or len(bodies) == 1
+    [tracked] = await desk.open_orders()
+    assert tracked.order_type == kind
+    await desk.poll()
+    desk.exchange.fill(1.0)
+    await desk.poll()
+    assert len(polls) == 2
+    watched = int(kind == "stop_limit")
+    assert [(len(p.targets), len(p.rows)) for p in polls] == [
+        (watched, 2 * watched)
+    ] * 2
 
 
 def test_the_named_cells_are_real_buys() -> None:

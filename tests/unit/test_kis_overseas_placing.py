@@ -169,6 +169,38 @@ async def test_the_request_uses_the_place_that_was_prepared() -> None:
     assert options["json"] == _body("buy", "NASD", "AAPL")
 
 
+# ── 확인하지 못한 채 정한 것 ──
+
+
+async def _one_body(side: str = "buy", price: float = 145.25) -> dict[str, str]:
+    made, wire = _desk()
+    await made.prepare_order("AAPL", side)
+    await made.place_order("AAPL", side, 10, "limit", price)
+    [(_, _, options)] = _orders(wire)
+    return dict(options["json"])
+
+
+async def test_unconfirmed_whether_the_empty_optional_fields_are_required() -> None:
+    """공개 예제가 빈 값으로 싣는 두 칸을 싣지 않는다."""
+    for side in SIDES:
+        body = await _one_body(side)
+        assert not {"CTAC_TLNO", "MGCO_APTM_ODNO"} & body.keys()
+        assert body.keys() == _body(side, "NASD", "AAPL").keys()
+
+
+async def test_unconfirmed_whether_a_price_without_trailing_zeros_is_taken() -> None:
+    assert (await _one_body(price=145.0))["OVRS_ORD_UNPR"] == "145"
+    assert (await _one_body(price=145.5))["OVRS_ORD_UNPR"] == "145.5"
+
+
+async def test_unconfirmed_the_name_of_the_order_number() -> None:
+    """``output`` 의 ``ODNO`` 만 읽고, 다른 이름의 번호는 접수 여부 미상이다."""
+    for name, end in (("ODNO", ACCEPTED), ("odno", UNKNOWN), ("ORD_NO", UNKNOWN)):
+        text = json.dumps({"rt_cd": "0", "output": {name: "0030138295"}})
+        got = await _place("TTTT1002U", [_status(200, text)])
+        assert (got["sent"], got["end"]) == (1, end), name
+
+
 # ── 요청 없이 거부하는 값 ──
 
 MANY = 10**400
