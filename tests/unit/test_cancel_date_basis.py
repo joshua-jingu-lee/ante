@@ -144,7 +144,7 @@ async def test_a_number_used_again_in_one_day_can_lend_its_cancel() -> None:
 
 @pytest.mark.parametrize("filled", [0, 3])
 async def test_a_partial_cancel_can_be_read_as_a_whole_one(filled: int) -> None:
-    """부분 취소 뒤의 정정의 행이 늦으면 전부 취소로 읽을 수 있다.
+    """취소의 행이 부분 취소인지 가르지 못하면 전부 취소로 읽을 수 있다.
 
     부분 취소가 없거나 정정의 행이 보이면 읽지 않는다.
     """
