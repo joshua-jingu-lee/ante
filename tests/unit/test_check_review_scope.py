@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ast
 import importlib.util
+import itertools
 import json
 import os
 import subprocess
@@ -16,17 +18,18 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "scripts" / "check_review_scope.py"
 
 
-def _load_scope_module() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("check_review_scope", SCRIPT)
+def _load_script(name: str) -> ModuleType:
+    path = REPO_ROOT / "scripts" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name, path)
     if spec is None or spec.loader is None:
-        raise RuntimeError(f"cannot load scope script: {SCRIPT}")
+        raise RuntimeError(f"cannot load script: {path}")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
 
-scope = _load_scope_module()
+scope = _load_script("check_review_scope")
 
 
 def _git_env() -> dict[str, str]:
@@ -1482,3 +1485,193 @@ def test_spec_growth_with_raised_word_baseline_requires_review(repo: Repo) -> No
     assert "doc\tM\tdocs/specs/bot/bot.md" in result.stdout
     assert f"review\tM\t{SPEC_WORD_BASELINE}" in result.stdout
     assert "verdict: REVIEW" in result.stdout
+
+
+# ── 스펙 낱말 수 증감 파일 ─────────────────────────────────
+
+DELTAS = "scripts/spec_word_deltas"
+DELTA_X = f"{DELTAS}/x.json"
+DELTA_Y = f"{DELTAS}/y.json"
+NEGATIVE = '{"bot": -10, "cli": -1}'
+DELTA_VALUES: dict[str, str | bytes] = {
+    "negative": NEGATIVE,
+    "mixed": '{"bot": -10, "cli": 1}',
+    "positive": '{"bot": 5}',
+    "broken": "{not json",
+    "empty-object": "{}",
+    "zero": '{"bot": -10, "cli": 0}',
+    "not-integer": '{"bot": -1.5}',
+    "bool": '{"bot": true}',
+    "array": "[-1]",
+    "not-utf8": b"\xff\xfe",
+}
+
+# 값: 글은 쓰기, None은 삭제, Path는 심볼릭 링크, 정수는 그 모드로 NEGATIVE를 쓰기.
+Files = dict[str, str | bytes | Path | int | None]
+
+
+def _delta_scope_cells() -> tuple[dict[str, tuple[Files, Files]], set[str]]:
+    """칸마다 base의 파일과 head에서 바꾸는 파일, 그리고 리뷰 불필요인 칸의 이름."""
+    x, y, docs, other = DELTA_X, DELTA_Y, "docs/x.json", '{"cli": -3}'
+    raised: Files = {SPEC_WORD_BASELINE: _spec_word_baseline(bot=21)}
+    lowered: Files = {SPEC_WORD_BASELINE: _spec_word_baseline(bot=19)}
+    skips: dict[str, tuple[Files, Files]] = {
+        "add negative": ({}, {x: NEGATIVE}),
+        "add executable negative": ({}, {x: 0o755}),
+        "add two negatives": ({}, {x: NEGATIVE, y: other}),
+        "add negative, lower baseline": ({}, {x: NEGATIVE, **lowered}),
+    }
+    reviews: dict[str, tuple[Files, Files]] = {
+        "chmod negative": ({x: NEGATIVE}, {x: 0o755}),
+        "rename out of docs": ({docs: NEGATIVE}, {docs: None, x: NEGATIVE}),
+        "rename into docs": ({x: NEGATIVE}, {x: None, docs: NEGATIVE}),
+        "add link": ({docs: NEGATIVE}, {x: Path("../../docs/x.json")}),
+        "add directory link": ({docs: NEGATIVE}, {DELTAS: Path("../docs")}),
+        "add in subdirectory": ({}, {f"{DELTAS}/s/x.json": NEGATIVE}),
+        "add dot name": ({}, {f"{DELTAS}/.x.json": NEGATIVE}),
+        "add other suffix": ({}, {f"{DELTAS}/x.txt": NEGATIVE}),
+        "add next to directory": ({}, {f"{DELTAS}_x.json": NEGATIVE}),
+        "add negative, raise baseline": ({}, {x: NEGATIVE, **raised}),
+        "add negative and positive": ({}, {x: NEGATIVE, y: '{"cli": 5}'}),
+        "modify -10 to -3": ({x: '{"bot": -10}'}, {x: '{"bot": -3}'}),
+        "delete and add": ({x: NEGATIVE}, {x: None, y: '{"other-shape": -4}'}),
+        "fold positive": ({x: '{"bot": 1}'}, {x: None, **raised}),
+        "fold negative": ({x: '{"bot": -1}'}, {x: None, **lowered}),
+    }
+    for name, text in DELTA_VALUES.items():
+        reviews[f"modify to {name}"] = ({x: other}, {x: text})
+        reviews[f"delete {name}"] = ({x: text}, {x: None})
+        reviews[f"rename {name}"] = ({x: text}, {x: None, y: text})
+        if name != "negative":
+            reviews[f"add {name}"] = ({}, {x: text})
+    return skips | reviews, set(skips)
+
+
+def _commit_files(repo: Repo, files: Files) -> None:
+    for rel, content in files.items():
+        path = repo.root / rel
+        if content is None:
+            path.unlink()
+        elif isinstance(content, Path):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.symlink_to(content)
+        else:
+            repo.write(rel, NEGATIVE if isinstance(content, int) else content)
+            if isinstance(content, int):
+                path.chmod(content)
+    repo.commit("cell")
+
+
+def test_only_new_all_negative_deltas_skip(repo: Repo) -> None:
+    repo.write(SPEC_WORD_BASELINE, SPEC_WORD_BASE)
+    repo.commit("baseline")
+    cells, skips = _delta_scope_cells()
+    skipped = set()
+    for name, (base, head) in cells.items():
+        repo.git("checkout", "-q", "-B", "cell", "main")
+        _commit_files(repo, base)
+        repo.mark_base()
+        _commit_files(repo, head)
+        result = repo.check()
+        assert result.returncode in (0, 1), f"{name}: {result.stdout}{result.stderr}"
+        if result.returncode == 0:
+            skipped.add(name)
+            assert f"baseline-lowered\tA\t{DELTA_X}" in result.stdout, name
+        else:
+            assert "\nreview\t" in result.stdout, name
+        assert ("\tR\t" in result.stdout) is name.startswith("rename"), name
+
+    assert len(cells) == 58
+    assert skipped == skips
+
+
+def test_delta_directory_is_defined_only_in_the_checker() -> None:
+    budget = _load_script("check_spec_word_budget")
+    generator = _load_script("generate_project_structure")
+
+    assert budget.DELTAS_DIR.as_posix() == DELTAS
+    assert scope.spec_word_deltas_dir() == DELTAS
+    assert generator.spec_word_deltas_dir() == DELTAS
+    assert not scope.is_doc_path(DELTA_X)
+    for name in ("check_review_scope", "generate_project_structure"):
+        tree = ast.parse((REPO_ROOT / "scripts" / f"{name}.py").read_bytes())
+        literals = [
+            node.value
+            for node in ast.walk(scope._strip_docstrings(tree))
+            if isinstance(node, ast.Constant) and isinstance(node.value, str)
+        ]
+        assert not [text for text in literals if "spec_word_deltas" in text], name
+
+
+def test_delta_checker_load_failure_requires_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    change = scope.Change("A", scope.ABSENT_MODE, "100644", "0", "1", DELTA_X)
+    assert scope.classify_without_content(change) is None
+    assert scope.spec_word_delta_all_negative(b'{"bot": -1}', DELTA_X)
+
+    monkeypatch.setattr(scope, "CHECK_SPEC_WORD_BUDGET_PATH", tmp_path / "missing.py")
+
+    assert scope.classify_without_content(change) == scope.REVIEW
+    assert not scope.spec_word_delta_all_negative(b'{"bot": -1}', DELTA_X)
+
+
+Counts = dict[str, int]
+
+
+def _write_state(root: Path, baseline: Counts, *deltas: Counts | None) -> bool:
+    """기준선과 증감 파일과 그 합만큼의 낱말을 쓴다. 음수인 합이 있으면 False."""
+    files = {SPEC_WORD_BASELINE: json.dumps(baseline)}
+    for rel, delta in zip((DELTA_X, DELTA_Y), deltas, strict=True):
+        if delta is not None:
+            files[rel] = json.dumps(delta)
+    for key in ("bot", "cli"):
+        total = baseline.get(key, 0) + sum((d or {}).get(key, 0) for d in deltas)
+        if total < 0:
+            return False
+        if total or key in baseline:
+            files[f"docs/specs/{key}/{key}.md"] = "w\n" * total
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    return True
+
+
+def test_passing_budget_and_skip_never_grow_a_key(
+    repo: Repo,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    budget = _load_script("check_spec_word_budget")
+    monkeypatch.setattr(os, "environ", repo.env)
+    monkeypatch.chdir(repo.root)
+    values = [(2, 2), (1, 2), (3, 1)]
+    baselines = [*({"bot": bot, "cli": cli} for bot, cli in values), {"bot": 2}]
+    kept = [None, {"bot": -2}, {"bot": -1}, {"bot": 1, "cli": -1}]
+    added = [None, {"bot": -1}, {"cli": 1}, {"bot": -1, "cli": 1}]
+    states: list[tuple[Counts, str]] = []
+    bases: list[tuple[Counts, str]] = []
+    for index, state in enumerate(itertools.product(baselines, kept, added)):
+        root = tmp_path / f"state{index}"
+        if not _write_state(root, *state):
+            continue
+        code, message = budget.run(root)
+        assert code == 0, f"{state}: {message}"
+        repo.git(f"--work-tree={root}", "add", "-A")
+        states.append((budget.measure(root), repo.git("write-tree").strip()))
+        if state[0] is baselines[0] and state[2] is None:
+            base = repo.git("commit-tree", states[-1][1], "-m", "base").strip()
+            bases.append((states[-1][0], base))
+
+    skipped = 0
+    for (before, base), (after, tree) in itertools.product(bases, states):
+        head = repo.git("commit-tree", tree, "-p", base, "-m", "head").strip()
+        code = scope.main(["--base", base, "--head", head])
+        output = capsys.readouterr().out
+        assert code in (0, 1), output
+        grown = [key for key, count in after.items() if count > before.get(key, 0)]
+        assert code == 1 or not grown, f"{before} -> {after}\n{output}"
+        skipped += code == 0
+
+    assert (len(bases), len(states), skipped) == (4, 52, 20)
