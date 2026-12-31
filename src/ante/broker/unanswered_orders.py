@@ -22,7 +22,7 @@ from ante.broker.submission_match import (
 from ante.broker.unfinished_lists import NAMELESS_FILLS, logged
 from ante.broker.unfit_fills import _nowhere, _shown
 from ante.core import clock
-from ante.core.fill_report import order_number_key
+from ante.core.fill_report import order_number_key, sent_symbol
 from ante.core.money import money
 from ante.core.time import business_date
 from ante.eventbus.events import NotificationEvent, OrderSubmittedEvent
@@ -55,7 +55,15 @@ _UNREAD = (
 
 _BOUND = (
     "앞서 끝낸 주문인데 매수의 예약이 남아 있습니다. 증권사 앱에서 체결을 확인하세요. "
-    "실행 중인 봇을 정지하거나 봇을 지우면 예약이 풀립니다."
+    "실행 중인 봇을 정지하거나(멈춘 봇은 다시 실행한 뒤 정지합니다) 봇을 지우면 예약이 "
+    "풀립니다."
+)
+
+_SEEN = (
+    "앞서 끝낸 주문인데, 그 주문의 것일 수 있는 체결을 내역에서 보아 매수의 예약을 "
+    "풀지 않았습니다. 증권사 앱에서 확인하세요. 실행 중인 봇을 정지하거나(멈춘 봇은 "
+    "다시 실행한 뒤 정지합니다) 봇을 지우면 풀리고, 그 금액이 다시 쓸 수 있는 "
+    "돈으로 보입니다."
 )
 
 
@@ -100,6 +108,17 @@ def _without(orders: list[Unanswered], ended: set[str]) -> list[Unanswered]:
     return [order for order in orders if order.order_id not in ended]
 
 
+def _could_be(
+    order: Submission, rows: list[SeenRow], of: dict[str, str], gone: Collection[str]
+) -> list[SeenRow]:
+    """그 주문의 것일 수 있는 남은 행. ``gone`` 은 다른 주문의 것으로 정해진 번호다."""
+    sent = _asked(order).terms
+    free = [r for r in rows if r.key not in {*of, *gone} and _original(r) not in of]
+    ours = [Terms(r.date, r.symbol, r.side, None) for r in free]
+    near = [r for r, terms in zip(free, ours) if same_terms(terms, sent) is None]
+    return near + _taken(order, rows, of)
+
+
 class UnansweredOrders:
     """계좌 하나의 모르는 주문의 알림과 끝. ``_found`` 는 이미 알린 주문과 행이다."""
 
@@ -122,6 +141,7 @@ class UnansweredOrders:
         self._asked_day = ""
         self._found: set[tuple[str, str]] = set()
         self._bound: set[str] = set()
+        self._maybe: dict[str, set[tuple[str, bool]]] = {}
 
     async def _revived(self, order: Submission) -> bool:
         """그 주문의 추적을 지금 되살렸는가."""
@@ -159,9 +179,37 @@ class UnansweredOrders:
         await store.end(ended, clock.now(UTC).isoformat(), last - bound)
         for order_id in filter(store.lost, ended):
             await self._tracker.mark_terminal(order_id, "expired")
-        self._bound = self._bound - last | bound
         left = store.left(self._account_id)
-        await self._remind([o for o in left if o.order_id in bound], _BOUND)
+        self._maybe = {i: self._maybe.get(i, set()) for i in [o.order_id for o in left]}
+        seen = {order_id for order_id in bound if self._maybe.get(order_id)}
+        for order_id in bound - seen - self._bound:
+            if self._treasury is not None and self._treasury.owes(order_id):
+                with store.notices.claim((order_id,)):
+                    pass
+        self._bound = self._bound - last | bound
+        left = [order for order in left if order.order_id in bound]
+        await self._remind([o for o in left if o.order_id in seen], _SEEN)
+        await self._remind([o for o in left if o.order_id not in seen], _BOUND)
+
+    def _weighed(
+        self,
+        here: dict[str, Submission],
+        rows: list[SeenRow],
+        of: dict[str, str],
+        gone: set[str],
+        nameless: Collection[str | None],
+    ) -> set[str]:
+        """그 주문의 것일 수 있는 체결을 지금까지 본 주문. 남의 것이 되면 잊는다."""
+        lost = {name and sent_symbol(name) for name in nameless}
+        for order_id, order in here.items():
+            others = gone - {order_number_key(order.broker_order_id or "")}
+            near = _could_be(order, rows, of, others)
+            seen = self._maybe.setdefault(order_id, set())
+            seen |= {(row.key, row.key in of) for row in near if row.filled != 0}
+            if order.absent_at and lost & {None, "", sent_symbol(order.symbol)}:
+                seen.add(("", True))
+            seen -= {(number, False) for number in {*of, *others}}
+        return {order_id for order_id in here if self._maybe[order_id]}
 
     async def _remind(self, orders: list[Submission], why: str = "") -> None:
         """이어지는 알림. 6시간이 지난 주문을 봇마다 묶고, 많거나 길면 나눈다."""
@@ -265,6 +313,8 @@ class UnansweredOrders:
             return []
         matched = [(here[order.order_id], row) for order, row in found.attached]
         attached, lost = await self._attach(matched, owned, day < today)
+        taken = {row.key for o, row in matched if o.order_id in attached}
+        weighed = self._weighed(here, rows, numbers, owned | taken, nameless)
         lost += self._cleared(found, match(_without(asked, last)), here)
         seen = NoticeKind.APPEARED
         told = {o.order_id: (self._notice(seen, [o], [r]), [r]) for o, r in lost}
@@ -276,10 +326,11 @@ class UnansweredOrders:
             ids = [order.order_id for order in group]
             vague |= dict.fromkeys(ids, left)
             if kind is NoticeKind.NOT_FOUND and ids[0] in unknown:
-                left = [r for r in left if _original(r) not in numbers]
+                told_of = {key for key, on in self._found if on == day}
+                left = _could_be(here[ids[0]], rows, numbers, taken | told_of)
                 why = "" if rows else "그 날의 체결 내역에 행이 없습니다."
-                if taken := _taken(here[ids[0]], rows, numbers):
-                    left, why = left + taken, "다른 주문이 쓰는 번호의 체결이 있습니다."
+                if any(row.key in numbers for row in left):
+                    why = "다른 주문이 쓰는 번호의 체결이 있습니다."
                 notice = self._notice(kind, [here[ids[0]]], left, why)
                 told.setdefault(ids[0], (notice, []))
             elif kind is NoticeKind.SEVERAL and day < today:
@@ -301,12 +352,19 @@ class UnansweredOrders:
                 last.discard(order_id)
             else:
                 self._found |= {(r.key, day) for r in shown} | {(order_id, "")} & pairs
+        store.clear(last - weighed if whole else ())
         ended = unknown & (told.keys() | {i for i, _ in self._found})
         open_ = [*store.unknown(account_id), *store.sending(account_id)]
         waits = {o.order_id for o in open_ if o.submitted_date == day} - ended
         contended = bool(waits) and self._dated()
+        await self._tell_kept(here, last & weighed if whole and contended else set())
         await self._drop(last if whole and not contended else set(), ended)
         return attached
+
+    async def _tell_kept(self, here: dict[str, Submission], seen: set[str]) -> None:
+        """그 날의 다른 주문이 남은 동안에도, 체결을 보아 묶은 예약을 알린다."""
+        if seen and (kept := await self._tracker.submissions.reserved(seen)):
+            await self._remind([o for i, o in here.items() if i in kept], _SEEN)
 
     def _cleared(
         self, found: Matches, alone: Matches, here: dict[str, Submission]

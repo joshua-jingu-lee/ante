@@ -1686,6 +1686,10 @@ class Treasury:
         self._unsure.add(order_id)
         return True
 
+    def owes(self, order_id: str) -> bool:
+        """풀 차례에 남겨, 끝난 뒤 만료의 회수가 풀 예약인지."""
+        return order_id in self._unsure
+
     async def reclaim_bot_reservations(self, bot_id: str) -> None:
         """그 봇의 닫힌 주문의 예약을 회수한다. 정산을 기다리는 매수의 것은 둔다."""
         looked_up = list(self.get_reservations(bot_id))
@@ -1735,7 +1739,7 @@ class Treasury:
             return True
 
     async def _release_expired_reservations(self) -> None:
-        """만료나 취소되거나, 풀려다 미룬 뒤 끝낸 주문의 예약을 회수한다."""
+        """만료나 취소됐거나, 풀려다 미룬 뒤 마지막 물음을 마친 주문의 예약을 푼다."""
         tracker = self._order_tracker
         if tracker is None:
             return
@@ -1745,7 +1749,7 @@ class Treasury:
             expired: list[str] = []
             for order_id in list(self._reservations):
                 live = tracker.may_live(self._account_id, order_id)
-                owed = order_id in self._unsure
+                owed = self.owes(order_id) and not tracker.submissions.keeps(order_id)
                 record = await tracker.get(order_id)
                 if not live and (
                     owed

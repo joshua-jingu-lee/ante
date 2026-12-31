@@ -74,10 +74,18 @@ async def test_a_revision_leaves_only_after_the_row_is_shown(
 async def test_a_cancel_and_a_reclaim_free_nothing_before_the_row_is_shown(
     tmp_path: Path, state: str
 ) -> None:
-    """실패를 듣지 못한 주문도, 정정을 거부당한 주문도 때마다의 돈이 같다."""
+    """실패를 듣지 못한 주문도, 정정을 거부당한 주문도 이르게 풀리지 않는다. 끝낸
+    주문의 예약은 마지막 물음까지 묶여 늦을 수만 있다."""
     was = before(state, "closing")
     now = await closing_table(tmp_path, CLOSING_CELLS, state)
-    assert {c: (was[c], now[c]) for c in now if was[c] != now[c]} == {}
+    later = 0
+    for cell, one in now.items():
+        assert one["revised"] == was[cell]["revised"], cell
+        for old, new in zip(was[cell]["seen"], one["seen"], strict=True):
+            assert new[2:] == old[2:] and new[0] >= old[0], cell
+            assert abs(sum(new[:2]) - sum(old[:2])) <= 1, cell
+            later += new[0] > old[0]
+    assert later > 0
 
 
 @pytest.mark.parametrize("office", [True, False], ids=["번호를 앎", "번호를 모름"])

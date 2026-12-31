@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import replace
+from itertools import product
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,7 @@ from tests.unit._unanswered_rig import (
     OTHER,
     KilledError,
     World,
+    gone,
     kill,
     lose,
     world,
@@ -220,7 +222,7 @@ async def test_a_found_fill_is_told_as_it_is_and_not_booked(
     assert "내역에서 체결을 찾았습니다" in body
     assert "거래와 예산에 반영하지 않았습니다" in body
     assert "찾지 못" not in body
-    assert left(at) == ([] if late else [(at.order_id, True)])
+    assert left(at) == [(at.order_id, True)]
     trades = await at.desk.db.fetch_all(
         "SELECT 1 FROM trades WHERE order_id = ? AND status = 'filled'", (at.order_id,)
     )
@@ -228,6 +230,7 @@ async def test_a_found_fill_is_told_as_it_is_and_not_booked(
     at.hands.clock.advance(DAY)
     await at.poll()
     assert said(at) == []
+    await gone(at)
 
 
 async def test_more_rows_than_orders_are_told_once_and_ended(at: World) -> None:
@@ -354,7 +357,8 @@ async def test_the_second_look_waits_for_an_answer(at: World) -> None:
     assert (said(at), left(at)) == ([], [(at.order_id, True)])
     at.exchange.broken = set()
     await at.poll()
-    assert (said(at), left(at)) == ([("error", FOUND)], [])
+    assert (said(at), left(at)) == ([("error", FOUND)], [(at.order_id, True)])
+    await gone(at)
 
 
 async def test_a_failed_publish_keeps_the_order_until_it_is_told(at: World) -> None:
@@ -380,6 +384,7 @@ ENDINGS = ("찾지 못함", "체결이 보임", "뒤에 나타남", "여럿")
 POINTS = [
     f"{side} {what}" for what in ("notice", "end", "drop") for side in ("앞", "뒤")
 ] + ["뒤 close"]
+"뒤에 나타난 체결은 예약을 남겨, 그 폴이 끝을 적지도 행을 지우지도 않는다."
 
 
 async def _until_the_end(at: World, ending: str) -> str:
@@ -399,8 +404,14 @@ async def _until_the_end(at: World, ending: str) -> str:
     return {"찾지 못함": GONE, "여럿": UNCLEAR}.get(ending, FOUND)
 
 
-@pytest.mark.parametrize("where", POINTS)
-@pytest.mark.parametrize("ending", ENDINGS)
+@pytest.mark.parametrize(
+    ("ending", "where"),
+    [
+        (ending, where)
+        for ending, where in product(ENDINGS, POINTS)
+        if ending != "뒤에 나타남" or where.split(" ")[1] not in ("end", "drop")
+    ],
+)
 async def test_a_death_anywhere_around_the_end_never_loses_its_error(
     at: World, ending: str, where: str
 ) -> None:
@@ -418,7 +429,7 @@ async def test_a_death_anywhere_around_the_end_never_loses_its_error(
     await _next_day(at, polls=2)
     heard += said(at)
     assert 1 <= heard.count(("error", title)) <= 2, heard
-    assert left(at) == []
+    await gone(at)
 
 
 # ── 번호 없는 체결의 기억 ──

@@ -47,8 +47,8 @@ ALREADY_HELD = {"추적의 실패", DEAD}
 것이다. 되살린 주문의 것은 ``test_revived_reservations.py`` 가 본다."""
 RELEASE_FAILED = {UNSAVED}
 """실패의 처리의 해제가 저장에 실패한 제출의 끝. 고치기 전에는 풀지 못한 예약이 봇의
-정지까지 남았고, 지금은 끝낸 뒤 풀린다. 이 표에서 예약이 전보다 일찍 풀리는 칸은
-이것뿐이다. 풀 차례마다의 실패는 ``test_release_turns.py`` 가 본다."""
+정지까지 남았고, 지금은 마지막 물음의 뒤 풀린다. 이 표에서 예약이 전보다
+일찍 풀리는 칸은 이것뿐이다. 풀 차례마다의 실패는 ``test_release_turns.py`` 가 본다."""
 FORGOTTEN = "다시 띄움"
 "실패의 통보가 없던 주문은 여기서 끝낸 뒤에도 봇의 정지나 삭제까지 묶인다(대가)."
 
@@ -79,7 +79,7 @@ async def test_only_the_reservation_of_an_unknown_buy_is_freed_later(
         ]:
             changed.add((ending, path))
         if seen[-1]["reserved"]:
-            left.add((ending, path))
+            left.add((ending, path, fact in ("부분 체결", "전량 체결")))
             assert seen[-1]["record"] == ["끝남"], cell
         else:
             assert seen[-1]["record"] == [], cell
@@ -88,18 +88,22 @@ async def test_only_the_reservation_of_an_unknown_buy_is_freed_later(
     paths = {cell.split(" / ")[3] for cell in CELLS}
     asked = UNKNOWN - ALREADY_HELD - RELEASE_FAILED
     assert unreserved == 0
-    held_until_a_stop = ("온전한 목록", "끊긴 목록", "끝낸 뒤의 정지")
+    held_until_a_stop = ("온전한 목록", "끊긴 목록")
     assert early == {(e, p) for e in RELEASE_FAILED for p in held_until_a_stop}
+    running = ("온전한 목록", "끊긴 목록", FORGOTTEN)
     assert left == {
-        (ending, p)
-        for ending in ALREADY_HELD
-        for p in ("온전한 목록", "끊긴 목록", FORGOTTEN)
+        *((ending, p, False) for ending in ALREADY_HELD for p in running),
+        *(
+            (ending, p, True)
+            for ending in UNKNOWN
+            for p in (*running, "봇의 정지", "계좌의 정지")
+        ),
     }
     assert changed == {
         *((ending, p) for ending in asked for p in paths),
         *(("추적의 실패", p) for p in ("봇의 정지", "계좌의 정지", FORGOTTEN)),
         *((DEAD, p) for p in ("봇의 정지", "계좌의 정지", FORGOTTEN)),
-        *((UNSAVED, p) for p in paths - {"봇의 삭제", "끝낸 뒤 다시 띄움"}),
+        *((UNSAVED, p) for p in (*running, "봇의 정지", "계좌의 정지")),
     }
 
 
@@ -172,9 +176,10 @@ async def test_another_buy_may_lack_the_budget_until_the_order_ends(at: World) -
     await at.desk.give(big)
     [rejected] = at.desk.seen[OrderRejectedEvent]
     assert rejected.reason.startswith("insufficient_budget: need ")
-    at.hands.clock.advance(DAY)
-    await at.poll()
-    assert at.desk.available() == rest + COST
+    for freed in (0.0, COST):
+        at.hands.clock.advance(DAY)
+        await at.poll()
+        assert at.desk.available() == rest + freed
     at.desk.forget()
     await at.desk.give(big)
     assert at.desk.seen[OrderRejectedEvent] == []
@@ -244,10 +249,10 @@ async def test_the_judge_finds_an_ended_order_that_was_not_freed(
 # ── 끝낸 뒤에도 예약이 남은 주문 ──
 
 
-async def _held_after_the_end(at: World, ending: str) -> None:
+async def _held_after_the_end(at: World, ending: str, fact: str = "부분 체결") -> None:
     """예약이 남은 채 마지막 물음까지 지난, 추적을 되살리지 않은 매수."""
     at.keep_unrevived()
-    await buy(at, "limit", ending, "부분 체결")
+    await buy(at, "limit", ending, fact)
     for _ in range(2):
         at.exchange.close()
         at.hands.clock.advance(DAY)
@@ -259,18 +264,22 @@ async def _held_after_the_end(at: World, ending: str) -> None:
     at.exchange.asked.clear()
 
 
+@pytest.mark.parametrize(
+    ("fact", "words"),
+    [("체결 0", "예약이 남아 있습니다"), ("부분 체결", "예약을 풀지 않았습니다")],
+)
 @pytest.mark.parametrize("ending", [UNTRACKED, DEAD])
 async def test_a_row_that_stays_asks_nothing_more_and_is_told(
-    at: World, ending: str
+    at: World, ending: str, fact: str, words: str
 ) -> None:
     """마지막 물음의 뒤에는 그 날을 다시 묻지 않고, 6시간마다 알린다."""
-    await _held_after_the_end(at, ending)
+    await _held_after_the_end(at, ending, fact)
     for _ in range(3 * 24):
         at.hands.clock.advance(DAY / 24)
         await at.poll()
     assert at.exchange.asked == []
     assert [n.title for n in at.told] == [TITLE] * 12
-    assert all("예약이 남아 있습니다" in n.message for n in at.told)
+    assert all(words in n.message for n in at.told)
     assert list(at.desk.reserved().values()) == [COST]
 
 

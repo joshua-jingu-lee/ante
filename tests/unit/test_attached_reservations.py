@@ -31,10 +31,10 @@ EARLIER = {
         for fact in ("부분 체결", "전량 체결")
         for path in (*RUNNING, "끊긴 목록", "봇의 정지", "계좌의 정지")
     ),
-    *((EXPIRED, DEAD, f"체결 0 / {path}") for path in RUNNING),
+    *((EXPIRED, ending, f"체결 0 / {path}") for ending in ENDINGS for path in RUNNING),
 }
-"""붙이지 않은 주문보다 예약이 이르게 줄어드는 칸의 전부. 서버가 죽은 제출은 실패의
-통보가 없어, 붙이지 않으면 끝낸 뒤에도 정지까지 남는다."""
+"""붙이지 않은 주문보다 예약이 이르게 줄어드는 칸의 전부. 붙이지 않은 주문의
+예약은 끝낸 다음 날의 마지막 물음까지, 통보가 없었으면 정지까지 남는다."""
 
 
 async def test_an_attached_buy_is_settled_and_freed_like_an_answered_one(

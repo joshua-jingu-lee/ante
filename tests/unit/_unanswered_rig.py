@@ -292,3 +292,10 @@ async def world(path: Path, manual: Any) -> AsyncIterator[World]:
         for desk in reversed(own.opened):
             if desk.db._writer is not None:
                 await within(desk.shut())
+
+
+async def gone(at: World) -> None:
+    """체결을 본 매수의 행은 예약과 함께 남고, 봇을 정지한 뒤의 폴이 지운다."""
+    await at.desk.stop()
+    await at.poll()
+    assert at.desk.tracker.submissions.left(ACCOUNT) == []

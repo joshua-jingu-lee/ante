@@ -1440,6 +1440,7 @@ EXCEPTION_COUNTS: dict[str, tuple[int, int]] = {
     "test_approval_outcomes.py": (3, 0),
     "test_bot_lifecycle_overlap.py": (1, 0),
     "test_forced_kill.py": (1, 0),
+    "test_lost_answer.py": (2, 0),
     "test_member_operations.py": (3, 0),
     "test_mock_live_fills.py": (1, 0),
     "test_stop_in_submission.py": (1, 0),

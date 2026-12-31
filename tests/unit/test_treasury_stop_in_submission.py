@@ -585,6 +585,9 @@ async def test_a_submit_that_ends_after_the_shutdown_is_restored_by_the_boot(
         assert after.treasury.get_reservations(BOT) == kept
         await after.tracker.submissions.end([*kept], "2026-12-29T01:00:00")
         await after.treasury._release_expired_reservations()
+        assert after.treasury.get_reservations(BOT) == kept
+        after.tracker.submissions.clear([*kept])
+        await after.treasury._release_expired_reservations()
         assert after.treasury.get_reservations(BOT) == {}
         assert after.treasury.get_available(BOT) == pytest.approx(ALLOCATED)
     finally:
