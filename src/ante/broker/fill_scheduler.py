@@ -51,6 +51,7 @@ if TYPE_CHECKING:
         OrderTrackerRecord,
     )
     from ante.trade.service import TradeService
+    from ante.treasury.treasury import Treasury
 
 logger = logging.getLogger(__name__)
 
@@ -129,6 +130,7 @@ class FillReconcileScheduler:
         fallback_enabled: bool = True,
         instrument_service: InstrumentService | None = None,
         previous: FillReconcileScheduler | None = None,
+        treasury: Treasury | None = None,
     ) -> None:
         """계좌별 체결 백스톱 폴러.
 
@@ -171,7 +173,7 @@ class FillReconcileScheduler:
             )
         )
         self._unanswered = UnansweredOrders(
-            account_id, order_tracker, eventbus, self._symbol_label
+            account_id, order_tracker, eventbus, self._symbol_label, treasury
         )
         self._history_read = False
         self._strays: set[tuple[str, str]] = set()

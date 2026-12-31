@@ -337,6 +337,7 @@ def test_an_order_is_marked_told_in_one_place_after_the_publish() -> None:
         and re.search(r"(submissions|^self)\.notices$", ast.unparse(node.value))
     ]
     assert claims == [
+        ("src/ante/broker/unanswered_orders.py", "UnansweredOrders._remind"),
         ("src/ante/broker/unanswered_orders.py", "UnansweredOrders._told"),
         (SUBMISSIONS, "OrderSubmissions.told"),
     ]

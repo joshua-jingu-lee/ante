@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from typing import Any
-from unittest.mock import AsyncMock
 
 import ante.main as main_module
 from ante.account.readiness import ReadinessFlag
@@ -205,7 +204,7 @@ def services(desk: Desk) -> main_module.Services:
     made.trade_service = desk.trades
     made.eventbus = desk.bus
     made.account_service = desk.accounts
-    made.treasury_manager = AsyncMock()
+    made.treasury_manager = desk.treasuries
     return made
 
 

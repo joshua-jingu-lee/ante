@@ -50,6 +50,7 @@ GIVEN = {
     "instrument_service",
     "sync_interval",
     "previous",
+    "treasury",
 }
 IPC = ("ipc/registry.py", "_handle_broker_order_history")
 

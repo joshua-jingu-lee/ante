@@ -40,7 +40,7 @@ from tests.unit._unanswered_rig import DAY, OTHER, TITLE, World, world
 
 BEFORE = Path(__file__).resolve().parents[1] / "fixtures/reservation_table_before.json"
 HELD = "이 주문의 예약은 끝이 정해질 때까지 묶입니다."
-AT_LEAST = "이 주문의 예약은 적어도 끝이 정해질 때까지 묶입니다."
+AT_LEAST = "매수의 예약은 적어도 끝이 정해질 때까지 묶입니다."
 MONEY = ("reserved", "budget", "idle")
 ALREADY_HELD = {"추적의 실패", DEAD}
 "고치기 전에도 끝낸 뒤까지 예약이 남던 제출의 끝."
@@ -179,11 +179,11 @@ async def test_another_buy_may_lack_the_budget_until_the_order_ends(at: World) -
     assert at.desk.seen[OrderRejectedEvent] == []
 
 
-async def test_held_reservations_add_up_and_no_notice_has_the_amount(
+async def test_held_reservations_add_up_and_the_notices_have_the_amounts(
     at: World,
 ) -> None:
-    """목록이 온전하지 않은 날이 이어지면 묶인 예약이 쌓인다. 알림은 주문마다이고 금액이
-    없으며, 자금과 봇의 조회는 봇의 합만 보인다."""
+    """목록이 온전하지 않은 날이 이어지면 묶인 예약이 쌓인다. 이어지는 알림은 주문마다의
+    금액을 싣는다."""
     free = at.desk.available()
     orders = []
     for symbol in ("000270", OTHER):
@@ -195,8 +195,7 @@ async def test_held_reservations_add_up_and_no_notice_has_the_amount(
     assert at.desk.available() == pytest.approx(free - 2 * COST)
     told = [n.message for n in at.told if n.title == TITLE]
     assert all(any(order in text for text in told) for order in orders)
-    amounts = (f"{COST:g}", f"{COST:,.0f}", f"{COST:.0f}", "10,000", "10000")
-    assert not [a for a in amounts for text in told if a in text]
+    assert told[-1].count(f"묶인 예약 {COST:,.0f}원") == 2
     budget = at.desk.treasury.get_budget(BOT)
     assert budget is not None and budget.reserved == pytest.approx(2 * COST)
 
