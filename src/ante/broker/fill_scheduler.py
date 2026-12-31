@@ -55,6 +55,7 @@ if TYPE_CHECKING:
     from ante.treasury.treasury import Treasury
 
 logger = logging.getLogger(__name__)
+type _Due = list[OrderTrackerRecord] | None
 
 MIN_POLL_INTERVAL = 60.0
 DEFAULT_POLL_INTERVAL = 60.0
@@ -403,7 +404,7 @@ class FillReconcileScheduler:
             self._history_read = True
             await self._tell_stop_limits()
             self._unfit.unasked()
-            applied = await self._ask_held_day(held, "", today, zone, ends=True)
+            applied = await self._ask_held_day(held, "", today, everything, zone)
             self._end(held, {})
             left = self._tracker.held_fills(self._account_id)
             self._unfit.looked(left, self._asked_day)
@@ -440,7 +441,7 @@ class FillReconcileScheduler:
                 self._tracker.list_cut(self._account_id, exc)
 
         if incomplete is None:
-            await self._tracker.expire_stale(self._account_id, before_date=today)
+            await self._expire(everything, today)
             self._tracker.expiry_done(self._account_id, began, self._read_interval)
         if incomplete is None or nameless:
             self._unfit.readable()
@@ -456,9 +457,8 @@ class FillReconcileScheduler:
         )
         day = ""
         if incomplete is None or incomplete.dropped:
-            applied += await self._ask_held_day(
-                held, from_date, today, zone, ends=incomplete is None
-            )
+            due = everything if incomplete is None else None
+            applied += await self._ask_held_day(held, from_date, today, due, zone)
             day = self._asked_day
         if incomplete is None:
             self._end(held, {})
@@ -470,6 +470,14 @@ class FillReconcileScheduler:
         if incomplete is not None:
             raise incomplete
         return applied
+
+    async def _expire(self, due: _Due, today: str) -> None:
+        """지난 날의 주문을 만료한다. 근거의 목록을 쓰면 폴이 읽은 것만이다."""
+        if due is None:
+            return
+        plain = history_proved(self._broker, frozenset()) is None
+        only = None if plain else {order.order_id for order in due}
+        await self._tracker.expire_stale(self._account_id, today, only)
 
     def _excused(
         self, asked: list[tuple[OrderTrackerRecord, str]], today: str = ""
@@ -704,7 +712,7 @@ class FillReconcileScheduler:
                 self._tracker.release_fill(*key)
 
     async def _ask_held_day(
-        self, held: list[HeldFill], since: str, today: str, zone: tzinfo, *, ends: bool
+        self, held: list[HeldFill], since: str, today: str, due: _Due, zone: tzinfo
     ) -> int:
         """폴의 앞부터 보류된 날 하나를 따로 묻는다. 본 조회가 하루로 물은 날은 뺀다."""
         left = self._tracker.held_fills(self._account_id)
@@ -726,9 +734,7 @@ class FillReconcileScheduler:
                 for left_over in self._tracker.held_fills(self._account_id):
                     if (left_over.unfit.key, left_over.unfit.date) == ("", day):
                         self._tracker.release_fill(left_over.record.order_id, "")
-                await self._tracker.expire_stale(
-                    self._account_id, before_date=today if ends else ""
-                )
+                await self._expire(due, today)
             return applied
         return 0
 

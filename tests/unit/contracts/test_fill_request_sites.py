@@ -34,6 +34,7 @@ REQUESTS: dict[tuple[str, str], str] = {
 "묻는 자리와, 그 자리를 싼 문맥. 문맥이 없으면 왜 그런지다."
 NO_REQUEST = {
     ("__init__", "self._broker"),
+    ("_expire", "self._broker"),
     ("_hold_unseen", "self._broker"),
     ("_let_go", "self._broker"),
     ("_saw", "self._broker"),

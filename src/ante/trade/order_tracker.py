@@ -1688,12 +1688,14 @@ class OrderTracker:
         )
         return [str(row["order_id"]) for row in rows]
 
-    async def expire_stale(self, account_id: str, before_date: str) -> int:
+    async def expire_stale(
+        self, account_id: str, before_date: str, only: Collection[str] | None = None
+    ) -> int:
         """``submitted_date < before_date`` 인 열린 주문을 ``expired`` 로 표기한다.
 
         spec §8: ``open``·``partially_filled`` 가 대상이고 체결분(누적·평단)은 그대로
         둔다. 정산을 기다리는 주문(``awaiting_settlement``)은 빼서, 만료 회수가 그
-        체결보다 먼저 돌지 않게 한다. 만료 건수를 반환한다.
+        체결보다 먼저 돌지 않게 한다. ``only`` 를 주면 그 가운데서만이다. 건수를 준다.
         """
         validated = require_account_id(account_id, context="order_tracker.expire_stale")
         async with self._db.transaction():
@@ -1704,6 +1706,7 @@ class OrderTracker:
                  WHERE account_id = ? AND submitted_date < ?
                    AND status IN (?, ?)
                    AND order_id NOT IN (SELECT value FROM json_each(?))
+                   AND (? OR order_id IN (SELECT value FROM json_each(?)))
             RETURNING order_id""",
                 (
                     OrderStatus.EXPIRED,
@@ -1713,6 +1716,8 @@ class OrderTracker:
                     OrderStatus.OPEN,
                     OrderStatus.PARTIALLY_FILLED,
                     json.dumps(sorted(held)),
+                    only is None,
+                    json.dumps([*(only or ())]),
                 ),
             )
         count = len(expired)
