@@ -1,0 +1,86 @@
+{
+  "says": [
+    {
+      "kind": "명세",
+      "url": "https://apiportal.koreainvestment.com/api/apis/public/detail?accessUrl=/uapi/overseas-stock/v1/trading/inquire-ccnl",
+      "read": "2026-12-31",
+      "tells": [
+        "응답",
+        "질의"
+      ]
+    },
+    {
+      "kind": "공식 예제",
+      "url": "https://github.com/koreainvestment/open-trading-api/tree/main/examples_llm/overseas_stock/inquire_ccnl",
+      "read": "2026-12-31",
+      "tells": [
+        "응답",
+        "질의"
+      ]
+    },
+    {
+      "kind": "남의 관측",
+      "url": "https://github.com/zoehigh/autotrade-basic/blob/main/docs/agents/brokers.md",
+      "read": "2026-12-31",
+      "tells": [
+        "응답"
+      ]
+    },
+    {
+      "kind": "남의 관측",
+      "url": "https://github.com/dragon1086/prism-insight/pull/1073",
+      "read": "2026-12-31",
+      "tells": [
+        "응답"
+      ]
+    },
+    {
+      "kind": "남의 관측",
+      "url": "https://github.com/Jeihyuck/Jeihyuck-rolling-k-auto-trade-KIS-refacored/blob/dual-agent/trader/us/utils/kis_order_time.py",
+      "read": "2026-12-31",
+      "tells": [
+        "응답"
+      ]
+    }
+  ],
+  "against": [
+    {
+      "kind": "남의 관측",
+      "url": "https://github.com/mgh3326/auto_trader/pull/1602",
+      "read": "2026-12-31",
+      "tells": [
+        "응답"
+      ]
+    },
+    {
+      "kind": "남의 관측",
+      "url": "https://github.com/seungrye/slowmade-duckdns-org/issues/527",
+      "read": "2026-12-31",
+      "tells": [
+        "응답"
+      ]
+    },
+    {
+      "kind": "다른 구현",
+      "url": "https://github.com/Soju06/python-kis",
+      "read": "2026-12-31",
+      "tells": [
+        "응답",
+        "질의"
+      ]
+    },
+    {
+      "kind": "다른 구현",
+      "url": "https://github.com/smallfish06/krsec",
+      "read": "2026-12-31",
+      "tells": [
+        "응답",
+        "질의"
+      ]
+    }
+  ],
+  "reveals": [
+    "tests/unit/test_unseen_orders.py::test_no_fill_is_lost_unseen_when_the_day_is_the_korean_one",
+    "tests/unit/test_unseen_orders_worlds.py::test_an_order_after_the_korean_midnight_is_held_or_applied_in_every_world"
+  ]
+}

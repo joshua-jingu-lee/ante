@@ -58,6 +58,8 @@ PLAIN = ("국내", "mock", "test")
 WHOLE, CUT, FAILED, OTHERS = "온전", "끊김", "실패", "남의 맞지 않는 주문"
 "폴 하나의 답의 꼴."
 STRANGER = "0000000990"
+FILED = "_filed"
+"행을 거르는 날짜의 칸. 없으면 ``ord_dt`` 로 거른다. 답에는 싣지 않는다."
 type Raw = dict[str, Any]
 
 
@@ -76,8 +78,10 @@ class Book(Orders):
         found = [
             {**row, "ft_ccld_qty": "99"} if row["odno"] in self.broken else row
             for row in self.rows
-            if row["odno"] not in self.hidden and start <= row["ord_dt"] <= end
+            if row["odno"] not in self.hidden
+            and start <= row.get(FILED, row["ord_dt"]) <= end
         ]
+        found = [{k: v for k, v in row.items() if k != FILED} for row in found]
         if self.mode == OTHERS:
             found.append(fill_row(STRANGER, 10, 4, ovrs_excg_cd="SEHK", ord_dt=end))
         return found
@@ -618,6 +622,91 @@ async def korean(folder: Path, cell: str) -> dict[str, Any]:
             "letters": (await desk.letters())[: len(LINES)],
             "done": [row["done"] for row in rows],
             "unknown": await desk.unknown(),
+        }
+
+
+PREMISE = "날짜의 전제"
+WORLDS = {
+    "응답과 거름이 한국": (korean_day, korean_day),
+    "응답은 현지, 거름은 한국": (local_day, korean_day),
+    "응답은 한국, 거름은 현지": (korean_day, local_day),
+}
+"증권사마다의 (행에 적는 날짜, 질의가 거르는 날짜). 제품은 둘 다 현지로 읽는다."
+PREMISE_CELLS = [
+    f"{PREMISE} / {world} / {polls} / {boot} / {after}"
+    for world, polls, boot, after in product(
+        WORLDS, (0, 1, 2, 3, 5), BOOTS, (ALONE, FOLLOWED)
+    )
+]
+
+
+async def premised(
+    folder: Path,
+    cell: str,
+    lines: Iterable[tuple[str, int]] = LOST,
+    *,
+    proved: bool = False,
+) -> dict[str, Any]:
+    """실전의 전제만 선 실전의 어댑터에 ``lines`` 의 때와 체결마다 주문 둘을 둔다.
+
+    하나는 번호를 받았고 하나는 접수 여부를 모른다. 번호는 다시 쓰이지 않는다. 함께 둔
+    주문이 있으면 그 감시가 본 조회를 돌리므로, 줄 하나만 두면 답이 다를 수 있다.
+    ``proved`` 면 어댑터의 목록에 날짜의 근거를 올린다."""
+    _, world, polls, boot, after = cell.split(" / ")
+    (dated, filed), lines = WORLDS[world], list(lines)
+    async with counter(folder / "cell.db", US) as desk:
+        if proved:
+            desk.broker.history_proofs = frozenset({base.HistoryProof.LOCAL_DATE})
+            desk.scheduler = desk.new_scheduler()
+        for at, (when, filled) in enumerate(lines):
+            made, quantity = NOON.replace(hour=HOURS[when]), 20 + at
+            days = {"ord_dt": dated(made), FILED: filed(made)}
+            await desk.limit(number(at), local_day(made))
+            desk.orders.rows.append(fill_row(number(at), 10, filled, **days))
+            await desk.lose(f"lost-{at}", float(quantity))
+            theirs = {0: 0, 4: 4, 10: quantity}[filled]
+            desk.orders.rows.append(
+                fill_row(number(500 + at), quantity, theirs, **days)
+            )
+        seen: list[str] = []
+        boots: list[int] = []
+
+        async def look(count: int) -> None:
+            for poll in range(1, count + 1):
+                await desk.go()
+                seen.append((await desk.letters())[: len(lines)])
+                boots.append(poll)
+
+        await look(int(polls))
+        if boot == SAME_DAY:
+            await desk.reboot()
+            await look(1)
+        if boot == NEXT_DAY:
+            await desk.reboot()
+        same_day = len(seen)
+        desk.clock.advance(DAY)
+        if after == FOLLOWED:
+            await desk.follow()
+        await look(3)
+        if boot == AFTER:
+            await desk.reboot()
+        await look(4)
+        rows = await desk.db.fetch_all(
+            "SELECT recorded_filled_qty AS done FROM order_tracker ORDER BY order_id"
+        )
+        return {
+            "letters": seen,
+            "same_day": same_day,
+            "done": [row["done"] for row in rows][: len(lines)],
+            "unknown": await desk.unknown(),
+            "told": [(n.title, n.message) for n in desk.alerts],
+            "since": boots,
+            "traded": sorted(
+                row["order_id"]
+                for row in await desk.db.fetch_all("SELECT order_id FROM trades")
+            ),
+            "proofs": desk.broker.history_proofs,
+            "is_paper": desk.broker.is_paper,
         }
 
 

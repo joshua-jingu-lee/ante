@@ -25,9 +25,8 @@ type Key = tuple[str, ...]
 type Moment = tuple[datetime, str, str]
 
 KEYS = ("odno", "ord_dt", "ord_tmd")
-UNKNOWN, FIRST = proofs.UNKNOWN, proofs.FIRST
+UNKNOWN = proofs.UNKNOWN
 NEW_YORK, KOREA = probe.NEW_YORK, ZoneInfo("Asia/Seoul")
-DAY_END = timedelta(hours=7)
 LAG, SLACK = timedelta(minutes=10), timedelta(minutes=1)
 "행이 늦게 보이는 것과 두 시계의 어긋남을 받아 주는 폭."
 
@@ -36,25 +35,26 @@ HUMAN = {
     "A6": ("quantity", "price", "amount"),
     "A7": ("cash", "holdings"),
     "A8": ("fee_to_guide",),
-    "A9": ("partial_cancel",),
     "B4": ("next_day",),
     "B5": ("number", "seen"),
-    "B6": ("amended_quantity",),
     "B7": ("dollars_to_app",),
 }
 "도구가 「모름」으로 두는 칸. 사람이 앱의 화면, 남은 기록, 증권사의 답으로 채운다."
-LATER = ("A4", "B2", "B3")
-"취소를 보내는 명령이 있어야 초안이 나오는 항목."
+LATER = ("A4", "A10", "B2", "B3")
+"주문과 취소를 보내는 명령이 있어야 초안이 나오는 항목."
 
 
 def who() -> dict[str, Row]:
-    """항목마다 채우는 쪽과, 사람이 채우는 칸이 받는 값."""
+    """항목마다 채우는 쪽과, 사람이 채우는 칸이 받는 값 전부."""
     told = {}
     for item, look in proofs.LOOKS.items():
         cells = {**look.cells, **look.rows}
         human = {key: cells[key] for key in HUMAN.get(item, ())}
-        mine = {k: f"{c.good},{c.bad}".strip(",").split(",") for k, c in human.items()}
-        by = "취소를 보내는 명령(아직 없다)" if item in LATER else "도구"
+        mine = {
+            key: [v for v in f"{c.good},{c.bad},{c.short}".split(",") if v] + [UNKNOWN]
+            for key, c in human.items()
+        }
+        by = "주문과 취소를 보내는 명령(아직 없다)" if item in LATER else "도구"
         told[item] = {"by": "사람" if mine else by, "cells": mine}
     return told
 
@@ -125,52 +125,11 @@ def after_midnight(at: datetime) -> bool:
     return at.astimezone(KOREA).date() > at.astimezone(NEW_YORK).date()
 
 
-def session(at: datetime) -> str:
-    """낸 때의 구간. 정규장이 일찍 끝날 수 있는 날의 13시 뒤는 「모름」이다."""
-    local = at.astimezone(NEW_YORK)
-    thanks = local.month == 11 and local.weekday() == 4 and 23 <= local.day <= 29
-    early = thanks or (local.month, local.day) in ((7, 3), (12, 24))
-    if early and local.hour >= 13:
-        return UNKNOWN
-    if (local.hour, local.minute) < (9, 30):
-        return proofs.SESSIONS[0]
-    return proofs.SESSIONS[3 if local.hour >= 16 else 1 + after_midnight(at)]
-
-
 def kind(row: Row) -> str:
     """취소, 정정, 매도, 매수. 가르지 못하면 「모름」."""
     side = {"01": "매도", "02": "매수"}.get(str(row.get("sll_buy_dvsn_cd")), UNKNOWN)
     kinds = {"00": side, "01": "정정", "02": "취소"}
     return kinds.get(str(row.get("rvse_cncl_dvsn")).strip(), UNKNOWN)
-
-
-def compared(before: str, now: str, words: tuple[str, str, str]) -> str:
-    """두 숫자의 글의 (작다, 같다, 크다). 숫자가 아니면 「모름」."""
-    if not re.fullmatch("[0-9]+ [0-9]+", f"{before} {now}"):
-        return UNKNOWN
-    return words[(int(now) > int(before)) - (int(now) < int(before)) + 1]
-
-
-def day_record(rows: list[Row], all_rows: str) -> Row | None:
-    """한 현지 날짜의 행의 번호의 요지. 날짜가 다른 행이 섞이면 만들지 않는다."""
-    if len({row.get("ord_dt") for row in rows}) != 1:
-        return None
-    found = [{at for at, *_ in moments(row)} for row in rows]
-    sure = all(len(at) == 1 for at in found) and len(set().union(*found)) == len(rows)
-    order = sorted(range(len(rows)), key=lambda n: min(found[n])) if sure else []
-    made = []
-    for at, n in enumerate(order):
-        row, before = rows[n], rows[order[at - 1]]
-        than = same = FIRST
-        if at:
-            cells = [str(r.get("odno")).strip() for r in (before, row)]
-            than = compared(*cells, ("작다", "같다", "크다"))
-            cells = [str(r.get("ord_gno_brno")).strip() for r in (before, row)]
-            same = compared(*cells, ("다르다", "같다", "다르다"))
-        own = {"path": UNKNOWN, "session": session(min(found[n]))}
-        made.append({**own, "than_previous": than, "branch_to_previous": same})
-    blank = dict.fromkeys(proofs.NUMBERS, UNKNOWN)
-    return {"all_rows": all_rows, "rows": made or [blank for _ in rows]}
 
 
 @dataclass
@@ -224,21 +183,6 @@ class History:
             made.append(dict(zip(proofs.DATES, told, strict=True)))
         return made
 
-    def days(self) -> Iterator[tuple[str, Row]]:
-        """날짜마다의 번호의 요지. 가장 뒤의 날이 A5이고 나머지는 B1이다."""
-        spans = [(r.asked("ORD_STRT_DT"), r.asked("ORD_END_DT")) for r in self.fills]
-        days = sorted({key[1] for key in self.seen}, reverse=True)
-        for count, day in enumerate(days):
-            rows = [came for key, came in self.seen.items() if key[1] == day]
-            cover = [n for n, (start, end) in enumerate(spans) if start <= day <= end]
-            shown = all({*cover[-1:]} & came.keys() for came in rows)
-            ends = [self.fills[n].at.astimezone(KOREA) - DAY_END for n in cover]
-            ended = "모두" if ends and f"{ends[-1]:%Y%m%d}" > day else UNKNOWN
-            last = [came[max(came)] for came in rows]
-            record = day_record(last, ended if shown else "일부")
-            if record is not None:
-                yield f"B1-{count}" if count else "A5-1", record
-
 
 def outlived(reads: list[Read]) -> str:
     """앞날의 주문이 현지의 다음 날 04시 뒤의 미체결에 있으면 「있다」."""
@@ -281,7 +225,7 @@ def unfilled(row: Row) -> str:
 def drafts(reads: list[Read]) -> dict[str, Row]:
     """파일의 이름마다의 초안. 볼 것이 없는 항목은 없다."""
     history = History([r for r in reads if r.name == "fills"])
-    made: dict[str, Row] = dict(history.days())
+    made: dict[str, Row] = {}
     orders = history.fresh("매수", "매도")
     looks = [[*map(unfilled, history.seen[key].values())] for key, *_ in orders]
     names = [*"abc", *"d" * len(orders)][: len(orders)]
@@ -308,7 +252,9 @@ def drafts(reads: list[Read]) -> dict[str, Row]:
         made[f"{item}-1"] = dict.fromkeys(HUMAN[item], UNKNOWN)
     made["B4-1"]["next_day"] = outlived(reads)
     head = {"source": proofs.REAL, "month": f"{reads[-1].at.astimezone(KOREA):%Y-%m}"}
-    return {name: {"item": name[:2], **head, **one} for name, one in made.items()}
+    return {
+        name: {"item": name.split("-")[0], **head, **one} for name, one in made.items()
+    }
 
 
 def judge(place: Path, say: Callable[[str], None]) -> None:
@@ -346,5 +292,7 @@ def judge(place: Path, say: Callable[[str], None]) -> None:
     for item, verdict in found.items.items():
         say(f"{item}: {words[verdict]}")
     say(f"선 근거: {', '.join(sorted(p.name for p in found.proofs)) or '없음'}")
-    opened = sorted(proofs.opened(found.proofs, found.items))
-    say(f"여는 것: {', '.join(opened) or '없음'}")
+    opened = sorted(proofs.opened(found.proofs, found.items, []))
+    say(f"기록이 여는 것: {', '.join(opened) or '없음'}")
+    say("날짜의 자료와 드러내는 테스트는 저장소의 테스트가 본다.")
+    say("하나라도 없으면 위와 달리 실전은 열리지 않는다.")
