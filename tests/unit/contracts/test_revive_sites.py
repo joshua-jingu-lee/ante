@@ -123,8 +123,7 @@ TOUCHES: dict[str, dict[_Site, str]] = {
     "_order_closed": {(MONEY, "Treasury._settle_fill"): ASKED},
     "expire_stale": {
         (MAIN, "_approval_expire_loop"): "결재의 만료다. 주문이 아니다",
-        (POLLER, "FillReconcileScheduler._poll"): "상태만 적는다. 예약은 회수가 묻는다",
-        (POLLER, "FillReconcileScheduler._ask_held_day"): (
+        (POLLER, "FillReconcileScheduler._expire"): (
             "상태만 적는다. 예약은 회수가 묻는다"
         ),
     },

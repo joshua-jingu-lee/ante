@@ -102,8 +102,7 @@ def watched_last(sources: _Sources) -> bool:
         and (
             (
                 isinstance(node, ast.Call)
-                and _name(node.func)
-                in {"_take", "_apply_position_fallback", "expire_stale"}
+                and _name(node.func) in {"_take", "_apply_position_fallback", "_expire"}
             )
             or (
                 isinstance(node, ast.Attribute)

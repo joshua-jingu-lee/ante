@@ -941,8 +941,9 @@ def _folded(
     flaws = [flaw for flaw in map(_row_flaw, rows) if flaw is not None]
     if flaws or len(rows) == 1:
         return last, flaws[0] if flaws else None
-    if len({(row.quantity, row.broker_symbol, row.side_code) for row in rows}) != 1:
-        return last, "행끼리 수량이나 종목이나 방향이 다르다"
+    terms = {(r.quantity, r.broker_symbol, r.side_code, r.order_time) for r in rows}
+    if len(terms) != 1:
+        return last, "행끼리 수량이나 종목이나 방향이나 주문시각이 다르다"
     most = max(row.filled_quantity for row in rows)
     if most == 0:
         return last, None

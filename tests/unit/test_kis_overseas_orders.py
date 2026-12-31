@@ -558,14 +558,18 @@ FLAWS: dict[str, tuple[list[dict[str, Any]], str]] = {
     "통화": (_bad(tr_crcy_cd="HKD"), "통화가 달러가 아니다"),
     "행끼리 다름": (
         [*_bad(), *_bad(ft_ord_qty="12", nccs_qty="8")],
-        "행끼리 수량이나 종목이나 방향이 다르다",
+        "행끼리 수량이나 종목이나 방향이나 주문시각이 다르다",
+    ),
+    "시각이 다름": (
+        [*_bad(ord_tmd="100000"), *_bad(ord_tmd="100001")],
+        "행끼리 수량이나 종목이나 방향이나 주문시각이 다르다",
     ),
     "합이 다름": (
         [*_bad(), *_bad(nccs_qty="0")],
         "체결과 미체결의 합이 주문과 다르다",
     ),
 }
-"닫힌 목록의 일곱(둘째와 다섯째는 두 꼴)과 그 까닭의 글."
+"닫힌 목록의 일곱(둘째와 다섯째와 여섯째는 두 꼴)과 그 까닭의 글."
 WHOLE = "whole"
 ENDS = (WHOLE, NO_KEYS, NEXT_KEY, "malformed_row")
 
@@ -639,7 +643,7 @@ async def test_only_the_mismatched_order_is_left_out() -> None:
             assert f"{FIRST} {TODAY}({why})" in text, cell
             assert (f"{FIRST} {YESTERDAY}(같은 번호)" in text) is twice, cell
             assert ("같은 번호 1건" in text) is twice, cell
-    assert seen == 3 * len(METHODS) * len(ENDS) * 2 * (2 * len(FLAWS) + 2)
+    assert seen == 3 * len(METHODS) * len(ENDS) * 2 * (2 * len(FLAWS) + 3)
 
 
 async def test_another_day_of_the_same_number_is_left_out_with_it() -> None:
