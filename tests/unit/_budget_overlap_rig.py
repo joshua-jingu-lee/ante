@@ -103,6 +103,8 @@ class Watch:
         self.tables: frozenset[str] = frozenset()
         self.holds: list[Held] = []
         self._conn.execute = self._watched
+        self._hand = self._conn._execute
+        self._conn._execute = self._handed
 
     def hold(self, tables: frozenset[str]) -> Held:
         """``tables`` 를 모두 쓴 다음 트랜잭션의 COMMIT을 붙든다."""
@@ -114,12 +116,21 @@ class Watch:
         for held in self.holds:
             held.release()
 
+    def _handed(self, work: Any, *args: Any, **kwargs: Any) -> Any:
+        """행을 돌려받는 쓰기는 ``execute`` 를 거치지 않고 (연결, SQL, …)로 맡긴다."""
+        if len(args) > 1 and isinstance(args[1], str):
+            self._wrote(args[1])
+        return self._hand(work, *args, **kwargs)
+
+    def _wrote(self, sql: str) -> None:
+        self.tables |= {name.lower() for name in _WRITTEN.findall(sql)}
+
     def _watched(self, sql: str, params: Any = ()) -> Any:
         if sql in ("COMMIT", "BEGIN", "ROLLBACK"):
             if sql == "BEGIN":
                 self.tables = frozenset()
             return self._run(sql)
-        self.tables |= {name.lower() for name in _WRITTEN.findall(sql)}
+        self._wrote(sql)
         return self._execute(sql, params)
 
     async def _run(self, sql: str) -> Any:

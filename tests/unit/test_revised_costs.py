@@ -295,8 +295,9 @@ async def test_a_stop_of_the_poll_waits_for_one_transaction_of_a_slow_database(
             real, log, begun = writer._execute, list[str](), asyncio.Event()
 
             async def slow(work: Any, *args: Any, **kwargs: Any) -> Any:
-                if args and isinstance(args[0], str):
-                    log.append(args[0].split()[0])
+                texts = [one for one in args[:2] if isinstance(one, str)]
+                if texts:
+                    log.append(texts[0].split()[0])
                     begun.set()
                     await asyncio.sleep(0.01)
                 return await real(work, *args, **kwargs)
