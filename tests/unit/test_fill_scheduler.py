@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 import pytest
 
 from ante.broker import fill_scheduler as fill_scheduler_module
+from ante.broker.base import BrokerAdapter
 from ante.broker.exceptions import APIError, CircuitOpenError
 from ante.broker.fill_rows import _normalize_history_date
 from ante.broker.fill_scheduler import (
@@ -1001,7 +1002,7 @@ async def test_catch_up_recovers_iso_timestamp_end_to_end(tracker, applier):
 class FallbackBroker:
     """get_order_history + get_positions 를 흉내내는 fake broker (#2314).
 
-    ``is_paper`` 로 §11.6 paper 게이트를, ``positions_calls`` 로 §11.2 rate budget
+    ``fills_in`` 으로 §11.6 어댑터의 답을, ``positions_calls`` 로 §11.2 rate budget
     (미복구 open buy 없으면 get_positions 미호출)을 단언한다.
     """
 
@@ -1012,17 +1013,20 @@ class FallbackBroker:
         *,
         history: list[dict] | None = None,
         positions: list[dict] | None = None,
-        is_paper: bool = True,
+        fills_in: bool = True,
     ) -> None:
         self._history = history or []
         self._positions = positions or []
-        self.is_paper = is_paper
+        self.fills_in = fills_in
         self.history_calls = 0
         self.positions_calls = 0
         self.last_history_args: tuple | None = None
 
     def set_history(self, history: list[dict]) -> None:
         self._history = history
+
+    def backfills_from_holdings(self) -> bool:
+        return self.fills_in
 
     def set_positions(self, positions: list[dict]) -> None:
         self._positions = positions
@@ -2304,7 +2308,7 @@ async def test_fallback_disabled_flag_no_op(fallback_applier, tracker):
 
 
 async def test_fallback_skipped_when_broker_not_paper(fallback_applier, tracker):
-    """broker.is_paper=False(실전) → fallback 미동작(§11.6 live 분리)."""
+    """어댑터가 메우지 않는다고 답하면 fallback 미동작(§11.6)."""
     app, _ph, _eb, svc = fallback_applier
     await tracker.open(
         order_id="ord-fb",
@@ -2318,7 +2322,7 @@ async def test_fallback_skipped_when_broker_not_paper(fallback_applier, tracker)
         ordered_qty=1.0,
         submitted_date=DATE,
     )
-    broker = FallbackBroker(history=[], positions=[_pos("069500", 1.0)], is_paper=False)
+    broker = FallbackBroker(history=[], positions=[_pos("069500", 1.0)], fills_in=False)
     sched = _make_fallback_sched(broker, tracker, app, svc)
     result = await sched.catch_up_once()
 
@@ -2327,8 +2331,8 @@ async def test_fallback_skipped_when_broker_not_paper(fallback_applier, tracker)
     assert (await tracker.get("ord-fb")).recorded_filled_qty == 0.0
 
 
-async def test_fallback_skipped_when_broker_has_no_is_paper(fallback_applier, tracker):
-    """is_paper 속성이 없는 broker(KIS 가 아님)에서는 fallback 이 기본으로 꺼져 있다."""
+async def test_the_paper_account_alone_does_not_turn_it_on(fallback_applier, tracker):
+    """어댑터가 켜지 않으면 모의투자여도 fallback 이 기본으로 꺼져 있다."""
     app, _ph, _eb, svc = fallback_applier
     await tracker.open(
         order_id="ord-fb",
@@ -2343,8 +2347,10 @@ async def test_fallback_skipped_when_broker_has_no_is_paper(fallback_applier, tr
         submitted_date=DATE,
     )
     broker = FallbackBroker(history=[], positions=[_pos("069500", 1.0)])
-    del broker.is_paper
-    assert not hasattr(broker, "is_paper")
+    broker.is_paper = True  # type: ignore[attr-defined]
+    broker.backfills_from_holdings = (  # type: ignore[method-assign]
+        lambda: BrokerAdapter.backfills_from_holdings(broker)  # type: ignore[arg-type]
+    )
     sched = _make_fallback_sched(broker, tracker, app, svc)
 
     result = await sched.catch_up_once()

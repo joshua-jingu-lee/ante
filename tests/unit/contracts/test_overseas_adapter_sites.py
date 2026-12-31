@@ -203,6 +203,7 @@ INHERITED = {
     "tell_incomplete_list",
     "living_orders",
     "ask_living_orders",
+    "backfills_from_holdings",
 }
 LABELS = {
     "broker_id",

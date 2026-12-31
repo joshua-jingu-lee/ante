@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Collection, Iterable
+from decimal import Decimal
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
@@ -26,6 +27,12 @@ REASON_QTY_MISMATCH = "수량 불일치"
 REASON_SELF_SUBMITTED = "ante 미반영 체결"
 REASON_UNATTRIBUTED_HOLDING = "미귀속 보유"
 REASON_SELL_UNCONFIRMED = "자기 매도의 체결을 다 확인하지 못해 보정하지 않음"
+
+
+def _shares(quantity: float) -> str:
+    """알림에 적는 수량. 정수가 아니면 소수까지 적는다."""
+    whole = float(quantity).is_integer()
+    return f"{quantity:.0f}" if whole else f"{Decimal(repr(quantity)):f}"
 
 
 def _compared(
@@ -280,7 +287,7 @@ class PositionReconciler:
                     message=(
                         f"계좌: `{account_id}` · 봇: `{bot_id}` · "
                         f"종목: {self._symbol_label(account_id, symbol)}\n"
-                        f"내부: {i_qty:.0f}주 · 브로커: {b_qty:.0f}주\n"
+                        f"내부: {_shares(i_qty)}주 · 브로커: {_shares(b_qty)}주\n"
                         f"사유: {reason}"
                     ),
                     category="broker",
@@ -450,7 +457,7 @@ class PositionReconciler:
                     message=(
                         f"계좌: `{account_id}` · "
                         f"종목: {self._symbol_label(account_id, symbol)}\n"
-                        f"내부 합산: {i_qty:.0f}주 · 브로커: {b_qty:.0f}주\n"
+                        f"내부 합산: {_shares(i_qty)}주 · 브로커: {_shares(b_qty)}주\n"
                         "사유: 계좌 단위 수량 불일치 (다중봇 귀속 ambiguous — "
                         "자동 보정 보류, 수동 확인 필요)"
                     ),
@@ -526,7 +533,7 @@ class PositionReconciler:
                 message=(
                     f"계좌: `{account_id}` · 봇: `{bot_id}` · "
                     f"종목: {self._symbol_label(account_id, symbol)}\n"
-                    f"내부: {i_qty:.0f}주 · 브로커: {b_qty:.0f}주\n"
+                    f"내부: {_shares(i_qty)}주 · 브로커: {_shares(b_qty)}주\n"
                     f"사유: {REASON_SELF_SUBMITTED} "
                     "(체결 반영 대기 — 자동 보정 없음)"
                 ),
