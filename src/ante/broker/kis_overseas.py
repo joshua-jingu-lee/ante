@@ -1,4 +1,4 @@
-"""한국투자증권 해외(미국) 주식 어댑터. 지정가의 신규 주문만 보낸다."""
+"""한국투자증권 해외(미국) 주식 어댑터. 지정가의 신규 주문과 취소를 보낸다."""
 
 from __future__ import annotations
 
@@ -6,15 +6,16 @@ import asyncio
 import logging
 import re
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ante.broker.base import ensure_order_side, ensure_order_type
 from ante.broker.exceptions import (
     BrokerError,
+    CancelUnconfirmedError,
     IncompleteListError,
     ModifyNotAppliedError,
     OrderNotFoundError,
@@ -25,6 +26,7 @@ from ante.broker.kis import (
     _order_outcome_unknown,
     _placed_output,
     _StopLimitCall,
+    _told_as_error,
     _unsent_as_refused,
 )
 from ante.broker.kis_overseas_end import cancel_ended
@@ -38,6 +40,7 @@ from ante.broker.kis_overseas_listing import (
     download,
 )
 from ante.broker.kis_response import (
+    KISOrderOutput,
     KISOverseasBar,
     KISOverseasBars,
     KISOverseasBuyable,
@@ -49,6 +52,7 @@ from ante.broker.kis_response import (
     require_one_bar_each,
 )
 from ante.broker.models import CommissionInfo, StopLimitTerms
+from ante.broker.submission_match import Terms, same_terms
 from ante.broker.unfinished_lists import uncounted
 from ante.core import clock
 from ante.core.fill_report import order_number_key
@@ -69,6 +73,15 @@ DAY_MINUTES = 24 * 60
 MAX_BAR_PAGES = 100
 PREPARE_SECONDS, HELD_SECONDS = 10.0, 5.0
 "주문의 거래소를 정하는 기한과, 그 안에서 보유의 조회의 끝을 기다리는 시간."
+
+
+class KnownOrder(NamedTuple):
+    """취소에 쓰는 주문의 사실. ``sent`` 는 낼 때 적은 값이다."""
+
+    day: str
+    place: KISOverseasPlace
+    left: float
+    sent: Terms | None = None
 
 
 @dataclass(frozen=True)
@@ -139,7 +152,7 @@ OPEN_ORDERS = OverseasQuery(
 
 @dataclass(frozen=True)
 class OverseasOrder:
-    """증권사에 보내는 지정가의 신규 주문의 한 방향."""
+    """증권사에 보내는 지정가의 신규 주문의 한 방향이나 취소."""
 
     path: str
     live_tr_id: str
@@ -159,6 +172,12 @@ SELL = OverseasOrder(
     paper_tr_id="VTTT1001U",
     sell_type="00",
 )
+CANCEL = OverseasOrder(
+    path="/uapi/overseas-stock/v1/trading/order-rvsecncl",
+    live_tr_id="TTTT1004U",
+    paper_tr_id="VTTT1004U",
+    sell_type="",
+)
 HISTORY_MISMATCH = "order-history-mismatch"
 OPEN_ORDERS_MISMATCH = "open-orders-mismatch"
 SHOWN_ORDERS = 3
@@ -172,8 +191,8 @@ MINUTE_ROWS = 120
 class KISOverseasAdapter(KISBaseAdapter):
     """한국투자증권 해외주식(미국) 전용 어댑터.
 
-    증권사에 보내는 조회는 이 파일의 ``OverseasQuery`` 의 행뿐이고 신규 주문은
-    ``OverseasOrder`` 의 행뿐이다. 정정과 취소는 아무것도 보내지 않고 ``BrokerError``
+    증권사에 보내는 조회는 이 파일의 ``OverseasQuery`` 의 행뿐이고 신규 주문과
+    취소는 ``OverseasOrder`` 의 행뿐이다. 정정은 아무것도 보내지 않고 ``BrokerError``
     로 거부한다. 설정의 ``day_zone`` 은 계좌의 하루의 시간대이고 없으면 만들지 못한다.
     """
 
@@ -198,6 +217,8 @@ class KISOverseasAdapter(KISBaseAdapter):
         self._unlisted: frozenset[str] = frozenset()
         self._unfinished_lists.ask_in_parts(BALANCE_LIST)
         self._ready: dict[tuple[str, str], KISOverseasPlace] = {}
+        self._known: dict[str, KnownOrder] = {}
+        self._known_on: date | None = None
         self._asking: tuple[list[KISOverseasPlace], asyncio.Task[None]] | None = None
 
     async def disconnect(self) -> None:
@@ -396,22 +417,76 @@ class KISOverseasAdapter(KISBaseAdapter):
             "ORD_SVR_DVSN_CD": "0",
             "ORD_DVSN": "00",
         }
-        number = await self._send_order(order, data)
+        call = _StopLimitCall(past_queries=order is SELL)
+        with _unsent_as_refused(call, self._timeout_auth):
+            body = await self._send_order(order, data, call)
+        number = _placed_output(body)[0]
+        today = self._today().strftime("%Y%m%d")
+        sent = Terms(today, symbol, side, quantity)
+        new = KnownOrder(today, place, quantity, sent)
+        self._known_today()[order_number_key(number)] = new
         logger.info("주문 접수: %s %s %s주 %s → %s", side, symbol, count, unit, number)
         return number
 
-    async def _send_order(self, order: OverseasOrder, data: dict[str, str]) -> str:
-        """주문의 표의 행 하나를 보낸다. 읽지 못한 주문번호는 접수 여부 미상이다."""
-        call = _StopLimitCall(past_queries=order is SELL)
-        with _unsent_as_refused(call, self._timeout_auth):
-            body = await self._request(
-                "POST",
-                f"{self.base_url}{order.path}",
-                order.paper_tr_id if self.is_paper else order.live_tr_id,
-                json_data=data,
-                stop_limit=call,
-            )
-        return _placed_output(body)[0]
+    async def _send_order(
+        self, order: OverseasOrder, data: dict[str, str], call: _StopLimitCall
+    ) -> dict[str, Any]:
+        """주문의 표의 행 하나를 보낸다."""
+        return await self._request(
+            "POST",
+            f"{self.base_url}{order.path}",
+            order.paper_tr_id if self.is_paper else order.live_tr_id,
+            json_data=data,
+            stop_limit=call,
+        )
+
+    def _note(self, row: KISOverseasOrderRow) -> None:
+        """행의 사실을 적는다. 앞선 날짜나 낼 때 적은 값과 다른 행은 지나간다."""
+        place = KISOverseasPlace(row.exchange, row.broker_symbol)
+        new = KnownOrder(row.order_date, place, row.remaining_quantity)
+        known, key = self._known_today(), order_number_key(row.order_id)
+        old = known.get(order_number_key(row.order_id))
+        if old is not None:
+            side = "buy" if row.side_code == "02" else "sell"
+            terms = Terms(None, ante_symbol(row.broker_symbol), side, row.quantity)
+            other = old.sent is not None and same_terms(terms, old.sent) is False
+            if other or new.day < old.day:
+                return
+            same = not row.exchange and row.broker_symbol == old.place.broker_symbol
+            kept = old.place if same or old.sent is not None else place
+            new = old._replace(day=new.day, left=new.left, place=kept)
+        known[key] = new
+
+    def _known_today(self) -> dict[str, KnownOrder]:
+        """주문번호마다의 사실. 계좌의 하루가 바뀌면 비운다."""
+        if self._known_on != (today := self._today()):
+            self._known, self._known_on = {}, today
+        return self._known
+
+    def _note_rows(self, rows: Iterable[dict[str, Any]]) -> None:
+        """받은 주문의 행을 체결이 적은 것부터 적는다. 쓸 수 없는 행은 지나간다."""
+        read: list[KISOverseasOrderRow] = []
+        for raw in rows:
+            with suppress(ValueError):
+                read += _order_rows([raw])
+        usable = [row for row in read if _row_flaw(row) is None]
+        for row in sorted(usable, key=lambda row: row.filled_quantity):
+            self._note(row)
+
+    def _known_order(self, order_id: str) -> KnownOrder:
+        """취소할 오늘의 주문. 기다리지 않는다. 모르거나 남은 수량이 없으면 오류다."""
+        order = self._known_today().get(order_number_key(order_id))
+        if order is not None and order.day < self._today().strftime("%Y%m%d"):
+            order = None
+        if order is not None and not order.place.exchange:
+            row = self._listing.known(ante_symbol(order.place.broker_symbol))
+            code = "" if row is None else row.exchange.order_code
+            order = order._replace(place=order.place._replace(exchange=code))
+        if order is None or not order.place.exchange:
+            raise BrokerError(f"취소할 주문의 거래소를 모릅니다: {order_id}")
+        if order.left == 0:
+            raise OrderNotFoundError(f"남은 수량이 없습니다: {order_id}")
+        return order
 
     async def cancel_order(
         self,
@@ -420,11 +495,35 @@ class KISOverseasAdapter(KISBaseAdapter):
         stop_limit: StopLimitTerms | None = None,
         once: bool = False,
     ) -> bool:
-        """취소를 거부한다."""
-        raise _refused("취소")
+        """취소를 보낸다. 증권사가 받으면 ``CancelUnconfirmedError`` 이고 참은 없다.
+
+        그 오류가 응답의 주문번호를 나른다. 읽지 못했으면 빈 글이다. 주문의 거래소를
+        모르면 보내지 않는다. ``once`` 면 한 번만 보내고 실패를 차단기에 적지 않는다.
+        """
+        self._ensure_connected()
+        order = self._known_order(order_id)
+        data = {
+            **self._account(),
+            "OVRS_EXCG_CD": order.place.exchange,
+            "PDNO": order.place.broker_symbol,
+            "ORGN_ODNO": order_id,
+            "RVSE_CNCL_DVSN_CD": "02",
+            "ORD_QTY": _count_text(order.left),
+            "OVRS_ORD_UNPR": "0",
+            "ORD_SVR_DVSN_CD": "0",
+        }
+        call = _StopLimitCall(lambda _: once, past_queries=True)
+        with _told_as_error(self._timeout_order):
+            body = await self._send_order(CANCEL, data, call)
+        raise CancelUnconfirmedError(
+            f"증권사가 취소를 받았다. 취소됐는지는 모른다: {order_id}",
+            number=KISOrderOutput.from_body(body).order_id or "",
+        )
 
     def refuses_cancel(self, error: Exception) -> bool:
-        """신규 주문의 거부와 같은 정의다. 접수 여부를 모르는 실패는 아니다."""
+        """신규 주문의 응답의 표의 거부나, 남은 수량이 없어 보내지 않은 것."""
+        if isinstance(error, OrderNotFoundError):
+            return True
         return _answered_refusal(error) and not _order_outcome_unknown(error)
 
     async def modify_order(
@@ -436,7 +535,7 @@ class KISOverseasAdapter(KISBaseAdapter):
         order_type: str = "limit",
     ) -> str | None:
         """정정을 거부한다."""
-        raise ModifyNotAppliedError(str(_refused("정정")))
+        raise ModifyNotAppliedError("해외 어댑터는 주문을 받지 않습니다: 정정")
 
     async def get_account_balance(self) -> dict[str, Any]:
         """달러의 잔고. 보유와 현금 가운데 하나라도 읽지 못하면 오류다.
@@ -492,9 +591,9 @@ class KISOverseasAdapter(KISBaseAdapter):
         }
 
     async def get_order_status(self, order_id: str) -> dict[str, Any]:
-        """미체결 가운데 주문번호의 글자가 같은 것. 없으면 ``OrderNotFoundError``."""
+        """미체결 가운데 앞의 0을 뗀 번호가 같은 것. 없으면 ``OrderNotFoundError``."""
         for row in await self._open_orders():
-            if row.order_id == order_id:
+            if order_number_key(row.order_id) == order_number_key(order_id):
                 filled = row.filled_quantity > 0
                 return {
                     **_open_order(row),
@@ -573,7 +672,7 @@ class KISOverseasAdapter(KISBaseAdapter):
                     "CTX_AREA_FK200": "",
                     "CTX_AREA_NK200": "",
                 }
-                rows = await self._get_all(OPEN_ORDERS, params, "output")
+                rows = await self._listed_orders(OPEN_ORDERS, params)
         except IncompleteListError as exc:
             exc.received = []
             raise
@@ -607,14 +706,25 @@ class KISOverseasAdapter(KISBaseAdapter):
             "CTX_AREA_NK200": "",
             "CTX_AREA_FK200": "",
         }
-        return await self._get_all(
+        return await self._listed_orders(
             FILLS,
             params,
-            "output",
             cb_exempt_timeout=cb_exempt_timeout,
             counted_as=counted_as,
             call=call,
         )
+
+    async def _listed_orders(
+        self, query: OverseasQuery, params: dict[str, str], **options: Any
+    ) -> list[dict[str, Any]]:
+        """주문의 목록의 원래 행. 끊긴 목록이 나른 행까지 거래소를 적어 둔다."""
+        try:
+            rows = await self._get_all(query, params, "output", **options)
+        except IncompleteListError as exc:
+            self._note_rows(exc.received)
+            raise
+        self._note_rows(rows)
+        return rows
 
     async def _matched(
         self,
@@ -972,8 +1082,3 @@ def _log_held_failure(task: asyncio.Task[None]) -> None:
     """실패한 보유의 물음을 거둬 경고로 남긴다."""
     if not task.cancelled() and (error := task.exception()) is not None:
         logger.warning("매도의 거래소를 찾는 보유의 조회 실패: %r", error)
-
-
-def _refused(what: str) -> BrokerError:
-    """취소와 정정의 거부. 보내는 길이 아직 없다."""
-    return BrokerError(f"해외 어댑터는 주문을 받지 않습니다: {what}")

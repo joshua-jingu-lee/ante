@@ -1075,6 +1075,13 @@ def test_the_menu_of_the_spec_is_the_script() -> None:
     assert opened == [proofs.LIVE, *proofs.FEATURES]
 
 
+def test_the_spec_says_what_the_live_row_opens() -> None:
+    """실전의 근거와 전제만 서면 취소는 나가지만 확인은 열리지 않는다."""
+    assert f"- {proofs.LIVE_MEANS}\n" in _section()
+    only_live = proofs.opened(proofs.LIVE_PROOFS, _answers(proofs.LIVE_ITEMS))
+    assert proofs.LIVE in only_live and "취소의 확인" not in only_live
+
+
 def test_the_spec_says_there_is_no_record_while_there_is_none() -> None:
     said = "실제의 기록은 아직 없고" in _section()
     real = [r for r in proofs.read_records(FOLDER) if r.get("source") == "실제"]

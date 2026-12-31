@@ -105,11 +105,16 @@ def test_one_definition_decides_the_overseas_orders() -> None:
     assert _names(sources, "_OVERSEAS_NEW_ORDER_TR_IDS") == {
         (KIS, ""): 3,
         UNKNOWN: 1,
+    }
+    # 거부만의 집합에는 취소가 든다. 미상의 정의는 새 주문의 집합만 읽는다
+    assert _names(sources, "_OVERSEAS_ORDER_TR_IDS") == {
+        (KIS, ""): 2,
         OVERSEAS_REFUSED: 1,
     }
     assert _calls(sources, "_overseas_refused") == {UNKNOWN: 1, REQUEST: 1}
     assert _calls(sources, "_answered_refusal") == {OVERSEAS_REFUSED: 1, ASKED: 1}
-    codes = {"TTTT1002U", "TTTT1006U", "VTTT1002U", "VTTT1001U"}
+    new = {"TTTT1002U", "TTTT1006U", "VTTT1002U", "VTTT1001U"}
+    codes = new | {"TTTT1004U", "VTTT1004U"}
     written = [
         site
         for site, node in _nodes({KIS: sources[KIS]})

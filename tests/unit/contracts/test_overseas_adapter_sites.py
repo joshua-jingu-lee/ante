@@ -5,8 +5,9 @@
   못한다.
 - 두 레지스트리와 프리셋에서 이 클래스와 ``kis-overseas`` 의 자리는 하나씩이다.
 - 어댑터의 공개 이름은 닫힌 표다. 기반 클래스에 공개 메서드가 늘어도 붉다.
-- 증권사로 보내는 자리는 조회의 두 함수(GET)와 신규 주문의 한 함수(POST)다. POST는
-  주문의 표의 행만 받는다. 세션에 닿는 곳은 받기에 넘기는 한 줄이다(#3963).
+- 증권사로 보내는 자리는 조회의 두 함수(GET)와 신규 주문과 취소의 한 함수(POST)다.
+  POST는 주문의 표의 행만 받는다. 취소는 돌려주는 것이 없고 보내기만
+  기다린다. 세션에 닿는 곳은 받기에 넘기는 한 줄이다(#3963).
 - 조회의 표의 행은 조회 도구(``scripts/probe_kis_overseas.py``)의 같은 이름의 행과 같다.
 
 대조군은 실제 소스를 한 곳 바꿔 판정이 달라지는지 본다.
@@ -193,8 +194,9 @@ ANSWERS = {
     "cancel_ends",
     "refuses_cancel",
     "place_order",
+    "cancel_order",
 }
-REFUSES = {"cancel_order", "modify_order"}
+REFUSES = {"modify_order"}
 INHERITED = {
     "connect",
     "health_check",
@@ -247,6 +249,12 @@ SEND_ORDER = f"{CLASS}._send_order"
 ORDERS = {
     "BUY": ("/uapi/overseas-stock/v1/trading/order", "TTTT1002U", "VTTT1002U", ""),
     "SELL": ("/uapi/overseas-stock/v1/trading/order", "TTTT1006U", "VTTT1001U", "00"),
+    "CANCEL": (
+        "/uapi/overseas-stock/v1/trading/order-rvsecncl",
+        "TTTT1004U",
+        "VTTT1004U",
+        "",
+    ),
 }
 "주문의 표의 행: 경로, 실전과 모의투자의 거래 코드, 매도의 칸. 스펙 09의 표다."
 _TABLES = ("OverseasQuery", "OverseasOrder")
@@ -294,7 +302,7 @@ def _rows(tree: ast.Module) -> list[ast.Call]:
 
 
 def _order_violations(tree: ast.Module) -> list[str]:
-    """신규 주문을 보내는 자리의 규칙을 어긴 것."""
+    """주문과 취소를 보내는 자리의 규칙을 어긴 것."""
     found = []
     functions = _functions(tree)
     sender = functions[SEND_ORDER]
@@ -323,8 +331,8 @@ def _order_violations(tree: ast.Module) -> list[str]:
     ]
     row = "order = BUY if side == 'buy' else SELL"
     if (
-        uses != [(f"{CLASS}.place_order", "order")]
-        or len(_attributes(tree, "_send_order")) != 1
+        uses != [(f"{CLASS}.place_order", "order"), (f"{CLASS}.cancel_order", "CANCEL")]
+        or len(_attributes(tree, "_send_order")) != 2
         or row not in ast.unparse(functions[f"{CLASS}.place_order"])
     ):
         found.append("주문을 보내는 함수를 부르는 자리가 다르다")
@@ -453,13 +461,13 @@ _METHOD = "    def get_commission_info(self)"
             "POST를 글자로 쓰는 자리",
         ),
         (
-            '                "POST",\n',
-            "                method,\n",
+            '            "POST",\n',
+            "            method,\n",
             "POST를 글자로 쓰는 자리",
         ),
         (
-            '                f"{self.base_url}{order.path}",\n',
-            '                f"{self.base_url}{PRICE.path}",\n',
+            '            f"{self.base_url}{order.path}",\n',
+            '            f"{self.base_url}{PRICE.path}",\n',
             "주문의 표의 행을",
         ),
         (
@@ -468,8 +476,8 @@ _METHOD = "    def get_commission_info(self)"
             "주문의 표의 행을",
         ),
         (
-            '        raise _refused("취소")\n',
-            '        return bool(await self._send_order(BUY, {"ODNO": order_id}))\n',
+            "self._send_order(CANCEL, data, call)",
+            "self._send_order(BUY, data, call)",
             "주문을 보내는 함수를 부르는",
         ),
         (
@@ -496,7 +504,7 @@ _METHOD = "    def get_commission_info(self)"
         "post-variable",
         "order-path",
         "order-code",
-        "cancel-sends",
+        "cancel-sends-an-order",
         "row-of-the-other-side",
     ],
 )
@@ -505,16 +513,77 @@ def test_control_another_way_out_is_seen(old: str, new: str, why: str) -> None:
     assert any(why in item for item in _violations(changed))
 
 
-def test_the_order_table_is_the_written_two() -> None:
+def test_the_order_table_is_the_written_three() -> None:
     rows = {
         name: astuple(value)
         for name, value in vars(kis_overseas).items()
         if type(value) is OverseasOrder
     }
     assert rows == ORDERS
-    codes = {code for _, live, paper, _ in rows.values() for code in (live, paper)}
-    assert codes == kis._OVERSEAS_NEW_ORDER_TR_IDS
-    assert codes < kis._NEW_ORDER_TR_IDS and codes < kis._ORDER_TR_IDS
+    codes = {name: {live, paper} for name, (_, live, paper, _) in rows.items()}
+    new = codes["BUY"] | codes["SELL"]
+    assert new == kis._OVERSEAS_NEW_ORDER_TR_IDS
+    assert new < kis._NEW_ORDER_TR_IDS
+    # 취소는 주문의 코드이지만 새 주문은 아니다
+    assert new | codes["CANCEL"] == kis._OVERSEAS_ORDER_TR_IDS < kis._ORDER_TR_IDS
+    assert not codes["CANCEL"] & kis._NEW_ORDER_TR_IDS
+
+
+def _cancel_faults(source: str) -> list[str]:
+    """취소의 몸이 돌려주는 것과, 보내기 밖의 기다림과, 취소가 쓰는 도우미의 기다림."""
+    functions = _functions(ast.parse(source))
+    cancel = functions[f"{CLASS}.cancel_order"]
+    found = [ast.unparse(n) for n in ast.walk(cancel) if isinstance(n, ast.Return)]
+    waits = [n.value for n in ast.walk(cancel) if isinstance(n, ast.Await)]
+    found += [
+        ast.unparse(value)
+        for value in waits
+        if ast.unparse(value) != "self._send_order(CANCEL, data, call)"
+    ]
+    own = [
+        node.func.attr
+        for node in ast.walk(cancel)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and ast.unparse(node.func.value) == "self"
+    ]
+    known = {"_ensure_connected", "_known_order", "_account", "_send_order"}
+    found += sorted(set(own) - known)
+    place = functions[f"{CLASS}._known_order"]
+    found += [
+        ast.unparse(node)
+        for node in ast.walk(place)
+        if isinstance(node, ast.Attribute)
+        and ast.unparse(node.value) == "self._listing"
+        and node.attr != "known"
+    ]
+    if isinstance(place, ast.AsyncFunctionDef):
+        found.append("_known_order")
+    return found
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("        raise CancelUnconfirmedError(\n", "        return bool(\n"),
+        (
+            "        order = self._known_order(order_id)\n",
+            "        order = await self.x()\n",
+        ),
+        ("row = self._listing.known(ante", "row = self._listing.start(ante"),
+        (
+            "    def _known_order(self, order_id",
+            "    async def _known_order(self, order_id",
+        ),
+    ],
+    ids=["returns", "asks", "loads", "waits"],
+)
+def test_the_cancel_returns_nothing_and_waits_only_for_its_request(
+    old: str, new: str
+) -> None:
+    source = _sources()[MODULE]
+    assert _cancel_faults(source) == []
+    assert _cancel_faults(_replaced(source, old, new)) != []
 
 
 # ── 조회 도구와의 대조 ──────────────────────────────────────────────────────
@@ -844,10 +913,15 @@ ORDERS_ONE_WAY = {
     "OPEN_ORDERS": {"_open_orders"},
     "_fills": {"get_order_history", "_open_orders", "cancel_ends"},
     "_matched": {"get_order_history", "_open_orders", "cancel_ends"},
-    "_order_rows": {"_matched", "cancel_ends"},
+    "_order_rows": {"_matched", "cancel_ends", "_note_rows"},
+    "_listed_orders": {"_fills", "_open_orders"},
+    "_note_rows": {"_listed_orders"},
+    "_note": {"_note_rows"},
+    "_known_today": {"_note", "_known_order", "place_order"},
+    "_known_order": {"cancel_order"},
     "_sorted_out": {"_matched"},
     "_folded": {"_sorted_out"},
-    "_row_flaw": {"_folded"},
+    "_row_flaw": {"_folded", "_note_rows"},
     "_open_orders": {"get_order_status", "get_pending_orders"},
     "unfinished": {"_matched"},
     "finished": {"_matched"},

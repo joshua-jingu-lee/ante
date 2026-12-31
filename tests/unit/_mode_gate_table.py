@@ -127,7 +127,10 @@ def cells() -> list[Cell]:
 
 
 class Adapter:
-    """부름을 적고 정한 답을 주는 어댑터. 해외의 취소와 정정은 실제 어댑터의 답이다."""
+    """부름을 적고 정한 답을 주는 어댑터. 해외의 정정은 실제 어댑터의 답이다.
+
+    해외의 취소는 이 표를 뜬 때의 답을 글자로 둔다. 지금의 어댑터는 보낸다(#3965 5c).
+    """
 
     def __init__(self, kind: str, answer: str, alive: bool) -> None:
         self.kind, self.answer, self.alive = kind, answer, alive
@@ -136,6 +139,8 @@ class Adapter:
     async def _said(self, name: str, yes: Any, no: Any, *args: Any, **kw: Any) -> Any:
         given = [repr(a) for a in args] + [f"{k}={v!r}" for k, v in kw.items()]
         self.calls.append(f"{name}({', '.join(given)})")
+        if self.kind == OVERSEAS and name == "cancel_order":
+            raise BrokerError("해외 어댑터는 주문을 받지 않습니다: 취소")
         if self.kind == OVERSEAS and name != "place_order":
             return await getattr(KISOverseasAdapter, name)(self, *args, **kw)
         if self.answer == ERROR:

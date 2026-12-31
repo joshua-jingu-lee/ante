@@ -352,7 +352,7 @@ ORDERS = [
 async def test_only_a_new_limit_order_can_be_sent(
     is_paper: bool, connected: bool
 ) -> None:
-    """정정과 취소의 모든 칸과, 준비하지 않은 신규의 모든 칸은 요청 없이 거부된다."""
+    """정정, 모르는 주문의 취소, 준비하지 않은 신규의 모든 칸은 요청 없이 거부된다."""
     adapter, wire = overseas(is_paper=is_paper, connected=connected)
     adapter._session = wire
     adapter.access_token = None
@@ -364,7 +364,8 @@ async def test_only_a_new_limit_order_can_be_sent(
         with pytest.raises(BrokerError, match=why):
             await adapter.place_order("AAPL", side, 1, kind, price, stop)
     for terms in (None, StopLimitTerms(10.0, 11.0)):
-        with pytest.raises(BrokerError, match="주문을 받지 않습니다: 취소"):
+        why = "거래소를 모릅니다" if connected else "연결되지 않았습니다"
+        with pytest.raises(BrokerError, match=why):
             await adapter.cancel_order("1", stop_limit=terms)
     for quantity, price, kind in itertools.product(
         (None, 1), (None, 10.5), ("limit", "market", "stop_limit", "no-such-type")

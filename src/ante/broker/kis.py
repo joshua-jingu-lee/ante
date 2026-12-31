@@ -110,11 +110,13 @@ _OVERSEAS_NEW_ORDER_TR_IDS = frozenset(
     {"VTTT1002U", "TTTT1002U", "VTTT1001U", "TTTT1006U"}
 )
 
+_OVERSEAS_ORDER_TR_IDS = _OVERSEAS_NEW_ORDER_TR_IDS | {"VTTT1004U", "TTTT1004U"}
+
 _NEW_ORDER_TR_IDS = _OVERSEAS_NEW_ORDER_TR_IDS | frozenset(
     {"VTTC0012U", "TTTC0012U", "VTTC0011U", "TTTC0011U"}
 )
 
-_ORDER_TR_IDS = _OVERSEAS_NEW_ORDER_TR_IDS | frozenset(
+_ORDER_TR_IDS = _OVERSEAS_ORDER_TR_IDS | frozenset(
     {
         "VTTC0012U",
         "TTTC0012U",
@@ -297,8 +299,8 @@ def _order_outcome_unknown(error: Exception, tr_id: str = "") -> bool:
 
 
 def _overseas_refused(error: Exception, tr_id: str) -> bool:
-    """해외의 신규 주문에 증권사가 거부라고 답한 응답인지. 다시 보내지 않는다."""
-    return tr_id in _OVERSEAS_NEW_ORDER_TR_IDS and _answered_refusal(error)
+    """해외의 신규 주문과 취소에 거부라고 답한 응답인지. 다시 보내지 않는다."""
+    return tr_id in _OVERSEAS_ORDER_TR_IDS and _answered_refusal(error)
 
 
 def _answered_refusal(error: Exception) -> bool:
@@ -448,6 +450,18 @@ class KISErrorClassifier:
         if isinstance(error, RateLimitError):
             return "Rate limit"
         return "API 오류"
+
+
+@contextmanager
+def _told_as_error(timeout: float) -> Iterator[None]:
+    """증권사의 오류가 아닌 실패를 글이 있는 ``APIError`` 로 올린다."""
+    try:
+        yield
+    except BrokerError:
+        raise
+    except Exception as e:
+        cause = str(KISErrorClassifier.to_api_error(e, timeout))
+        raise APIError(cause or type(e).__name__, retryable=True) from e
 
 
 @contextmanager
@@ -1549,17 +1563,12 @@ class KISDomesticAdapter(KISBaseAdapter):
         terms: StopLimitTerms | None,
     ) -> None:
         """바디마다 한 번 보낸다. 실패는 적지 않고 글이 있는 ``APIError``로 올린다."""
-        try:
+        with _told_as_error(self._timeout_order):
             if terms is not None:
                 await self._cancel_stop_limit(url, tr_id, plain, terms, once=True)
                 return
             call = _StopLimitCall(lambda _: True, past_queries=True)
             await self._request("POST", url, tr_id, json_data=plain, stop_limit=call)
-        except BrokerError:
-            raise
-        except Exception as e:
-            cause = str(KISErrorClassifier.to_api_error(e, self._timeout_order))
-            raise APIError(cause or type(e).__name__, retryable=True) from e
 
     async def _cancel_stop_limit(
         self,

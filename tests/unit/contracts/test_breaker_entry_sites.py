@@ -30,7 +30,8 @@ CHECK = (KIS, "KISBaseAdapter._check_breaker")
 FAILED_AT = "_order_failed_at"
 PASSING = {
     ((KIS, "KISDomesticAdapter.place_order"), "side == 'sell'"): 1,
-    ((OVERSEAS, "KISOverseasAdapter._send_order"), "order is SELL"): 1,
+    ((OVERSEAS, "KISOverseasAdapter.place_order"), "order is SELL"): 1,
+    ((OVERSEAS, "KISOverseasAdapter.cancel_order"), "True"): 1,
     ((KIS, "KISDomesticAdapter.cancel_order"), "True"): 1,
     ((KIS, "KISDomesticAdapter._cancel_once"), "True"): 1,
 }
