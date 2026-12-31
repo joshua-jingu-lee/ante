@@ -151,7 +151,8 @@ async def test_only_the_fractions_of_the_texts_differ_from_before(
 
 
 FORMS = (int, float, np.int64, np.float64, np.float32, Decimal)
-"보유의 수량이 올 수 있는 자료형. 가상의 증권사는 주문이 준 형을 그대로 돌려준다."
+"""보유의 수량으로 직접 주어 보는 자료형. 주문의 길에서는 규칙 엔진이 int와
+float(np.float64를 품는다)만 받는다."""
 BOOKED = (int, float, np.float64)
 "봇 하나의 대사가 장부에 적고 다시 읽는 형."
 
