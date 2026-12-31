@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 import click
 
 from ante.account.presets import account_market
+from ante.account.scoping import require_account_id
 from ante.account.timezone import StoredDayZones, day_zone
 from ante.cli._validators import (
     reject_invalid_account_id,
@@ -76,7 +77,6 @@ async def _create_treasury(
     ctx: click.Context | None = None,
 ) -> AsyncIterator[tuple[Treasury, Database]]:
     """CLI 에서 ``Treasury`` async context manager."""
-    from ante.account.scoping import require_account_id
     from ante.account.service import AccountService
     from ante.eventbus.bus import EventBus
     from ante.treasury.treasury import Treasury
@@ -260,6 +260,18 @@ def transactions(
     return CommandResult(data=result, text=tuple(table_lines(result["items"], columns)))
 
 
+def _reservation_lines(budgets: list[dict[str, Any]]) -> list[str]:
+    """추적 기록이 없는 예약의 표. 없으면 줄을 내지 않는다."""
+    held = [
+        {"account_id": item["account_id"], "bot_id": item["bot_id"], **line}
+        for item in budgets
+        for line in item.get("untracked_reservations", [])
+    ]
+    if not held:
+        return []
+    return ["", "추적 기록 없는 예약", *table_lines(held, [*held[0]])]
+
+
 @treasury.command("budgets")
 @click.option("--account", "account_id", default=None, help="계좌 ID 필터")
 @format_option
@@ -275,28 +287,38 @@ def budgets(ctx: click.Context, account_id: str | None) -> CommandResult:
         )
 
     async def _run_budgets() -> dict[str, Any]:
-        async def _collect_items(treasuries: list[Treasury]) -> dict[str, Any]:
+        from ante.trade.order_submissions import untracked_reservations
+
+        async def _collect_items(
+            treasuries: list[Treasury], db: Database
+        ) -> dict[str, Any]:
             items = []
             for treasury_obj in treasuries:
+                held = await untracked_reservations(db, treasury_obj.account_id)
+                for bot_id, lines in held.items():
+                    mine = treasury_obj.get_reservations(bot_id)
+                    held[bot_id] = [li for li in lines if li["order_id"] in mine]
                 for budget in treasury_obj.list_budgets():
                     data = asdict(budget)
                     if hasattr(budget.last_updated, "isoformat"):
                         data["last_updated"] = budget.last_updated.isoformat()
+                    if held.get(budget.bot_id):
+                        data["untracked_reservations"] = held[budget.bot_id]
                     items.append(data)
             return {"budgets": items}
 
         if account_id is not None:
-            async with _create_treasury(account_id, ctx=ctx) as (t, _):
-                return await _collect_items([t])
-        async with _create_treasury_manager(ctx=ctx) as (manager, _):
-            return await _collect_items(manager.list_all())
+            async with _create_treasury(account_id, ctx=ctx) as (t, db):
+                return await _collect_items([t], db)
+        async with _create_treasury_manager(ctx=ctx) as (manager, db):
+            return await _collect_items(manager.list_all(), db)
 
     result = _run(_run_budgets())
 
     columns = ["account_id", "bot_id", "allocated", "available", "reserved"]
-    return CommandResult(
-        data=result, text=tuple(table_lines(result["budgets"], columns))
-    )
+    text = table_lines(result["budgets"], columns)
+    text += _reservation_lines(result["budgets"])
+    return CommandResult(data=result, text=tuple(text))
 
 
 @treasury.command("set-balance")

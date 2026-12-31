@@ -32,6 +32,7 @@ RECORDER, APPLIER = "trade/recorder.py", "trade/fill_applier.py"
 MANAGER, TREASURY = "treasury/manager.py", "treasury/treasury.py"
 IPC, APPROVAL = "ipc/registry.py", "approval/handlers.py"
 BROKER_CLI = "cli/commands/broker.py"
+ENDS = "broker/unanswered_orders.py"
 TELEGRAM = "notification/telegram_receiver.py"
 AUTO = "approval/auto_approve.py"
 
@@ -109,6 +110,7 @@ READS: dict[str, Counter[Site]] = {
                 "_render_account_balance",
                 "summary.get('currency', 'KRW')",
             ): 1,
+            (ENDS, "_notice", "t.currency"): 1,
             (TREASURY_CLI, "_run_set_balance", "t.currency"): 1,
             (TREASURY_CLI, "_run_snapshot", "t.currency"): 1,
             (TREASURY_CLI, "_collect_values", "treasury_obj.currency"): 2,
@@ -164,6 +166,7 @@ CALLS: Counter[Site] = Counter(
         (TREASURY_CLI, "deallocate", "money result.get('currency', 'KRW')"): 1,
         (TREASURY_CLI, "set_balance", "plain_money result.pop('currency', 'KRW')"): 1,
         (STRATEGY_CLI, "shown", "plain_money currency"): 1,
+        (ENDS, "_notice", "money t.currency"): 1,
         (BROKER_CLI, "balance", "plain_money result.get('currency', 'KRW')"): 1,
     }
 )
@@ -190,11 +193,12 @@ SHOWN: dict[tuple[str, str], tuple[str, ...]] = {
     (TREASURY_CLI, "set_balance"): ("set balance", "set balance off"),
     (STRATEGY_CLI, "shown"): ("performance",),
     (BROKER_CLI, "balance"): (),
+    (ENDS, "_notice"): (),
 }
 """자리마다 ``test_money_displays`` 가 달러로 보는 글의 이름.
 
 ``broker balance`` 의 글은 응답의 통화를 따른다. ``cli/test_broker_balance_money`` 가
-본다."""
+본다. 접수 여부를 모르는 주문의 알림은 ``test_unanswered_reminders`` 가 본다."""
 
 FORMATS: dict[str, Counter[tuple[str, str]]] = {
     "로그에만 남는 금액": Counter(

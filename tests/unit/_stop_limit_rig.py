@@ -7,6 +7,7 @@ DB가 실제이고 증권사의 HTTP와 시계만 가짜다.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass, field
@@ -282,6 +283,9 @@ def signal(kind: Any, side: str = "buy", quantity: float = LOT, **over: Any) -> 
     return Signal(SYMBOL, side, quantity, order_type=kind, **{**priced, **over})
 
 
+POLLER_TAKES = inspect.signature(FillReconcileScheduler).parameters
+"고치기 전의 소스로 표를 뜰 때는 자금을 받지 않는다."
+
 WATCHED: tuple[type[Event], ...] = (
     OrderRequestEvent,
     OrderSubmittedEvent,
@@ -339,6 +343,7 @@ class Desk(Stack):
             trade_service=self.trades,
             eventbus=self.bus,
             sync_interval=300.0,
+            **{k: self.treasury for k in ("treasury",) if k in POLLER_TAKES},
         )
         for kind in WATCHED:
             self.bus.subscribe(kind, self._record, priority=0)
