@@ -73,7 +73,7 @@ class LeftoverOrders:
         self._eventbus = eventbus
         self._accounts = accounts
         self._sleep = sleep
-        self._round = 0
+        self._round, self._tick = 0, 0.0
         self._since: dict[tuple[str, str], tuple[Owed, int, float]] = {}
         self._halted: set[tuple[str, str]] = set()
         self._watches: dict[str, _Watch] = {}
@@ -119,7 +119,7 @@ class LeftoverOrders:
 
     async def launch(self) -> None:
         """계좌마다 한 회차를 태스크로 띄운다. 앞 회차가 도는 계좌는 건너뛴다."""
-        self._round += 1
+        self._round, self._tick = self._round + 1, clock.monotonic()
         ids = {account.account_id for account in await self._accounts.list()}
         ids |= {watch.account_id for watch in self._watches.values()}
         for account_id in sorted(ids):
@@ -134,15 +134,18 @@ class LeftoverOrders:
         """한 계좌의 한 회차. 예외는 로그로 끝내고 다음 회차가 잇는다."""
         try:
             asked: set[str] = set()
-            seen: set[tuple[str, str]] = set()
+            seen: dict[tuple[str, str], set[str]] = {}
             if self._manager.is_cleaning(account_id):
                 return
+            met = self._manager.met.values()
+            before = [r for r in met if r.account_id == account_id]
             records = await self._tracker.get_open_orders(account_id)
             for record in sorted(records, key=lambda r: r.number_unknown):
                 if self._manager.is_cleaning(account_id):
                     return
                 if await self._again(record, number, seen):
                     asked.add(record.bot_id)
+            await self._send_met(before, number, seen, asked)
             for key in [k for k in self._since if k[0] == account_id]:
                 if key not in seen:
                     del self._since[key]
@@ -150,8 +153,36 @@ class LeftoverOrders:
         except Exception:
             logger.exception("남은 주문의 회차 실패: account=%s", account_id)
 
+    async def _send_met(
+        self,
+        before: list[OrderTrackerRecord],
+        number: int,
+        seen: dict[tuple[str, str], set[str]],
+        asked: set[str],
+    ) -> None:
+        """처음에 적혀 있던, 만난 것을 보낸다. 다른 취소가 있거나 늦으면 남긴다."""
+        met = self._manager.met
+        for record in [r for r in before if met.get(r.order_id) is r]:
+            mine = set[str]().union(*seen.values())
+            if self._manager.confirming(record.account_id, mine):
+                return
+            broker = await self._accounts.get_cached_broker(record.account_id)
+            left = self._tick + INTERVAL_SECONDS - clock.monotonic()
+            if broker is None or left <= broker.answer_limit:
+                return
+            if await self._again(record, number, seen, met=True):
+                asked.add(record.bot_id)
+            if self._manager.is_cleaning(record.account_id):
+                return
+            if met.get(record.order_id) is record:
+                del met[record.order_id]
+
     async def _again(
-        self, record: OrderTrackerRecord, number: int, seen: set[tuple[str, str]]
+        self,
+        record: OrderTrackerRecord,
+        number: int,
+        seen: dict[tuple[str, str], set[str]],
+        met: bool = False,
     ) -> bool:
         """대상이면 한 번 다시 취소한다. 냈고 남으면 알릴 것이면 참이다."""
         manager, bot_id = self._manager, record.bot_id
@@ -165,8 +196,8 @@ class LeftoverOrders:
         if owed is None or not owed.covers(record):
             return False
         key = (record.account_id, bot_id)
-        seen.add(key)
-        if not await self._waited(key, owed, number):
+        mine = seen.setdefault(key, set())
+        if not met and not await self._waited(key, owed, number):
             return False
 
         def skip(_: OrderTrackerRecord) -> bool:
@@ -174,6 +205,7 @@ class LeftoverOrders:
                 return True
             return not manager.still_owed(bot_id, record.account_id, owed)
 
+        mine |= set() if manager.waits(record) else {record.order_id}
         outcome = await manager.recancel(record, owed.reason, skip)
         if outcome in ("skipped", "closed"):
             return False

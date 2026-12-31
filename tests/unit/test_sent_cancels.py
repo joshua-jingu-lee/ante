@@ -347,7 +347,8 @@ async def test_a_handed_cancel_stays_when_the_first_is_waiting(
 ) -> None:
     """나가 있던 다시 취소가 「보냄」으로 끝나면 계좌의 정지가 맡긴 취소를 내지 않는다.
 
-    확인하지 못해도 「주문 취소 실패」는 처음의 정지의 것뿐이고 뒤의 회차가 알린다.
+    그 취소는 정지가 만난 것이라 다음 회차가 다시 보낸다. 확인하지 못해도 「주문 취소
+    실패」는 처음의 정지의 것뿐이고 뒤의 회차가 알린다.
     """
     seen = await sent_cell(
         tmp_path / "a.db",
@@ -360,7 +361,7 @@ async def test_a_handed_cancel_stays_when_the_first_is_waiting(
     )
     [(_, swept)] = told(seen, "계좌 정지 — 주문 정리 결과")
     assert "취소하지 않고 남긴 열린 주문: 1건" in swept
-    assert [t for t in seen.times[0] if 100.0 < t < 200.0] == [120.0]
+    assert [t for t in seen.times[0] if 100.0 < t < 200.0] == [120.0, 180.0]
     assert [at < 10.0 for at, _ in told(seen, "주문 취소 실패")] == [True]
     [(at, _)] = told(seen, WAITING_TITLE)
     assert 180.0 <= at < 242.0
@@ -469,7 +470,8 @@ async def test_an_account_halt_makes_what_is_left_told_again(
 ) -> None:
     """이미 「남음」을 알린 봇이어도 계좌의 정지 뒤의 다시 취소가 한 번 더 알린다.
 
-    회차의 도중에 온 정지면 그 회차는 앞의 것으로 치고 그 뒤의 회차가 알린다.
+    회차의 도중에 온 정지면 그 회차는 앞의 것으로 치고 그 뒤의 회차가 알린다. 정지가
+    확인을 기다리는 것을 만났으면 바로 다음 회차다.
     """
     seen = await sent_cell(
         tmp_path / "a.db",
@@ -481,15 +483,15 @@ async def test_an_account_halt_makes_what_is_left_told_again(
     )
     *first, again = (when for when, _ in told(seen, WAITING_TITLE))
     assert first == [pytest.approx(120.1, abs=0.2)]
-    assert at + 60.0 <= again <= at + 121.0
+    assert at + 59.0 <= again <= at + 121.0
     assert seen.repeated == []
 
 
 @pytest.mark.parametrize("how", [STOP, DELETE, SUSPEND, KILL])
-async def test_a_halt_does_not_repeat_a_cancel_that_was_not_taken(
+async def test_a_cancel_that_was_not_taken_waits_for_the_next_round(
     tmp_path: Path, how: str
 ) -> None:
-    """받아들인 대가: 앞의 취소가 먹지 않았어도 다음 취소는 확인이 끝난 뒤의 회차다."""
+    """받아들인 대가: 앞의 취소가 먹지 않았어도 정지는 다시 보내지 않고 다음 회차다."""
     seen = await sent_cell(
         tmp_path / "a.db",
         [(0.0, STRATEGY, 0), (1.5, how, 0)],
@@ -498,7 +500,7 @@ async def test_a_halt_does_not_repeat_a_cancel_that_was_not_taken(
         answer=OPEN,
         horizon=170.0,
     )
-    assert seen.times == [[0.0, 120.0]]
+    assert seen.times == [[0.0, 60.0, 120.0]]
     assert seen.orders == ["open"]
     assert len(told(seen, WAITING_TITLE)) == 1
 

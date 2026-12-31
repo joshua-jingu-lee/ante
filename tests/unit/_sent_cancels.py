@@ -35,6 +35,7 @@ from ante.eventbus.events import (
     OrderCancelledEvent,
 )
 from tests.conftest import ManualClock
+from tests.unit._budget_overlap_rig import BOT
 from tests.unit._ending_rig import Cuts
 from tests.unit._halt_lanes import OK, REFUSED, Order, _cancel_all, _Cell
 from tests.unit._stop_limit_rig import TEN, Hands, within
@@ -75,7 +76,7 @@ class Sent:
     requests: Counter[str]
     "주문마다 나간 취소의 요청의 수."
     repeated: list[str]
-    "확인을 기다리는데 정리가 다시 낸 취소."
+    "확인을 기다리는데 정리가 다시 낸 취소. 회차가 다시 낸 것은 세지 않는다."
 
     def text(self) -> str:
         """견줄 글."""
@@ -186,7 +187,7 @@ class SentCell(_Cell):
         def early(event: Any) -> None:
             held = [x for line in confirm._lines.values() for x in line.waiting]
             if any(x.order.order_id == event.order_id for x in held):
-                if event.reason != "test":
+                if event.reason != "test" and not event.retry:
                     sent.repeated.append(self.name(event.order_id))
 
         desk.bus.subscribe(OrderCancelEvent, early, priority=1000)
@@ -331,8 +332,11 @@ async def sent_cell(
         desk = await hands.boot()
         try:
             how = plan[0][1]
+            if len(orders) > 95:
+                await desk.treasury.allocate(BOT, 2_000_000.0)
             cell = SentCell(desk, manual, how, orders, sure=sure, answer=answer)
             await cell.arrange(None, back)
+            assert len(cell.numbers) == len(orders), "주문이 다 걸리지 않았다"
             if arrange is not None:
                 arrange(cell)
             return await cell.play(plan, horizon)

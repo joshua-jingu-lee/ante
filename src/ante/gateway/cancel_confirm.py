@@ -142,6 +142,12 @@ class CancelConfirm:
         lines = self._lines.values()
         return any(x.order.order_id == order_id for y in lines for x in y.waiting)
 
+    def busy(self, account_id: str, mine: set[str]) -> bool:
+        """그 계좌에 나가 있는 취소나, ``mine`` 이 아닌 주문의 맡은 끝이 있는지."""
+        line = self._lines.get(account_id, _Line())
+        held = {x.order.order_id for x in line.waiting}
+        return line.underway > 0 or not held <= mine
+
     async def ended(self, order_ids: list[str]) -> None:
         """그 주문들의 맡은 끝과 내고 있는 끝을 모두 낼 때까지 기다린다."""
         held = [x for line in self._lines.values() for x in line.waiting]

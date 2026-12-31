@@ -531,8 +531,8 @@ async def test_a_cancel_of_a_new_account_does_not_break_the_close(
         with confirm.underway(f"new-{len(told)}"):
             told.append(why)
 
-    for (order_id, _), account_id in zip(opened, ("a", "b"), strict=True):
-        record = await desk.tracker.get(order_id)
+    records = [await desk.tracker.get(order_id) for order_id, _ in opened]
+    for record, account_id in zip(records, ("a", "b"), strict=True):
         assert record is not None
         confirm.hand(replace(record, account_id=account_id), end)
     await confirm.close()
