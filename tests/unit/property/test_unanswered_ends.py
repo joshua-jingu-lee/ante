@@ -18,10 +18,11 @@ from ante.broker.exceptions import IncompleteListError
 from ante.broker.unanswered_orders import UnansweredOrders
 from ante.broker.unfinished_lists import NAMELESS_FILLS
 from ante.core import clock
+from ante.eventbus.events import NotificationEvent
 from ante.trade.order_submissions import OrderSubmissions, Submission
 from tests.conftest import ManualClock
 from tests.unit._stop_limit_rig import KST, TEN
-from tests.unit._submission_match_rig import DAY
+from tests.unit._submission_match_rig import DAY, NEXT
 from tests.unit.property.test_submission_match import asked, differs, rows_, sent
 
 
@@ -47,6 +48,7 @@ class _Db:
 class _Tracker:
     def __init__(self, submissions: OrderSubmissions, known: set[str]) -> None:
         self.submissions, self.known = submissions, known
+        self.attached: list[str] = []
 
     def day_zone(self, _: str) -> Any:
         return KST
@@ -59,6 +61,14 @@ class _Tracker:
 
     async def numbers_on(self, *_: str) -> dict[str, str]:
         return dict.fromkeys(self.known, "")
+
+    async def sent_on(self, *_: str) -> list[Any]:
+        return []
+
+    async def revive(self, order: Submission, _: str) -> bool:
+        self.submissions.tracked(order.order_id)
+        self.attached.append(order.order_id)
+        return True
 
 
 def unclear(row: Any, rows: list[Any], orders: list[Any]) -> bool:
@@ -127,7 +137,8 @@ async def _ends(
     manual.advance(24 * 3600.0)
     with clock.use_clock(manual):
         assert ends.next_day() == (DAY if left else "")
-        await ends.settle(DAY, (rows, error))
+        await ends.settle(DAY, NEXT, (rows, error))
+    heard = [n for n in heard if isinstance(n, NotificationEvent)]
     fresh = [r for r in rows if r.key not in known]
     for order in submissions.unknown("acc"):
         match = next(o for o in orders if o.order_id == order.order_id)
@@ -138,4 +149,4 @@ async def _ends(
     over = {s.order_id for s in left} - {s.order_id for s in submissions.unknown("acc")}
     for order_id in over:
         assert any(order_id in n.message for n in heard)
-    assert db.writes == (2 if over else 0)
+    assert db.writes == (2 if over - {*tracker.attached} else 0)

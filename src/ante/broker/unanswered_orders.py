@@ -7,9 +7,11 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Iterable, Sequence
 from contextlib import ExitStack
 from datetime import UTC, datetime
+from functools import partial
 from typing import TYPE_CHECKING
 
 from ante.broker.submission_match import (
+    Matches,
     NoticeKind,
     Terms,
     Unanswered,
@@ -23,7 +25,7 @@ from ante.core import clock
 from ante.core.fill_report import order_number_key
 from ante.core.money import money
 from ante.core.time import business_date
-from ante.eventbus.events import NotificationEvent
+from ante.eventbus.events import NotificationEvent, OrderSubmittedEvent
 
 if TYPE_CHECKING:
     from ante.broker.exceptions import IncompleteListError
@@ -73,14 +75,15 @@ def _todo(bots: Iterable[str], *, dated: bool) -> str:
     """끝나지 않은 주문의 알림에 적는 할 일. ``dated`` 는 이력으로 끝내는지다."""
     ends = [f"`ante bot stop {b}`, `ante bot remove {b} --yes`" for b in bots]
     how = (
-        "주문을 낸 날이 지나면 그 날의 체결 내역으로 끝내고, 내역으로 가를 수 없으면 "
-        "끝내지 않습니다. 더 기다리지 않으려면"
+        "체결 내역에서 하나로 정해지면 추적에 붙이고 알립니다. 주문을 낸 날이 지나면 "
+        "그 날의 체결 내역으로 끝내고, 내역으로 가를 수 없으면 끝내지 않습니다. 더 "
+        "기다리지 않으려면"
         if dated
         else "이 증권사는 체결 내역의 날짜의 기준을 확인하지 못해, 낸 날이 지나도 "
         "내역으로 끝내지 않습니다. 끝내려면"
     )
     return (
-        "증권사 앱에서 이 주문을 확인하세요. 체결됐어도 장부에 반영되지 않습니다. "
+        "증권사 앱에서 이 주문을 확인하세요. 지금은 체결됐어도 장부에 없습니다. "
         f"{how} 앱에서 이 주문과 보유를 정리한 뒤 봇을 정지하고 지우세요: "
         f"{', '.join(ends)}"
     )
@@ -91,6 +94,10 @@ def _taken(order: Submission, rows: list[SeenRow], of: dict[str, str]) -> list[S
     sent, mine = _asked(order).terms, f"{order.symbol}{order.side}{int(order.quantity)}"
     taken = [r for r in rows if r.filled != 0 and of.get(r.key, mine) != mine]
     return [r for r in taken if same_terms(row_terms(r), sent) is not False]
+
+
+def _without(orders: list[Unanswered], ended: set[str]) -> list[Unanswered]:
+    return [order for order in orders if order.order_id not in ended]
 
 
 class UnansweredOrders:
@@ -105,7 +112,7 @@ class UnansweredOrders:
         treasury: Treasury | None = None,
         dated: Callable[[], bool] = lambda: True,
     ) -> None:
-        """``dated`` 가 거짓이면 이력의 날짜를 믿지 못해 모르는 주문을 끝내지 않는다."""
+        """``dated`` 가 거짓이면 이력의 날짜를 믿지 못해 붙이지도 끝내지도 않는다."""
         self._account_id = account_id
         self._tracker = tracker
         self._send = _nowhere if eventbus is None else eventbus.publish
@@ -182,12 +189,21 @@ class UnansweredOrders:
                         notice = self._notice(NoticeKind.LEFT, due, why=why)
                         await self._send(_shown(notice))
 
-    def next_day(self) -> str:
-        """이번에 물을 지난 날. 여럿이면 돌아가며 준다. 없으면 빈 글이다."""
+    def next_day(self, alone: str = "") -> str:
+        """이번에 따로 물을 날. 여럿이면 돌아가며 준다. 없으면 빈 글이다.
+
+        ``alone`` 은 본 조회가 없던 폴의 오늘이다. 모르는 주문이 있으면 그 날도 든다."""
         days = sorted({order.submitted_date for order in self._due()})
+        unknown = self._tracker.submissions.unknown(self._account_id)
+        if self._dated() and any(o.submitted_date == alone for o in unknown):
+            days.append(alone)
         later = (day for day in days if day > self._asked_day)
         self._asked_day = next(later, days[0] if days else "")
         return self._asked_day
+
+    def asks_past(self) -> bool:
+        """오늘 말고 물을 날이 있는지."""
+        return bool(self._due())
 
     def _due(self) -> list[Submission]:
         """제출일이 지난 모르는 주문과, 끝낸 날이 지난 주문."""
@@ -202,39 +218,56 @@ class UnansweredOrders:
         days = [business_date(at, zone) if at else "" for at in times]
         return [o for o, day in zip(left, days) if (day or o.submitted_date) < today]
 
-    async def settle(self, day: str, answer: Answer | None) -> None:
-        """그 날의 답으로 모르는 주문을 끝내고, 앞서 끝낸 주문의 행을 지운다."""
+    async def settle(self, day: str, today: str, answer: Answer | None) -> list[str]:
+        """그 날의 답으로 모르는 주문을 붙이거나 끝내고, 앞서 끝낸 주문의 행을 지운다.
+
+        붙인 주문을 준다. ``today`` 는 묻기 앞에 본 오늘이다. 그 날의 답이면 붙이거나
+        알리기만 한다.
+        """
         store, account_id = self._tracker.submissions, self._account_id
-        zone = self._tracker.day_zone(self._account_id)
         rows, error = answer or ([], None)
         whole = answer is not None and (error is None or error.query == NAMELESS_FILLS)
         nameless = error.nameless if error else frozenset[str]()
         store.saw_nameless_apart(account_id, day, nameless, whole=whole)
         held = {h.record.order_id for h in self._tracker.held_fills(account_id)}
-        free = [o for o in store.left(account_id) if o.order_id not in held]
+        read = self._tracker.numbers_on
+        before = await read(account_id, day)
+        sent = await self._tracker.sent_on(account_id, day)
+        left_over, sending = store.rivals(account_id)
+        free = [o for o in left_over if o.order_id not in held]
         here = {o.order_id: o for o in free if o.submitted_date == day}
         unknown = {i for i, order in here.items() if order.absent_at is None}
         last = {order.order_id for order in self._due()} & here.keys() - unknown
         own = {o.broker_order_id or "" for i, o in here.items() if store.unseen(i)}
         own = {order_number_key(number) for number in own}
-        numbers = await self._tracker.numbers_on(account_id, day)
-        numbers = {number: of for number, of in numbers.items() if number not in own}
-        found = match_submissions(
-            [_asked(o) for i, o in here.items() if (i, "") not in self._found],
-            rows,
+        numbers = {number: of for number, of in before.items() if number not in own}
+        owned = {order_number_key(o.broker_order_id or "") for o in here.values()}
+        named = owned - {""} if day == today else set[str]()
+        asked = [
+            _asked(o)
+            for i, o in here.items()
+            if (i, "") not in self._found and not (day == today and o.broker_order_id)
+        ]
+        match = partial(
+            match_submissions,
+            rows=rows,
             whole=whole,
             nameless=nameless,
-            known={(number, day) for number in numbers} | self._found,
-            sending=[_asked(o).terms for o in store.sending(account_id)],
-            changed=(),
+            known={(number, day) for number in numbers.keys() | named} | self._found,
+            sending=[_asked(o).terms for o in sending],
+            changed=[Terms(day, o.symbol, o.side, o.ordered_qty) for o in sent],
             day=day,
-            today=business_date(clock.now(UTC), zone),
+            today=today,
         )
+        found = match(asked)
+        decided = found.attached or found.notices
+        if decided and await read(account_id, day) != before:
+            return []
+        matched = [(here[order.order_id], row) for order, row in found.attached]
+        attached, lost = await self._attach(matched, owned, day < today)
+        lost += self._cleared(found, match(_without(asked, last)), here)
         seen = NoticeKind.APPEARED
-        told = {
-            o.order_id: (self._notice(seen, [here[o.order_id]], [row]), [row])
-            for o, row in found.attached
-        }
+        told = {o.order_id: (self._notice(seen, [o], [r]), [r]) for o, r in lost}
         pairs = {(order_id, "") for order_id in told}
         paired = {order_id for order_id, _ in pairs | self._found}
         unsure = last - paired - {order.order_id for order in found.ended}
@@ -249,13 +282,14 @@ class UnansweredOrders:
                     left, why = left + taken, "다른 주문이 쓰는 번호의 체결이 있습니다."
                 notice = self._notice(kind, [here[ids[0]]], left, why)
                 told.setdefault(ids[0], (notice, []))
-            elif kind is NoticeKind.SEVERAL:
+            elif kind is NoticeKind.SEVERAL and day < today:
                 notice = self._notice(kind, [here[i] for i in ids], left)
                 told |= dict.fromkeys(ids, (notice, left))
             elif waiting := [here[i] for i in ids if i in unknown]:
-                await self._told(("가름", *ids), self._notice(kind, waiting, left))
-        if not whole:
-            await self._remind([o for i, o in here.items() if i in last], _UNREAD)
+                notice = self._notice(NoticeKind.UNCLEAR, waiting, left)
+                await self._told(("가름", *ids), notice)
+        unread = [o for i, o in here.items() if i in last and not whole]
+        await self._remind(unread, _UNREAD)
         for order_id in unsure if whole else ():
             left = vague.get(order_id, [])
             notice = self._notice(NoticeKind.UNCLEAR, [here[order_id]], left, _UNSURE)
@@ -268,7 +302,68 @@ class UnansweredOrders:
             else:
                 self._found |= {(r.key, day) for r in shown} | {(order_id, "")} & pairs
         ended = unknown & (told.keys() | {i for i, _ in self._found})
-        await self._drop(last if whole else set(), ended)
+        open_ = [*store.unknown(account_id), *store.sending(account_id)]
+        waits = {o.order_id for o in open_ if o.submitted_date == day} - ended
+        contended = bool(waits) and self._dated()
+        await self._drop(last if whole and not contended else set(), ended)
+        return attached
+
+    def _cleared(
+        self, found: Matches, alone: Matches, here: dict[str, Submission]
+    ) -> list[tuple[Submission, SeenRow]]:
+        """끝낸 주문 때문에만 가를 수 없던 주문의 짝. ``alone`` 은 그것을 뺀 답이다."""
+        doubt, several = NoticeKind.UNCLEAR, NoticeKind.SEVERAL
+        vague = {o.order_id for kind, g, _ in found.notices if kind is doubt for o in g}
+        if not self._dated():
+            return []
+        more = [n for n in alone.notices if n[0] is several]
+        found.notices += [n for n in more if n[1][0].order_id in vague]
+        return [(here[o.order_id], r) for o, r in alone.attached if o.order_id in vague]
+
+    async def _attach(
+        self,
+        pairs: Iterable[tuple[Submission, SeenRow]],
+        owned: set[str],
+        over: bool,
+    ) -> tuple[list[str], list[tuple[Submission, SeenRow]]]:
+        """모르는 주문을 추적에 붙이고 알린다. 붙인 것과, 붙이지 않고 끝낼 짝을 준다."""
+        attached: list[str] = []
+        lost: list[tuple[Submission, SeenRow]] = []
+        for order, row in pairs:
+            with logged("모르는 주문의 붙이기", self._account_id):
+                free = order.broker_order_id is None and row.key not in owned
+                may = free and self._dated()
+                if may and await self._tracker.revive(order, row.number):
+                    attached.append(order.order_id)
+                    await self._tell_attached(order, row)
+                    continue
+                known = self._tracker.order_by_number
+                taken = await known(order.account_id, row.number, row.date)
+                mine = taken is not None and taken.record.order_id == order.order_id
+                if row.filled and order.absent_at or (over and (taken is None or mine)):
+                    lost.append((order, row))
+        return attached, lost
+
+    async def _tell_attached(self, order: Submission, row: SeenRow) -> None:
+        """붙인 주문의 접수를 전략에, 붙였음을 사람에게 알린다."""
+        event = OrderSubmittedEvent(
+            account_id=order.account_id,
+            order_id=order.order_id,
+            bot_id=order.bot_id,
+            strategy_id=order.strategy_id,
+            broker_order_id=row.number,
+            symbol=order.symbol,
+            side=order.side,
+            quantity=order.quantity,
+            order_type=order.order_type,
+            price=order.price,
+            exchange=order.exchange,
+            stop_price=order.stop_price,
+        )
+        notice = self._notice(NoticeKind.ATTACHED, [order], [row])
+        for told in (event, _shown(notice)):
+            with logged("붙인 주문의 통보", self._account_id):
+                await self._send(told)
 
     def _sure[T](self, told: dict[str, T], unknown: set[str]) -> dict[str, T]:
         """날짜의 근거가 없으면 모르는 주문의 끝을 뺀 것이다."""
@@ -298,7 +393,8 @@ class UnansweredOrders:
         held: dict[str, str] = {}
         lost = (
             "내역에서 체결을 찾았습니다. 장부에 붙이지 않고 끝냈고, 거래와 예산에 "
-            "반영하지 않았습니다. 증권사 앱에서 확인하세요."
+            "반영하지 않았습니다. 보유는 대사가 이미 맞췄을 수 있으니 고치기 전에 "
+            "장부와 증권사 앱의 보유를 견주세요."
         )
         if kind is NoticeKind.LEFT:
             title, end = "주문 접수 여부 미상", why or end
@@ -313,6 +409,13 @@ class UnansweredOrders:
             title = "접수 여부를 모르던 주문을 내역에서 찾지 못해 끝냄"
             sure = not (why or rows or orders[0].broker_order_id)
             level, end = "info" if sure else "error", f"{why} 증권사 앱에서 확인하세요."
+        elif kind is NoticeKind.ATTACHED:
+            title, level = "접수 여부를 모르던 주문을 내역에서 찾아 붙임", "warning"
+            end = (
+                "이제 추적하고 체결을 장부에 반영합니다. 직접 낸 주문이면 확인하세요. "
+                "정지가 취소하기로 한 주문이면 곧 취소를 요청하고, 아니면 저절로 "
+                "취소되지 않습니다."
+            )
         elif kind is NoticeKind.APPEARED:
             title, end = "찾지 못해 끝낸 주문의 체결이 나타남 — 직접 확인 필요", lost
         else:

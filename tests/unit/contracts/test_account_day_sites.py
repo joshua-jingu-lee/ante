@@ -246,17 +246,17 @@ ORIGINS = Counter(
         (POLLER, "_poll", "_ask_held_day <- zone"): 2,
         (POLLER, "_ask_held_day", "_ask <- zone"): 1,
         (POLLER, "_ask", "read_rows <- zone"): 2,
-        # 모르는 주문의 지난 날: 물을 날을 고를 때, 물을 때, 답을 읽을 때 묻는다
+        # 모르는 주문의 날: 고를 때와 묻기 앞에 묻고, 답은 그 앞의 오늘로 읽는다
         (POLLER, "_ask_unanswered_day", ASKED): 1,
         (POLLER, "_ask_unanswered_day", f"zone = {ASKED}"): 1,
         (POLLER, "_ask_unanswered_day", "_ask <- zone"): 1,
+        (POLLER, "_ask_unanswered_day", "business_date <- zone"): 1,
         **{
-            (UNANSWERED, scope, text): count
-            for scope, days in (("_due", 2), ("settle", 1))
+            (UNANSWERED, "_due", text): count
             for text, count in (
                 (ASKED, 1),
                 (f"zone = {ASKED}", 1),
-                ("business_date <- zone", days),
+                ("business_date <- zone", 2),
             )
         },
         (ROWS, "read_rows", "_normalize_history_date <- zone"): 1,
@@ -521,8 +521,8 @@ def test_the_orders_use_the_functions_of_the_day() -> None:
     }
     assert dated == {
         TRACKER: {"_submitted_date": 2, "is_past_day": 1},
-        POLLER: {"_poll": 1},
-        UNANSWERED: {"_due": 2, "settle": 1},
+        POLLER: {"_poll": 1, "_ask_unanswered_day": 1},
+        UNANSWERED: {"_due": 2},
         ROWS: {"_normalize_history_date": 1},
         FAKE: {"_expire_stop_limits": 2},
     }
@@ -620,11 +620,15 @@ def test_the_tracker_is_made_once_with_the_day_of_the_account_service() -> None:
     }
 
 
-def test_only_the_gateway_makes_the_submitted_event_and_the_clock_dates_it() -> None:
-    """시각을 넘기지 않으므로 늘 시간대가 있는 시각이다."""
-    [(where, given)] = made_with(_sources(), "OrderSubmittedEvent").items()
-    assert where == ("gateway/gateway.py", "_on_order_approved")
-    assert not {"timestamp", None, "*"} & set(given)
+def test_two_places_make_the_submitted_event_and_the_clock_dates_it() -> None:
+    """시각을 넘기지 않으므로 늘 시간대가 있는 시각이다. 뒤의 것은 추적한 뒤에 낸다."""
+    made = made_with(_sources(), "OrderSubmittedEvent")
+    assert set(made) == {
+        ("gateway/gateway.py", "_on_order_approved"),
+        (UNANSWERED, "_tell_attached"),
+    }
+    for given in made.values():
+        assert not {"timestamp", None, "*"} & set(given)
 
 
 def test_the_day_is_the_last_field_of_the_adapter_config() -> None:

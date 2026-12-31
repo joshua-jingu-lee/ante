@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, timedelta, tzinfo
@@ -68,7 +68,7 @@ LOOP_BACKOFF_MULTIPLIER_CAP = 8
 UNSEEN_POLLS = 3
 "온전한 이력에 이어서 없는 오늘의 주문을 보류하는 폴의 수."
 _DATED = frozenset({HistoryProof.LOCAL_DATE})
-"접수 여부를 모르는 주문을 이력으로 끝내는 데 드는 근거."
+"접수 여부를 모르는 주문을 이력으로 붙이거나 끝내는 데 드는 근거."
 
 _LOOP_BACKOFF_EXCEPTIONS: tuple[type[Exception], ...] = (
     TimeoutError,
@@ -190,7 +190,8 @@ class FillReconcileScheduler:
         self._missed: dict[tuple[str, str], int] = (
             {} if previous is None else previous._missed
         )
-        self._history_read = False
+        self._history_read, self._alone = False, ""
+        self._attached: set[str] = set() if previous is None else previous._attached
         self._strays: set[tuple[str, str]] = set()
         self._undated: dict[tuple[str, str], set[object]] = {}
         self._asked_day = ""
@@ -327,7 +328,7 @@ class FillReconcileScheduler:
 
     async def _poll_and_apply(self) -> int:
         """폴 하나를 돌고, 성공하든 실패하든 보류와 이어진 실패를 알린다."""
-        self._history_read = False
+        self._history_read, self._alone = False, ""
         await self._unanswered.look()
         failed = True
         try:
@@ -347,24 +348,39 @@ class FillReconcileScheduler:
                 await self._ask_unanswered_day()
 
     async def _ask_unanswered_day(self) -> None:
-        """지난 날의 접수 여부를 모르는 주문이 있는 하루를 따로 물어 끝낸다."""
+        """접수 여부를 모르는 주문이 있는 하루를 따로 물어 붙이거나 끝낸다."""
         with self._logging_watch_failure("접수 여부를 모르는 주문의 대조 실패"):
-            if not (day := self._unanswered.next_day()):
-                return
-            answer = None
             zone = self._tracker.day_zone(self._account_id)
+            today = business_date(clock.now(UTC), zone)
+            if not (day := self._unanswered.next_day(self._alone)):
+                return
+            answer, extra = None, not self._unanswered.asks_past()
             if self._history_read:
                 with self._logging_watch_failure("모르는 주문의 날의 조회 실패"):
-                    with uncounted(), unrecorded():
+                    with uncounted(), unrecorded(answers=extra):
                         answer = await self._ask(day, day, zone, apart=True)
             if answer is not None:
                 await self._read_unseen(day, *answer)
-            await self._unanswered.settle(day, answer)
+            attached = await self._unanswered.settle(day, today, answer)
+            self._attached.update(attached)
+            if attached and answer is not None:
+                await self._read_unseen(day, *answer)
+            for order_id in attached if day < today else ():
+                if not self._tracker.submissions.unseen(order_id):
+                    await self._tracker.mark_terminal(order_id, "expired")
+
+    async def _attach_today(self, today: str, answer: Answer) -> Collection[str]:
+        """본 조회의 답을 반영하기 앞에 오늘의 모르는 주문을 붙인다. 붙인 주문이다."""
+        with self._logging_watch_failure("오늘의 모르는 주문의 대조 실패"):
+            unknown = self._tracker.submissions.unknown(self._account_id)
+            if self._history_read and any(o.submitted_date == today for o in unknown):
+                return await self._unanswered.settle(today, today, answer)
+        return ()
 
     async def _read_unseen(
         self, day: str, rows: list[SeenRow], error: IncompleteListError | None
     ) -> None:
-        """따로 물은 그 날의 답에 온 되살린 주문의 행을 반영하고 모름에서 뺀다."""
+        """따로 물은 그 날의 답에 온, 추적된 모르는 주문의 행을 반영하고 뺀다."""
         store = self._tracker.submissions
         left = [o for o in store.left(self._account_id) if o.submitted_date == day]
         asked = [await self._tracker.get(o.order_id) for o in left]
@@ -401,7 +417,7 @@ class FillReconcileScheduler:
             self._tracker.history_applied(self._account_id, apart_days)
             self._tracker.expiry_done(self._account_id, began, self._read_interval)
             self._read_day = today
-            self._history_read = True
+            self._history_read, self._alone = True, today
             await self._tell_stop_limits()
             self._unfit.unasked()
             applied = await self._ask_held_day(held, "", today, everything, zone)
@@ -416,7 +432,9 @@ class FillReconcileScheduler:
 
         await self._ask_numbers(open_orders)
         self._tracker.asking_history(self._account_id, from_date)
-        with unrecorded(excused):
+        ids = {o.order_id for o, _ in asked}
+        extra = not self._fallback_verify and ids <= self._attached
+        with unrecorded(excused, answers=extra):
             rows, incomplete = await self._ask(from_date, today, zone)
         self._tracker.list_cut(self._account_id, incomplete)
         nameless = incomplete is not None and incomplete.query == NAMELESS_FILLS
@@ -425,17 +443,22 @@ class FillReconcileScheduler:
         halted = past if nameless else set()
         self._halted = halted if self._history_read else self._halted
         watched = {o.order_id for o in watch}
+        attached = await self._attach_today(today, (rows, incomplete))
+        self._attached.update(attached)
         applied, filled, undated = await self._take(rows, watched)
         history_complete = incomplete is None and not undated
         await self._hold_unseen(open_orders, rows, incomplete, today)
         whole = self._history_read and not undated
-        self._saw([*open_orders, *watch] if whole else [], rows, incomplete)
+        found = [await self._tracker.get(order_id) for order_id in attached]
+        shown = [*open_orders, *watch, *(order for order in found if order)]
+        self._saw(shown if whole else [], rows, incomplete)
 
         if incomplete is None:
             older = {day for day in apart_days if day < from_date}
             self._tracker.history_applied(self._account_id, older)
             try:
-                applied += await self._apply_position_fallback()
+                with unrecorded(False, answers=extra):
+                    applied += await self._apply_position_fallback()
             except IncompleteListError as exc:
                 incomplete = exc
                 self._tracker.list_cut(self._account_id, exc)

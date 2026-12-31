@@ -14,7 +14,7 @@ import contextlib
 import json
 import sys
 import tempfile
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Collection, Iterator
 from itertools import product
 from pathlib import Path
 from typing import Any
@@ -175,18 +175,18 @@ async def walked(at: World, cell: str) -> list[dict[str, Any]]:
 
 
 async def table(
-    folder: Path, cells: list[str], *, unrevived: str = ""
+    folder: Path, cells: list[str], *, unrevived: Collection[str] = ()
 ) -> dict[str, list[dict[str, Any]]]:
     """그 칸들의 표. 칸마다 시계를 처음부터 센다.
 
-    ``unrevived`` 의 끝은 추적을 되살리지 않는 주문이다.
+    ``unrevived`` 의 끝은 되살리지도 내역에서 붙이지도 않는 주문이다.
     """
     found = {}
     for i, cell in enumerate(cells):
         manual = Hands(folder / "clock").clock
         with clock.use_clock(manual):
             async with world(folder / f"{i}.db", manual) as at:
-                if unrevived in cell.split(" / "):
+                if {*unrevived} & {*cell.split(" / ")}:
                     at.keep_unrevived()
                 found[cell] = await walked(at, cell)
     return found

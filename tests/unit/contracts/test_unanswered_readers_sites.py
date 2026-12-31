@@ -59,8 +59,12 @@ MATERIAL: set[tuple[_Site, str]] = {
     ((ENDS, "UnansweredOrders._due"), "left"),
     ((ENDS, "UnansweredOrders._drop"), "left"),
     ((MONEY, "Treasury.initialize"), "left"),
-    ((ENDS, "UnansweredOrders.settle"), "left"),
     ((ENDS, "UnansweredOrders.settle"), "sending"),
+    ((ENDS, "UnansweredOrders.settle"), "unknown"),
+    ((ENDS, "UnansweredOrders.next_day"), "unknown"),
+    ((POLLER, "FillReconcileScheduler._attach_today"), "unknown"),
+    ((STORE, "OrderSubmissions.rivals"), "left"),
+    ((STORE, "OrderSubmissions.rivals"), "sending"),
 }
 """재료를 직접 읽는 자리: 그 함수, 모르는 주문의 알림과 끝,
 자금의 기동(실패의 통보가 기록된 주문을 고른다)."""
