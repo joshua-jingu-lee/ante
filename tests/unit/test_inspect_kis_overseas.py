@@ -84,9 +84,8 @@ def _load(name: str) -> Any:
     return module
 
 
-proofs, probe, tool = map(
-    _load, ("kis_overseas_proofs", "probe_kis_overseas", "inspect_kis_overseas")
-)
+proofs, probe = map(_load, ("kis_overseas_proofs", "probe_kis_overseas"))
+drafts, tool = map(_load, ("kis_overseas_drafts", "inspect_kis_overseas"))
 
 CANO, PRODUCT, HOLDER = "71839264", "57", "표길순"
 APP_KEY = "PSfakeAPPKEYcanary0001aaaaBBBBcccc"
@@ -524,24 +523,56 @@ def test_a_failed_read_is_marked_with_its_answer(run: Run, tmp_path: Path) -> No
     ]
 
 
-@in_one_test(
-    "refused",
-    [
-        Reply.of({"rt_cd": "1", "msg_cd": "APBK0001", "msg1": "거부"}),
-        Reply(status=401, chunks=(b"",)),
-    ],
-    ids=["code", "bare_401"],
-)
-def test_rounds_that_all_fail_stop(refused: Reply, run: Run) -> None:
+NOT_JSON = b"<html></html>"
+COUNTED: dict[str, Reply] = {
+    "code": Reply.of({"rt_cd": "1", "msg_cd": "APBK0001", "msg1": "거부"}),
+    "code in a 500": Reply.of({"rt_cd": "1", "msg_cd": "EGW00121"}, 500),
+    "error_code": Reply.of({"error_code": "EGW00103"}),
+    "error_code in a 500": Reply.of({"error_code": "EGW00103"}, 500),
+    "no code": Reply.of({"rt_cd": "1"}),
+    "bare 302": Reply(status=302, location="https://example.invalid/other"),
+    "bare 401": Reply(status=401, chunks=(b"",)),
+    "bare 403": Reply(status=403, chunks=(NOT_JSON,)),
+    "not json": Reply(chunks=(NOT_JSON,)),
+    "not an object": Reply(chunks=(b"[]",)),
+    "empty": Reply(chunks=(b"",)),
+}
+"""연달은 실패로 세는 답. 나머지의 표는 ``OUTAGES`` 다."""
+
+
+def test_the_answers_that_are_counted() -> None:
+    """상태와 본문의 모든 짝. 성공, 잠깐의 오류의 코드, 코드 없는 5xx만 세지 않는다."""
+    bodies: dict[str, tuple[dict[str, Any] | None, set[int]]] = {
+        "ok": ({"rt_cd": "0", "msg_cd": "KIOK0510"}, {302, 401, 500, 503}),
+        "ok without a code": ({"rt_cd": "0"}, {302, 401}),
+        "refused": ({"rt_cd": "1", "msg_cd": "APBK0001"}, {200, 302, 401, 500, 503}),
+        "error_code": ({"error_code": "EGW00103"}, {200, 302, 401, 500, 503}),
+        "transient": ({"rt_cd": "1", "msg_cd": "EGW00201"}, set()),
+        "no code": ({"rt_cd": "1"}, {200, 302, 401}),
+        "not an object": (None, {200, 302, 401}),
+    }
+    for name, (payload, counted) in bodies.items():
+        for status in (200, 302, 401, 500, 503):
+            assert tool.refused(status, payload) is (status in counted), (name, status)
+
+
+@in_one_test("name", list(COUNTED))
+def test_rounds_that_all_fail_stop(name: str, run: Run) -> None:
+    """세는 답 다섯에서 끝난다. 다시 묻는 답은 사이의 차단기의 거부만큼 더 돈다."""
+    refused = COUNTED[name]
     answers = broker(fills=refused, opens=refused, balance=refused)
     code, _, said = run(*WATCH, "--minutes", "30", replies=answers)
-    assert code == 1 and said.count("실패\n") == probe.MAX_REPEATED_ERROR_ROUNDS
+    limit = probe.MAX_REPEATED_ERROR_ROUNDS
+    assert code == 1 and limit <= said.count("실패\n") < 2 * limit
 
 
 OUTAGES: dict[str, Reply] = {
     "connection": Reply(error=ConnectionResetError("끊겼다")),
     "timeout": Reply(error=TimeoutError()),
     "server error": Reply(status=503, chunks=(b"",)),
+    "server page": Reply(status=502, chunks=(NOT_JSON,)),
+    "cut body": Reply(body_error=aiohttp.ClientPayloadError("잘렸다")),
+    "too many": Reply.of({"rt_cd": "1", "msg_cd": "EGW00201"}, 500),
 }
 
 
