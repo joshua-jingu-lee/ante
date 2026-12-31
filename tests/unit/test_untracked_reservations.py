@@ -64,6 +64,7 @@ async def _dead(at: World) -> None:
 
 
 async def _ended(at: World) -> None:
+    at.keep_unrevived()
     await buy(at, "limit", UNTRACKED, "체결 0")
     for _ in range(2):
         at.exchange.close()

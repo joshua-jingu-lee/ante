@@ -27,6 +27,7 @@ from unittest.mock import AsyncMock
 
 from ante.account.models import TradingMode, commission_rates
 from ante.bot import BotConfig, BotManager
+from ante.bot.desired_store import DesiredStore
 from ante.bot.providers.virtual import VirtualExecutor
 from ante.broker.fill_scheduler import business_date_kst
 from ante.core import Database, clock
@@ -353,6 +354,8 @@ class Stack:
         self.tracker = OrderTracker(
             db, outbox=self.outbox, refunded=lambda bot_id: _is_refunded(self, bot_id)
         )
+        if hasattr(DesiredStore, "may_revive"):
+            self.tracker._may_revive = self._may_revive
         await self.tracker.initialize()
         await self.outbox.initialize()
         self.publisher = FillOutboxPublisher(
@@ -396,6 +399,11 @@ class Stack:
         self.accounts = accounts
         self.bus.subscribe(OrderRequestEvent, self._validate)
         self.watch = Watch(db)
+
+    async def _may_revive(self, bot_id: str, order_id: str) -> bool:
+        """``main.py`` 처럼 봇 관리자에 묻는다. 관리자가 없는 틀은 저장된 것만 본다."""
+        asked = getattr(self, "manager", None) or DesiredStore(self.db)
+        return bool(await asked.may_revive(bot_id, order_id))
 
     async def _validate(self, event: Any) -> None:
         await self.bus.publish(

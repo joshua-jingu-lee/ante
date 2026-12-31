@@ -4,7 +4,7 @@ Ante 시스템의 전체 데이터베이스 스키마를 정리한 문서입니�
 
 > 생성 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_db_schema.py`
 > Check 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_db_schema.py --check`
-> 마지막 갱신: 2026-12-29
+> 마지막 갱신: 2026-12-31
 
 - 테이블: **28**개
 - 인덱스: **36**개
@@ -758,7 +758,7 @@ CREATE INDEX IF NOT EXISTS idx_treasury_reservations_account
 | `reports` | 영구 보존 |
 | `strategies` | 영구 보존 |
 | `fill_outbox` | 영구 보존 |
-| `order_submissions` | 끝나면 삭제. 접수 여부를 모르는 주문만 남는다 |
+| `order_submissions` | 끝나면 삭제. 끝을 모르거나 추적을 되살린 주문만 남는다 |
 | `order_tracker` | 영구 보존 |
 | `order_broker_numbers` | 영구 보존 |
 | `positions` | 영구 보존 |

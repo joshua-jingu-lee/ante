@@ -116,12 +116,23 @@ class UnansweredOrders:
         self._found: set[tuple[str, str]] = set()
         self._bound: set[str] = set()
 
+    async def _revived(self, order: Submission) -> bool:
+        """그 주문의 추적을 지금 되살렸는가."""
+        unseen = self._tracker.submissions.unseen
+        if unseen(order.order_id):
+            return False
+        with logged("추적하지 못한 주문의 되살리기", self._account_id):
+            await self._tracker.revive(order)
+        return unseen(order.order_id)
+
     async def look(self) -> None:
-        """모르는 주문을 알리고, 예산을 환수한 봇의 것은 목록 없이 끝낸다."""
+        """추적을 되살리거나 알리고, 예산을 환수한 봇의 것은 목록 없이 끝낸다."""
         store, left = self._tracker.submissions, []
         if not self._dated():
             store.undated.add(self._account_id)
         for order in store.unknown(self._account_id):
+            if await self._revived(order):
+                continue
             with logged("접수 여부를 모르는 주문의 확인", self._account_id):
                 if not await self._tracker.is_refunded(order.bot_id):
                     left.append(order)
@@ -139,6 +150,8 @@ class UnansweredOrders:
         store = self._tracker.submissions
         bound = await store.reserved(last) if last else set()
         await store.end(ended, clock.now(UTC).isoformat(), last - bound)
+        for order_id in filter(store.lost, ended):
+            await self._tracker.mark_terminal(order_id, "expired")
         self._bound = self._bound - last | bound
         left = store.left(self._account_id)
         await self._remind([o for o in left if o.order_id in bound], _BOUND)
@@ -197,12 +210,15 @@ class UnansweredOrders:
         whole = answer is not None and (error is None or error.query == NAMELESS_FILLS)
         nameless = error.nameless if error else frozenset[str]()
         store.saw_nameless_apart(account_id, day, nameless, whole=whole)
-        here = {
-            o.order_id: o for o in store.left(account_id) if o.submitted_date == day
-        }
+        held = {h.record.order_id for h in self._tracker.held_fills(account_id)}
+        free = [o for o in store.left(account_id) if o.order_id not in held]
+        here = {o.order_id: o for o in free if o.submitted_date == day}
         unknown = {i for i, order in here.items() if order.absent_at is None}
         last = {order.order_id for order in self._due()} & here.keys() - unknown
+        own = {o.broker_order_id or "" for i, o in here.items() if store.unseen(i)}
+        own = {order_number_key(number) for number in own}
         numbers = await self._tracker.numbers_on(account_id, day)
+        numbers = {number: of for number, of in numbers.items() if number not in own}
         found = match_submissions(
             [_asked(o) for i, o in here.items() if (i, "") not in self._found],
             rows,

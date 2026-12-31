@@ -36,6 +36,7 @@ NO_REQUEST = {
     ("__init__", "self._broker"),
     ("_hold_unseen", "self._broker"),
     ("_let_go", "self._broker"),
+    ("_saw", "self._broker"),
     ("catch_up_once", "self._broker.tell_incomplete_list"),
     ("_apply_position_fallback", "self._broker.backfills_from_holdings"),
 }

@@ -666,6 +666,7 @@ async def _init_trading(s: Services) -> None:
         outbox=s.fill_outbox,
         day_zone=s.account_service.day_zone,
         refunded=lambda bot_id: _is_refunded(s, bot_id),
+        may_revive=lambda *order: s.bot_manager.may_revive(*order),
     )
     await s.order_tracker.initialize()
     await s.fill_outbox.initialize()

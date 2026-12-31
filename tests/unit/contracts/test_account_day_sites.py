@@ -610,7 +610,13 @@ def test_the_summaries_read_the_time_only_through_the_day() -> None:
 
 def test_the_tracker_is_made_once_with_the_day_of_the_account_service() -> None:
     assert made_with(_sources(), "OrderTracker") == {
-        ("main.py", "_init_trading"): ["db", "outbox", "day_zone", "refunded"]
+        ("main.py", "_init_trading"): [
+            "db",
+            "outbox",
+            "day_zone",
+            "refunded",
+            "may_revive",
+        ]
     }
 
 

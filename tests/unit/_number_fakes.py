@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -18,4 +19,5 @@ def tells_numbers(tracker: Any, record: Any) -> Any:
         getattr(record, "number_unknown", None), bool
     ):
         record.number_unknown = False
+    tracker.submissions = SimpleNamespace(unseen=lambda _: False)
     return tracker

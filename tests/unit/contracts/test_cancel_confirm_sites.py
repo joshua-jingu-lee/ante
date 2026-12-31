@@ -223,9 +223,10 @@ ASKERS = [
     (POLLER, "FillReconcileScheduler.__init__"),
     (POLLER, "FillReconcileScheduler._hold_unseen"),
     (POLLER, "FillReconcileScheduler._let_go"),
+    (POLLER, "FillReconcileScheduler._saw"),
     (CONFIRM, "CancelConfirm._query"),
 ]
-"묻는 자리: 모르는 주문의 끝, 보이지 않는 주문의 보류와 풀기(#3966), 확인."
+"묻는 자리: 모르는 주문의 끝, 행이 보였는가와 보류와 풀기(#3966), 확인."
 ANSWERS = {"kis-domestic": None, "mock": None, "test": None, "kis-overseas": False}
 "등록된 타입마다의 답. ``None`` 은 이 목록을 쓰지 않는다는 답이다."
 

@@ -522,7 +522,7 @@ async def test_a_write_that_lands_after_the_end_leaves_no_row(
     """쓰기 잠금의 차례에 기대지 않는다: 적기가 그 앞에서 늦어도 같다."""
     submissions: Any = made.desk.tracker.submissions
     event = await made.ready(NEW, "limit", side)
-    gate, landed, save = asyncio.Event(), asyncio.Event(), submissions._save
+    gate, landed, save = asyncio.Event(), asyncio.Event(), submissions.save
 
     async def late(submission: Any) -> None:
         await gate.wait()
@@ -532,7 +532,7 @@ async def test_a_write_that_lands_after_the_end_leaves_no_row(
     async def at_once(_: float) -> None:
         return None
 
-    submissions._save, sleep = late, submissions._sleep
+    submissions.save, sleep = late, submissions._sleep
     submissions._sleep = at_once
     ended = OrderFailedEvent if side == "buy" else OrderSubmittedEvent
     try:
@@ -546,7 +546,7 @@ async def test_a_write_that_lands_after_the_end_leaves_no_row(
         await landed.wait()
     finally:
         gate.set()
-        submissions._save, submissions._sleep = save, sleep
+        submissions.save, submissions._sleep = save, sleep
     assert committed(made.desk.path, "order_submissions") == []
     assert submissions._sending == {}
 
@@ -558,7 +558,7 @@ async def test_a_write_that_fails_later_is_told_with_its_order(
     """기한을 넘기거나 끊긴 적기가 뒤에 실패해도 주문 ID와 함께 한 번 적힌다."""
     submissions: Any = made.desk.tracker.submissions
     event = await made.ready(NEW, "limit", "buy")
-    gate, asked, save = asyncio.Event(), asyncio.Event(), submissions._save
+    gate, asked, save = asyncio.Event(), asyncio.Event(), submissions.save
 
     async def fails(_: Any) -> None:
         asked.set()
@@ -568,7 +568,7 @@ async def test_a_write_that_fails_later_is_told_with_its_order(
     async def at_once(_: float) -> None:
         return None
 
-    submissions._save, sleep = fails, submissions._sleep
+    submissions.save, sleep = fails, submissions._sleep
     if how == "late":
         submissions._sleep = at_once
     unhandled: list[dict[str, Any]] = []
@@ -589,7 +589,7 @@ async def test_a_write_that_fails_later_is_told_with_its_order(
     finally:
         gate.set()
         loop.set_exception_handler(None)
-        submissions._save, submissions._sleep = save, sleep
+        submissions.save, submissions._sleep = save, sleep
     assert unhandled == []
     told = [r for r in caplog.records if r.getMessage().startswith("제출을 적지 못함")]
     assert [ORDER in r.getMessage() for r in told if r.exc_info] == [True]

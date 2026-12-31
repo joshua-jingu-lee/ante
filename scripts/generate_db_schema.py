@@ -97,7 +97,7 @@ RETENTION_POLICIES: dict[str, str] = {
     "`OrderRequestEvent`, `ExternalSignalEvent`는 영구 보존",
     "position_history": "영구 보존",
     "trades": "영구 보존",
-    "order_submissions": "끝나면 삭제. 접수 여부를 모르는 주문만 남는다",
+    "order_submissions": "끝나면 삭제. 끝을 모르거나 추적을 되살린 주문만 남는다",
     "treasury_transactions": "영구 보존",
     "treasury_fill_dedup": "영구 보존 (#1957 — prune/retention은 follow-up)",
     "treasury_reservations": "예약이 회수·정산으로 끝나면 삭제 (#2770)",

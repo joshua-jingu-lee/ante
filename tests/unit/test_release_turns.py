@@ -54,7 +54,7 @@ EARLY = {
 
 async def test_only_a_failed_turn_frees_earlier_than_before(tmp_path: Path) -> None:
     before = unpacked(json.loads(BEFORE_CHANGE.read_text(encoding="utf-8")))
-    now = await table(tmp_path, CELLS)
+    now = await table(tmp_path, CELLS, unrevived=UNTRACKED)
     assert now.keys() == before.keys()
     early = set()
     for cell, seen in now.items():

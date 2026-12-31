@@ -341,6 +341,8 @@ class FillReconcileScheduler:
                 if failed:
                     self._unfit.failed()
                 await self._unfit.tell()
+                with self._logging_watch_failure("반영한 주문의 행의 지움 실패"):
+                    await self._tracker.submissions.drop_seen()
                 await self._ask_unanswered_day()
 
     async def _ask_unanswered_day(self) -> None:
@@ -354,7 +356,22 @@ class FillReconcileScheduler:
                 with self._logging_watch_failure("모르는 주문의 날의 조회 실패"):
                     with uncounted(), unrecorded():
                         answer = await self._ask(day, day, zone, apart=True)
+            if answer is not None:
+                await self._read_unseen(day, *answer)
             await self._unanswered.settle(day, answer)
+
+    async def _read_unseen(
+        self, day: str, rows: list[SeenRow], error: IncompleteListError | None
+    ) -> None:
+        """따로 물은 그 날의 답에 온 되살린 주문의 행을 반영하고 모름에서 뺀다."""
+        store = self._tracker.submissions
+        left = [o for o in store.left(self._account_id) if o.submitted_date == day]
+        asked = [await self._tracker.get(o.order_id) for o in left]
+        orders = [o for o in asked if o is not None]
+        keys = {order_number_key(order.broker_order_id) for order in orders}
+        await self._take([row for row in rows if row.key in keys], set())
+        whole = error is None or error.query == NAMELESS_FILLS
+        self._saw(orders if whole else [], rows, error)
 
     async def _poll(self) -> int:
         """open·감시(만료 전) → history 1콜 → fallback → 만료 → 감시 → 보류된 날."""
@@ -365,13 +382,14 @@ class FillReconcileScheduler:
 
         self._read_day = self._read_day or today
         since = self._late_fill_watch_since(today, zone)
+        everything = await self._tracker.get_open_orders(self._account_id)
         watching = await self._tracker.get_late_fill_watch(self._account_id, since)
         read = self._late_fill_watch_since(self._read_day, zone)
-        await self._hold_unlooked({o.order_id for o in watching}, read, since)
+        watched = {o.order_id for o in watching}
+        await self._hold_unlooked(watched, read, since)
         held = self._tracker.held_fills(self._account_id)
         apart = {h.record.order_id for h in held if h.unfit.date < today}
-        everything = await self._tracker.get_open_orders(self._account_id)
-        open_orders = [o for o in everything if o.order_id not in apart]
+        open_orders = [o for o in everything if o.order_id not in apart | watched]
         watch = [o for o in watching if o.order_id not in apart]
         candidate_dates = [o.submitted_date for o in [*open_orders, *watch]]
         candidate_dates.extend(e.submitted_date for e in self._fallback_verify.values())
@@ -409,6 +427,8 @@ class FillReconcileScheduler:
         applied, filled, undated = await self._take(rows, watched)
         history_complete = incomplete is None and not undated
         await self._hold_unseen(open_orders, rows, incomplete, today)
+        whole = self._history_read and not undated
+        self._saw([*open_orders, *watch] if whole else [], rows, incomplete)
 
         if incomplete is None:
             older = {day for day in apart_days if day < from_date}
@@ -487,6 +507,26 @@ class FillReconcileScheduler:
                 unfit = UnfitFill("", record.submitted_date, UNSEEN, filled=False)
                 await self._hold(record, unfit)
 
+    def _saw(
+        self,
+        orders: list[OrderTrackerRecord],
+        rows: list[SeenRow],
+        error: IncompleteListError | None,
+    ) -> None:
+        """온전한 목록에 행이 왔고 보류되지 않은 되살린 주문을 모름에서 뺀다."""
+        plain = history_proved(self._broker, frozenset()) is None
+        held = {h.record.order_id for h in self._tracker.held_fills(self._account_id)}
+        names = {sent_symbol(name) for name in error.nameless} if error else set()
+        shown = {(row.key, row.date): row for row in rows}
+        found = set()
+        for order in orders:
+            key = order_number_key(order.broker_order_id), order.submitted_date
+            named = names & {"", sent_symbol(order.symbol)}
+            row = None if named or order.order_id in held else shown.get(key)
+            if row is not None and (plain or same_order(row, order)):
+                found.add(order.order_id)
+        self._tracker.submissions.saw(found)
+
     async def _hold_unseen(
         self,
         orders: list[OrderTrackerRecord],
@@ -509,7 +549,8 @@ class FillReconcileScheduler:
             past, one = day < today, (order.order_id, key)
             row = shown.get((key, day))
             seen = row is not None and same_order(row, order)
-            if seen or (order.number_unknown and not past):
+            unseen = self._tracker.submissions.unseen(order.order_id)
+            if seen or unseen or (order.number_unknown and not past):
                 continue
             counted = whole and key not in dropped
             self._missed[one] = polls = before.get(one, 0) + counted
@@ -606,6 +647,8 @@ class FillReconcileScheduler:
         own: list[NumberedOrder] = []
         for at, number in enumerate(row.chain):
             orders = await self._tracker.orders_by_number(self._account_id, number)
+            lost = self._tracker.submissions.lost
+            orders = [o for o in orders if not lost(o.record.order_id)]
             if at:
                 orders = [
                     replace(o, revised=True, counted=0.0, amount=0.0)
@@ -630,7 +673,9 @@ class FillReconcileScheduler:
         return same and key not in {(h.record.order_id, h.unfit.key) for h in held}
 
     async def _hold(self, record: OrderTrackerRecord, unfit: UnfitFill) -> bool:
-        """통보를 보류한다. 전량 체결된 주문과 지운 봇의 주문에는 걸지 않는다."""
+        """통보를 보류한다. 전량 체결, 지운 봇, 찾지 못해 끝낸 주문에는 걸지 않는다."""
+        if self._tracker.submissions.lost(record.order_id):
+            return False
         if record.status == "filled" or record.is_whole(record.recorded_filled_qty):
             return False
         if await self._tracker.is_refunded(record.bot_id):
