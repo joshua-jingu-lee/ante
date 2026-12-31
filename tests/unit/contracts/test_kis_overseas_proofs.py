@@ -21,7 +21,7 @@ import random
 import re
 import sys
 from collections.abc import Iterable, Iterator
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -924,6 +924,27 @@ def test_the_table_of_the_spec_is_the_judged_one() -> None:
     assert "5분 뒤나 더 늦게" in rows["B3"][1]
     assert "B4의 반례의 기록이 없다" in _section()
     assert "앞날의 달을 적은 기록이 없다" in _section()
+
+
+def test_the_times_of_the_spec_are_those_of_the_calendar() -> None:
+    """현지의 09:30과 16:00, 한국의 자정과 07:00에서 다시 셈한 두 자리다."""
+    korea, york = ZoneInfo("Asia/Seoul"), ZoneInfo("America/New_York")
+    want: dict[str, list[str]] = {"정규장의 한국의 자정 앞": [], "애프터장의 매도": []}
+    for day in (date(2031, 1, 15), date(2031, 7, 15)):
+        opens, closes = (
+            datetime.combine(day, at, york).astimezone(korea)
+            for at in (time(9, 30), time(16))
+        )
+        assert (opens.date(), closes.date()) == (day, day + timedelta(days=1))
+        want["정규장의 한국의 자정 앞"].append(f"{opens:%H:%M}부터 24:00")
+        want["애프터장의 매도"].append(f"{closes:%H:%M}부터 07:00")
+    assert {row[0]: row[1:] for row in _rows("**때**")} == want
+    assert "프리장의 매수는 정규장의 바로 앞에, 나머지는 경계의 바로 뒤에" in _section()
+    missed = [("앱", PRE, "처음"), ("앱", AFTER, "크다"), ("도구", AFTER, "크다")]
+    late = _day("A5", *missed, ("앱", LATE_HOURS, "크다"))
+    assert "빈 경계는 B1로 채운다" in _section()
+    assert proofs.judge([late]).proofs == set()
+    assert proofs.judge([late, _pretended("B1")]).proofs == {ONCE}
 
 
 def test_the_menu_of_the_spec_is_the_script() -> None:
