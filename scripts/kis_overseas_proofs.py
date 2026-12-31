@@ -246,8 +246,9 @@ REVEALS = (
     "test_the_rows_of_two_times_are_not_folded",
     "test_the_two_orders_of_one_number_are_held_off",
     "test_a_row_of_another_time_is_not_ours",
+    "test_the_switch_on_blocks_no_later_than_before",
 )
-"번호가 다시 쓰인 것을 드러내는 테스트. 하나라도 없으면 실전이 열리지 않는다."
+"번호가 다시 쓰인 것을 보는 테스트. 하나라도 없으면 실전이 열리지 않는다."
 
 
 def _source(one: Any, today: str) -> set[str] | None:
@@ -286,6 +287,8 @@ def sources_lack(
 
 
 LIVE, CLOCKED = "실전", "A10의 시각"
+SWITCH = "켜진 접수의 시각"
+"모자란 전제의 이름. 어댑터의 ``splits_by_time`` 이 꺼져 있다."
 LIVE_MEANS = (
     "실전이 열리면 매수와 매도와 취소의 전송이 함께 열린다. 취소의 확인이 열리기 "
     "전에는 증권사가 받은 취소가 모두 「확인하지 못함」으로 알려지고, 그 주문과 예약은 "
@@ -333,8 +336,12 @@ def lock_faults(
     records: Collection[Record],
     month: str,
     lack: list[str],
+    timed: bool,
 ) -> list[str]:
-    """기록 없이 연 것. ``listed`` 는 ``history_proofs``, ``month`` 는 지금의 달이다."""
+    """기록 없이 연 것. ``listed`` 는 ``history_proofs``, ``month`` 는 지금의 달이다.
+
+    ``timed`` 는 제품의 어댑터가 실전의 설정에서 답하는 ``splits_by_time`` 이다.
+    """
     try:
         found = judge(records)
     except ValueError as error:
@@ -344,9 +351,12 @@ def lock_faults(
     unproved = sorted(proof.name for proof in set(listed) - found.proofs)
     faults = [f"기록이 세우지 않은 근거: {name}" for name in unproved]
     if BROKER_TYPE not in virtual_only:
+        lack = lack if timed else [*lack, SWITCH]
         faults += [
             f"실전에 모자란 것: {g}" for g in live_gaps(listed, found.items, lack)
         ]
+    elif timed and found.items[CLOCKED] is not Verdict.STOOD:
+        faults.append(f"기록이 세우지 않은 것: {SWITCH}")
     return faults
 
 

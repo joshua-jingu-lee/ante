@@ -40,6 +40,7 @@ from ante.gateway.cancel_confirm import NEEDED
 from tests.unit import _overseas_sources as public
 from tests.unit._one_test import in_one_test
 from tests.unit.contracts.test_broker_departures import _changed, _sources, _walk
+from tests.unit.kis_overseas_adapter_kit import CONFIG
 from tests.unit.kis_overseas_replies import ROOT as REPLIES
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -389,9 +390,11 @@ def test_the_rows_of_one_order_with_two_times_keep_the_live_account_shut() -> No
         for at in range(3):
             record = _with(whole, (at, "row_times"), value)
             assert proofs.judge([record]).items["A10"] is want, (value, at)
-            faults = proofs.lock_faults(OPEN, (), [*_live("A10"), record], NOW, [])
+            faults = proofs.lock_faults(
+                OPEN, (), [*_live("A10"), record], NOW, [], True
+            )
             assert "실전에 모자란 것: A10" in faults
-    assert proofs.lock_faults(OPEN, (), [*_live("A10"), whole], NOW, []) == []
+    assert proofs.lock_faults(OPEN, (), [*_live("A10"), whole], NOW, [], True) == []
 
 
 def test_the_two_answers_of_two_records_do_not_stand_together() -> None:
@@ -403,8 +406,8 @@ def test_the_two_answers_of_two_records_do_not_stand_together() -> None:
     found = proofs.judge([first, second]).items
     assert (found["A10"], found[CLOCKED]) == (Verdict.STOOD, Verdict.VAGUE)
     records = [*_live("A10"), first, second]
-    assert proofs.lock_faults(OPEN, (), records, NOW, []) == _short(CLOCKED)
-    assert proofs.lock_faults(OPEN, (), [*records, whole], NOW, []) == []
+    assert proofs.lock_faults(OPEN, (), records, NOW, [], True) == _short(CLOCKED)
+    assert proofs.lock_faults(OPEN, (), [*records, whole], NOW, [], True) == []
     alone = proofs.judge([second]).items
     assert (alone["A10"], alone[CLOCKED]) == (Verdict.VAGUE, Verdict.STOOD)
 
@@ -560,7 +563,9 @@ def test_a_key_that_is_not_a_cell_is_refused(key: str, tmp_path: Path) -> None:
             assert len(faults) == 1 and key in faults[0]
             assert "지어낸 값" not in faults[0]
             assert (
-                proofs.lock_faults(VIRTUAL_ONLY_BROKER_TYPES, (), [record], NOW, [])
+                proofs.lock_faults(
+                    VIRTUAL_ONLY_BROKER_TYPES, (), [record], NOW, [], False
+                )
                 != []
             )
             with pytest.raises(ValueError):
@@ -780,7 +785,7 @@ def test_control_a_reader_without_a_row_is_caught(line: str) -> None:
 TODAY = "2032-06-15"
 SHOWN = "tests/unit/test_made_up.py::test_made_up"
 RUNS = {SHOWN, *(f"tests/unit/test_apart.py::{name}" for name in proofs.REVEALS)}
-"지어낸 드러내는 테스트와, 셋이 모두 있는 저장소."
+"지어낸 드러내는 테스트와, 넷이 모두 있는 저장소."
 PORTAL = "https://apiportal.koreainvestment.com/a"
 SAMPLES = "https://github.com/koreainvestment/open-trading-api/tree/main/a"
 STRANGER = "https://example.com/a"
@@ -862,7 +867,7 @@ WRONG: dict[str, Any] = {
 def test_a_public_record_with_a_wrong_cell_does_not_stand(name: str) -> None:
     assert _lack(WRONG[name]) == [proofs.DAY]
     live = _live()
-    faults = proofs.lock_faults(OPEN, (), live, NOW, _lack(WRONG[name]))
+    faults = proofs.lock_faults(OPEN, (), live, NOW, _lack(WRONG[name]), True)
     assert faults == [f"실전에 모자란 것: {proofs.DAY}"]
 
 
@@ -891,8 +896,8 @@ def test_nothing_but_the_day_stands_by_a_public_record() -> None:
     assert proofs.judge([]).proofs == set() == _stood(proofs.judge([]))
     for proof in HistoryProof:
         fault = [f"기록이 세우지 않은 근거: {proof.name}"]
-        assert proofs.lock_faults(CLOSED, {proof}, [], NOW, []) == fault
-        assert proofs.lock_faults(OPEN, {proof}, _live(), NOW, []) == fault
+        assert proofs.lock_faults(CLOSED, {proof}, [], NOW, [], False) == fault
+        assert proofs.lock_faults(OPEN, {proof}, _live(), NOW, [], True) == fault
     assert "`LOCAL_DATE`를 세우지 못한다" in _section()
 
 
@@ -986,7 +991,7 @@ def test_the_named_tests_of_today_are_counted() -> None:
     wanted = {*proofs.REVEALS, *(one.split("::")[1] for one in named)}
     found = public.living_tests(ROOT, wanted)
     assert {*named} <= found
-    assert wanted - {one.split("::")[1] for one in found} <= {TIMED}
+    assert wanted - {one.split("::")[1] for one in found} == {LATER}
     assert len(found) >= 4
 
 
@@ -994,10 +999,13 @@ def test_the_named_tests_of_today_are_counted() -> None:
 
 OPEN = frozenset({"mock", "test"})
 CLOSED = OPEN | {"kis-overseas"}
+SWITCH = "켜진 접수의 시각"
 GAPS = ("A2", "A3", "A4", "A6", "A10", CLOCKED)
 "실전에 드는 점검의 항목. A10은 기록 하나가 둘을 세운다."
 TIMED = "test_a_row_of_another_time_is_not_ours"
-"접수의 시각을 드러내는 테스트. 아직 없다."
+"접수의 시각을 드러내는 테스트."
+LATER = "test_the_switch_on_blocks_no_later_than_before"
+"켠 스위치가 매수를 늦게 막지 않음을 보는 테스트. 아직 없다."
 
 
 def _live(*but: str) -> list[dict[str, Any]]:
@@ -1014,6 +1022,13 @@ def _now() -> str:
     return f"{clock.now(ZoneInfo('Asia/Seoul')):%Y-%m-%d}"
 
 
+def _switched() -> bool:
+    """제품의 등록부의 어댑터가 실전의 설정에서 주는 답."""
+    made = BROKER_REGISTRY["kis-overseas"]({**CONFIG, "is_paper": False})
+    assert (made.is_paper, type(made).time_switch) == (False, made.splits_by_time)
+    return made.splits_by_time
+
+
 def test_the_product_opens_nothing_without_a_record() -> None:
     listed = BROKER_REGISTRY["kis-overseas"].history_proofs
     records, today = proofs.read_records(FOLDER), _now()
@@ -1023,27 +1038,86 @@ def test_the_product_opens_nothing_without_a_record() -> None:
         records,
         today[:7],
         public.lacking(proofs, today),
+        _switched(),
     )
     assert faults == []
 
 
 def test_the_public_record_of_today_leaves_the_account_shut() -> None:
-    """지금의 자료만으로 가상 전용의 줄을 지우면 항목 여섯과 없는 테스트가 모자라다.
-    하나씩 채워도 다 서기 전에는 붉고, 다 채워도 그 테스트가 없으면 붉다."""
+    """지금의 자료와 스위치로 가상 전용의 줄을 지우면 스위치와 넷째 테스트와 항목
+    여섯이 모자라다. 하나씩 채워도 다 서기 전에는 붉고, 기록을 다 채우고 스위치를 켜도
+    넷째 테스트가 없으면 붉다."""
     lack = public.lacking(proofs, _now())
-    missing = [TIMED] if TIMED in lack else []
-    assert lack == missing
-    assert ("셋째는 아직 없어 실전은 열리지 않는다" in _section()) is bool(missing)
+    assert (lack, _switched()) == ([LATER], False)
+    walls = "없는 실제의 기록과 꺼진 스위치와 없는 넷째 테스트다"
+    assert walls in _section() and "넷째 테스트는 아직 없다" in _section()
     for listed in (set(), {LOCAL}):
-        faults = proofs.lock_faults(OPEN, listed, [], NOW, lack)
-        assert faults[-len(missing + [*GAPS]) :] == _short(*missing, *GAPS)
+        faults = proofs.lock_faults(OPEN, listed, [], NOW, lack, _switched())
+        assert faults[-len(GAPS) - 2 :] == _short(LATER, SWITCH, *GAPS)
     items = ("A2", "A3", "A4", "A6", "A10")
     for some in _subsets(items):
         records = [_pretended(item) for item in some]
         left = [gap for gap in GAPS if gap[:3].rstrip("의") not in some]
-        faults = proofs.lock_faults(OPEN, (), records, NOW, lack)
-        assert faults == _short(*missing, *left), some
-    assert proofs.lock_faults(OPEN, (), _live(), NOW, []) == []
+        faults = proofs.lock_faults(OPEN, (), records, NOW, lack, _switched())
+        assert faults == _short(LATER, SWITCH, *left), some
+    for listed, records in (((), _live()), (CAN, _all_but())):
+        faults = proofs.lock_faults(OPEN, listed, records, NOW, lack, True)
+        assert faults == _short(LATER)
+
+
+def _switch_sites(sources: dict[str, str]) -> list[tuple[str, str]]:
+    """스위치의 이름을 적은 자리의 (파일, 글). 읽는 자리 하나는 뺀다.
+
+    값을 쓰는 것, 지우는 것, 이름을 글자나 인자로 적은 것을 센다."""
+    found = []
+    for file, source in sources.items():
+        if "time_switch" not in source:
+            continue
+        for node in ast.walk(ast.parse(source)):
+            named = "time_switch" in (
+                getattr(node, "id", None),
+                getattr(node, "attr", None),
+                getattr(node, "arg", None),
+                getattr(node, "value", None),
+            )
+            if named and not isinstance(getattr(node, "ctx", None), ast.Load):
+                found.append((file, type(node).__name__))
+    return found
+
+
+OVERSEAS = "src/ante/broker/kis_overseas.py"
+
+
+def test_the_switch_is_written_only_on_its_class() -> None:
+    """제품에서 스위치를 켜는 길은 클래스의 줄 하나를 고치는 것뿐이다."""
+    source = (ROOT / OVERSEAS).read_text("utf-8")
+    assert source.count("\n    time_switch: bool = False\n") == 1
+    assert _switch_sites(_sources()) == [(OVERSEAS, "Name")]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "self.time_switch = True",
+        "made.time_switch: bool = config['x']",
+        "setattr(made, 'time_switch', True)",
+        "made.__dict__.update(time_switch=True)",
+        "class Other(Base):\n    time_switch = True",
+        "del made.time_switch",
+    ],
+)
+def test_control_another_way_to_the_switch_is_caught(line: str) -> None:
+    sites = _switch_sites({**_sources(), "src/ante/other.py": line})
+    assert sites[-1][0] == "src/ante/other.py"
+    assert _switch_sites({"x.py": "on = made.time_switch"}) == []
+
+
+def test_opening_with_the_time_switch_off_is_caught() -> None:
+    """나머지가 모두 서도 스위치가 꺼진 채 열면 붉다. 가상 전용이면 꺼져 있어도 된다."""
+    for listed, records in (((), _live()), (CAN, _all_but())):
+        found = proofs.lock_faults(OPEN, listed, records, NOW, [], False)
+        assert found == _short(SWITCH)
+        assert proofs.lock_faults(CLOSED, listed, records, NOW, [], False) == []
 
 
 def test_a_test_that_is_gone_keeps_the_live_account_shut() -> None:
@@ -1052,14 +1126,15 @@ def test_a_test_that_is_gone_keeps_the_live_account_shut() -> None:
         "test_the_rows_of_two_times_are_not_folded",
         "test_the_two_orders_of_one_number_are_held_off",
         TIMED,
+        LATER,
     ]
     assert all(f"`{name}`" in _section() for name in names)
     for gone in _subsets(names):
         tests = {one for one in RUNS if one.split("::")[1] not in gone}
         lack = _lack(_public(), tests)
         assert lack == [name for name in names if name in gone]
-        assert proofs.lock_faults(OPEN, (), _live(), NOW, lack) == _short(*lack)
-        assert proofs.lock_faults(CLOSED, (), _live(), NOW, lack) == []
+        assert proofs.lock_faults(OPEN, (), _live(), NOW, lack, True) == _short(*lack)
+        assert proofs.lock_faults(CLOSED, (), _live(), NOW, lack, False) == []
 
 
 def test_a_record_against_the_date_wins_over_the_public_one() -> None:
@@ -1067,7 +1142,7 @@ def test_a_record_against_the_date_wins_over_the_public_one() -> None:
     assert "A1의 반례가 있으면 날짜의 자료가 있어도 실전이 열리지 않는다" in _section()
     for state, records in _states("A1").items():
         against = state in ("아니다", "반례")
-        faults = proofs.lock_faults(OPEN, (), [*_live(), *records], NOW, [])
+        faults = proofs.lock_faults(OPEN, (), [*_live(), *records], NOW, [], True)
         assert faults == (_short("A1") if against else []), state
         found = proofs.judge([*_all_but("A1"), *records])
         opened = proofs.opened(found.proofs, found.items, [])
@@ -1076,40 +1151,51 @@ def test_a_record_against_the_date_wins_over_the_public_one() -> None:
 
 
 def test_opening_without_the_time_judgement_is_caught() -> None:
-    """A10의 (나)가 모르거나 다르거나 없으면 나머지가 모두 서도 붉다."""
+    """A10의 (나)가 모르거나 다르거나 없으면 나머지가 모두 서고 스위치가 켜져 있어도
+    붉다. 가상 전용인 채 스위치만 켜도 붉다."""
     whole = _pretended("A10")
     for value in ("모름", None, "그 밖"):
         for at in range(3):
             records = [*_live("A10"), _with(whole, (at, "times"), value)]
-            faults = proofs.lock_faults(OPEN, (), records, NOW, [])
+            faults = proofs.lock_faults(OPEN, (), records, NOW, [], True)
             assert faults == _short(CLOCKED), (value, at)
-    faults = proofs.lock_faults(OPEN, (), _live("A10"), NOW, [])
+            shut = proofs.lock_faults(CLOSED, (), records, NOW, [], True)
+            assert shut == [f"기록이 세우지 않은 것: {SWITCH}"], (value, at)
+            off = proofs.lock_faults(OPEN, (), records, NOW, [], False)
+            assert off == _short(SWITCH, CLOCKED), (value, at)
+            assert proofs.lock_faults(CLOSED, (), records, NOW, [], False) == []
+    faults = proofs.lock_faults(OPEN, (), _live("A10"), NOW, [], True)
     assert faults == _short("A10", CLOCKED)
+    assert proofs.lock_faults(CLOSED, (), [], NOW, [], True) != []
+    assert proofs.lock_faults(CLOSED, (), _live(), NOW, [], True) == []
 
 
 def test_a_record_of_a_month_to_come_is_caught() -> None:
     """지어낸 기록의 달은 2031년 1월이다. 모르거나 빠진 달은 서지 않을 뿐이다."""
     fault = ["앞날의 달을 적은 기록이 있다"]
     for now, faults in (("2030-12", fault), ("2031-01", []), ("2031-02", [])):
-        assert proofs.lock_faults(OPEN, {LOCAL}, _all_but(), now, []) == faults
-        assert proofs.lock_faults(CLOSED, (), _all_but(), now, []) == faults
+        assert proofs.lock_faults(OPEN, {LOCAL}, _all_but(), now, [], True) == faults
+        assert proofs.lock_faults(CLOSED, (), _all_but(), now, [], False) == faults
     for month in ("모름", None):
         vague = _with(_pretended("A7"), (None, "month"), month)
-        assert proofs.lock_faults(CLOSED, (), [vague], "2030-12", []) == []
+        assert proofs.lock_faults(CLOSED, (), [vague], "2030-12", [], False) == []
     broken = _with(_pretended("A7"), (None, "month"), 203101)
-    assert proofs.lock_faults(CLOSED, (), [broken], "2030-12", []) not in ([], fault)
+    assert proofs.lock_faults(CLOSED, (), [broken], "2030-12", [], False) not in (
+        [],
+        fault,
+    )
 
 
 def test_opening_with_whole_records_passes() -> None:
     """실전의 행만 세운 것과 세울 수 있는 것을 모두 세운 것."""
-    assert proofs.lock_faults(OPEN, (), _live(), NOW, []) == []
-    assert proofs.lock_faults(OPEN, CAN, _all_but(), NOW, []) == []
+    assert proofs.lock_faults(OPEN, (), _live(), NOW, [], True) == []
+    assert proofs.lock_faults(OPEN, CAN, _all_but(), NOW, [], True) == []
 
 
 @in_one_test("item", ["A2", "A3", "A4", "A6", "A10"])
 def test_every_premise_that_does_not_stand_is_caught(item: str) -> None:
     for state, records in _states(item).items():
-        found = proofs.lock_faults(OPEN, (), [*_live(item), *records], NOW, [])
+        found = proofs.lock_faults(OPEN, (), [*_live(item), *records], NOW, [], True)
         assert (found == []) is (state == "서다"), state
 
 
@@ -1119,7 +1205,7 @@ def test_a_listed_proof_with_a_record_against_it_is_caught(
 ) -> None:
     records = [*_all_but(item), *_states(item)["반례"]]
     fault = f"기록이 세우지 않은 근거: {proof.name}"
-    assert proofs.lock_faults(CLOSED, CAN, records, NOW, []) == [fault]
+    assert proofs.lock_faults(CLOSED, CAN, records, NOW, [], False) == [fault]
 
 
 def test_an_order_that_outlived_the_day_keeps_the_live_account_shut() -> None:
@@ -1128,8 +1214,8 @@ def test_an_order_that_outlived_the_day_keeps_the_live_account_shut() -> None:
     for state, records in _states("B4").items():
         known = [*_all_but("B4"), *records]
         want = _short("B4") if state in ("아니다", "반례") else []
-        assert proofs.lock_faults(OPEN, (), known, NOW, []) == want, state
-        assert proofs.lock_faults(CLOSED, (), known, NOW, []) == [], state
+        assert proofs.lock_faults(OPEN, (), known, NOW, [], True) == want, state
+        assert proofs.lock_faults(CLOSED, (), known, NOW, [], False) == [], state
         assert proofs.judge(known).proofs == CAN
 
 
@@ -1143,7 +1229,7 @@ def test_the_limits_of_the_spec_are_those_of_the_lock() -> None:
     assert "여기에 없는 것은 판정하지 않고, 실전을 막지도 않는다" in said
     for gone in ("A5", "A9", "B1", "B6", "A11"):
         assert proofs.record_faults({"item": gone}) == ["항목을 모르는 기록"]
-    assert proofs.lock_faults(OPEN, (), _live(), NOW, []) == []
+    assert proofs.lock_faults(OPEN, (), _live(), NOW, [], True) == []
     assert "드러내는 테스트의 단언이 충분한가" in said
     assert "드러내는 테스트가 실제로 도는가" in said
     assert "몸에 바로 적은 단언이 없거나 매개변수에 빈 목록을 글자로 적은 것" in said
@@ -1167,9 +1253,9 @@ def test_a_record_against_it_that_is_taken_away_is_not_seen() -> None:
     against = _with(_pretended("B3"), (None, "later"), "늘었다")
     hidden = _with(against, (None, "later"), "모름")
     old = [_with(one, (None, "month"), "2001-01") for one in whole]
-    assert proofs.lock_faults(OPEN, CAN, [*whole, against], NOW, []) != []
+    assert proofs.lock_faults(OPEN, CAN, [*whole, against], NOW, [], True) != []
     for records in (whole, [*whole, hidden], old):
-        assert proofs.lock_faults(OPEN, CAN, records, NOW, []) == []
+        assert proofs.lock_faults(OPEN, CAN, records, NOW, [], True) == []
 
 
 # ── 스펙 ─────────────────────────────────────────────────────────────────────
@@ -1218,6 +1304,7 @@ def test_the_menu_of_the_spec_is_the_script() -> None:
         *([CLOCKED] if "A10의 둘" in live[0] else []),
     }
     assert (items, "날짜의 자료" in live[0]) == (LIVE_ITEMS, True)
+    assert SWITCH in live[0]
     named = [
         {HistoryProof[word] for word in re.findall(r"`([A-Z_]+)`", row[0])}
         for row in (live, tidies, confirms)

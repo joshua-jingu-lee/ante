@@ -6,9 +6,9 @@ import asyncio
 import logging
 import re
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -76,12 +76,14 @@ PREPARE_SECONDS, HELD_SECONDS = 10.0, 5.0
 
 
 class KnownOrder(NamedTuple):
-    """취소에 쓰는 주문의 사실. ``sent`` 는 낼 때 적은 값이다."""
+    """주문의 사실. ``sent`` 와 ``time`` 은 낼 때 적은 값과 답의 주문시각이다."""
 
     day: str
     place: KISOverseasPlace
     left: float
     sent: Terms | None = None
+    time: str = ""
+    timed: bool = False
 
 
 @dataclass(frozen=True)
@@ -201,6 +203,7 @@ class KISOverseasAdapter(KISBaseAdapter):
     broker_short_name: str = "KIS"
     purchasable_probe_symbol: str = "AAPL"
     history_proofs = frozenset()
+    time_switch: bool = False
 
     def __init__(
         self,
@@ -220,6 +223,11 @@ class KISOverseasAdapter(KISBaseAdapter):
         self._known: dict[str, KnownOrder] = {}
         self._known_on: date | None = None
         self._asking: tuple[list[KISOverseasPlace], asyncio.Task[None]] | None = None
+
+    @property
+    def splits_by_time(self) -> bool:
+        """접수의 시각이 다른 행을 우리 주문에서 빼는지. 모의투자는 언제나 거짓이다."""
+        return self.time_switch and not self.is_paper
 
     async def disconnect(self) -> None:
         """연결을 끊고 주문의 준비의 답을 비운다."""
@@ -423,7 +431,8 @@ class KISOverseasAdapter(KISBaseAdapter):
         number = _placed_output(body)[0]
         today = self._today().strftime("%Y%m%d")
         sent = Terms(today, symbol, side, quantity)
-        new = KnownOrder(today, place, quantity, sent)
+        accepted = KISOrderOutput.from_body(body).order_time
+        new = KnownOrder(today, place, quantity, sent, accepted)
         self._known_today()[order_number_key(number)] = new
         logger.info("주문 접수: %s %s %s주 %s → %s", side, symbol, count, unit, number)
         return number
@@ -447,15 +456,40 @@ class KISOverseasAdapter(KISBaseAdapter):
         known, key = self._known_today(), order_number_key(row.order_id)
         old = known.get(order_number_key(row.order_id))
         if old is not None:
-            side = "buy" if row.side_code == "02" else "sell"
-            terms = Terms(None, ante_symbol(row.broker_symbol), side, row.quantity)
-            other = old.sent is not None and same_terms(terms, old.sent) is False
+            other = old.sent is not None and same_terms(_terms(row), old.sent) is False
             if other or new.day < old.day:
+                return
+            if (
+                old.sent is not None
+                and not old.timed
+                and row.order_date == old.sent.date
+            ):
+                answer = same_minute(old.time, row.order_time)
+                logger.info(
+                    "접수의 시각: 주문 %s 답 %r 행 %r — %s",
+                    row.order_id,
+                    old.time,
+                    row.order_time,
+                    "모름" if answer is None else "맞는다" if answer else "다르다",
+                )
+                known[key] = old = old._replace(timed=True)
+            if self._of_another_time(row):
                 return
             same = not row.exchange and row.broker_symbol == old.place.broker_symbol
             kept = old.place if same or old.sent is not None else place
             new = old._replace(day=new.day, left=new.left, place=kept)
         known[key] = new
+
+    def _of_another_time(self, row: KISOverseasOrderRow) -> bool:
+        """스위치가 켜졌고, 우리 주문으로 읽힐 행인데 접수의 시각이 다른지."""
+        known = self._known_today().get(order_number_key(row.order_id))
+        if not self.splits_by_time or known is None or known.sent is None:
+            return False
+        sent, terms = known.sent, _terms(row)
+        if row.filled_quantity > 0 and row.quantity < (sent.quantity or 0):
+            terms = replace(terms, quantity=sent.quantity)
+        ours = row.order_date == sent.date and same_terms(terms, sent) is not False
+        return ours and same_minute(known.time, row.order_time) is False
 
     def _known_today(self) -> dict[str, KnownOrder]:
         """주문번호마다의 사실. 계좌의 하루가 바뀌면 비운다."""
@@ -743,7 +777,9 @@ class KISOverseasAdapter(KISBaseAdapter):
                 logger.warning(
                     "물은 기간(%s~%s) 밖의 날짜의 주문의 행: %d건", start, end, outside
                 )
-        kept, dropped = _sorted_out(found)
+        sound = [row for row in found if _row_flaw(row) is None]
+        apart = {(r.order_id, r.order_date) for r in sound if self._of_another_time(r)}
+        kept, dropped = _sorted_out(found, apart)
         if dropped:
             error = IncompleteListError(
                 _dropped_text(dropped), query=query, received=[]
@@ -933,6 +969,20 @@ def _row_flaw(row: KISOverseasOrderRow) -> str | None:
     return None
 
 
+def _terms(row: KISOverseasOrderRow) -> Terms:
+    """행의 종목과 방향과 주문 수량."""
+    side = "buy" if row.side_code == "02" else "sell"
+    return Terms(None, ante_symbol(row.broker_symbol), side, row.quantity)
+
+
+def same_minute(one: str, other: str) -> bool | None:
+    """두 주문시각의 분과 초가 60초 안인지. 여섯 자리가 아닌 것이 있으면 모름이다."""
+    if not all(re.fullmatch("[0-9]{6}", text) for text in (one, other)):
+        return None
+    first, second = (int(text[2:4]) * 60 + int(text[4:]) for text in (one, other))
+    return min((first - second) % 3600, (second - first) % 3600) <= 60
+
+
 def _folded(
     rows: list[KISOverseasOrderRow],
 ) -> tuple[KISOverseasOrderRow, str | None]:
@@ -953,13 +1003,18 @@ def _folded(
 
 
 def _sorted_out(
-    rows: list[KISOverseasOrderRow],
+    rows: list[KISOverseasOrderRow], apart: Collection[tuple[str, str]] = ()
 ) -> tuple[list[KISOverseasOrderRow], dict[tuple[str, str], str]]:
-    """맞는 주문의 접은 행과, 뺀 (주문번호, 날짜)마다의 까닭."""
+    """맞는 주문의 접은 행과, 뺀 (주문번호, 날짜)마다의 까닭. ``apart`` 도 뺀다."""
     lots: dict[tuple[str, str], list[KISOverseasOrderRow]] = {}
     for row in rows:
         lots.setdefault((row.order_id, row.order_date), []).append(row)
     folded = {key: _folded(lot) for key, lot in lots.items()}
+    late = "접수의 시각이 다르다"
+    folded = {
+        key: (row, flaw or (late if key in apart else None))
+        for key, (row, flaw) in folded.items()
+    }
     numbers = {number for (number, _), (_, flaw) in folded.items() if flaw}
     kept = [row for (number, _), (row, _) in folded.items() if number not in numbers]
     dropped = {
