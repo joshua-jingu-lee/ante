@@ -491,13 +491,16 @@ def test_no_planted_value_is_shown_or_kept(name: str, run: Run, tmp_path: Path) 
         assert secret not in text + plain, secret
 
 
-def test_the_product_logs_nothing_to_the_screen(run: Run) -> None:
+def test_the_product_logs_nothing_to_the_screen(
+    run: Run, caplog: pytest.LogCaptureFixture
+) -> None:
     """제품의 경고에는 보유의 종목과 주문번호가 든다. 끝나면 로그를 되돌린다."""
     broken = _rows([fill_row("0000000077", 1, 2)])
     unlisted = _rows([holding_row("ZZZZ")], "output1")
     answers = broker(fills=broken, balance=unlisted)
     _, _, said = run(*WATCH, "--minutes", "0", replies=answers)
     assert "0000000077" not in said and "ZZZZ" not in said
+    assert caplog.records == []
     assert logging.root.manager.disable == logging.NOTSET
 
 
