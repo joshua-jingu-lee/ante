@@ -10,9 +10,10 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, timedelta, tzinfo
 from typing import TYPE_CHECKING
 
+from ante.broker.base import HistoryProof, history_proved
 from ante.broker.circuit_breaker import unrecorded
 from ante.broker.exceptions import APIError, CircuitOpenError, IncompleteListError
-from ante.broker.fill_rows import SeenRow, astray, read_fill, read_rows
+from ante.broker.fill_rows import SeenRow, astray, read_fill, read_rows, same_order
 from ante.broker.stop_limit_watch import (
     HistoryRow,
     StopLimitWatch,
@@ -21,7 +22,7 @@ from ante.broker.stop_limit_watch import (
 )
 from ante.broker.unanswered_orders import Answer, UnansweredOrders
 from ante.broker.unfinished_lists import NAMELESS_FILLS, uncounted
-from ante.broker.unfit_fills import UNSEEN, UnfitFills, excuse
+from ante.broker.unfit_fills import NOT_SHOWN, UNSEEN, UnfitFills, excuse
 from ante.core import clock
 from ante.core.account_id import require_account_id
 from ante.core.fill_report import (
@@ -62,6 +63,11 @@ CATCH_UP_MAX_ATTEMPTS = 3
 CATCH_UP_BACKOFF_BASE = 1.0
 
 LOOP_BACKOFF_MULTIPLIER_CAP = 8
+
+UNSEEN_POLLS = 3
+"온전한 이력에 이어서 없는 오늘의 주문을 보류하는 폴의 수."
+_DATED = frozenset({HistoryProof.LOCAL_DATE})
+"접수 여부를 모르는 주문을 이력으로 끝내는 데 드는 근거."
 
 _LOOP_BACKOFF_EXCEPTIONS: tuple[type[Exception], ...] = (
     TimeoutError,
@@ -173,7 +179,15 @@ class FillReconcileScheduler:
             )
         )
         self._unanswered = UnansweredOrders(
-            account_id, order_tracker, eventbus, self._symbol_label, treasury
+            account_id,
+            order_tracker,
+            eventbus,
+            self._symbol_label,
+            treasury,
+            lambda: history_proved(broker, _DATED) is not False,
+        )
+        self._missed: dict[tuple[str, str], int] = (
+            {} if previous is None else previous._missed
         )
         self._history_read = False
         self._strays: set[tuple[str, str]] = set()
@@ -371,7 +385,7 @@ class FillReconcileScheduler:
             self._history_read = True
             await self._tell_stop_limits()
             self._unfit.unasked()
-            applied = await self._ask_held_day(held, "", today, zone)
+            applied = await self._ask_held_day(held, "", today, zone, ends=True)
             self._end(held, {})
             left = self._tracker.held_fills(self._account_id)
             self._unfit.looked(left, self._asked_day)
@@ -389,11 +403,12 @@ class FillReconcileScheduler:
         nameless = incomplete is not None and incomplete.query == NAMELESS_FILLS
         self._history_read = incomplete is None or nameless
         past = {o.order_id for o in open_orders if o.submitted_date < today}
-        if incomplete is None or nameless:
-            self._halted = past if nameless else set()
+        halted = past if nameless else set()
+        self._halted = halted if self._history_read else self._halted
         watched = {o.order_id for o in watch}
         applied, filled, undated = await self._take(rows, watched)
         history_complete = incomplete is None and not undated
+        await self._hold_unseen(open_orders, rows, incomplete, today)
 
         if incomplete is None:
             older = {day for day in apart_days if day < from_date}
@@ -420,12 +435,13 @@ class FillReconcileScheduler:
             complete=history_complete,
         )
         day = ""
-        if incomplete is None:
+        if incomplete is None or incomplete.dropped:
             applied += await self._ask_held_day(
-                held, today if from_date == today else "", today, zone
+                held, from_date, today, zone, ends=incomplete is None
             )
-            self._end(held, {})
             day = self._asked_day
+        if incomplete is None:
+            self._end(held, {})
         elif nameless:
             self._tracker.others_applied(self._account_id)
             reason = "그 날의 내역에 번호 없는 체결이 있다"
@@ -470,6 +486,38 @@ class FillReconcileScheduler:
             if record.order_id not in watched:
                 unfit = UnfitFill("", record.submitted_date, UNSEEN, filled=False)
                 await self._hold(record, unfit)
+
+    async def _hold_unseen(
+        self,
+        orders: list[OrderTrackerRecord],
+        rows: list[SeenRow],
+        error: IncompleteListError | None,
+        today: str,
+    ) -> None:
+        """온전한 이력에 이어서 없는 열린 주문을 보류한다. 지난 날의 것은 곧바로다."""
+        if history_proved(self._broker, frozenset()) is None:
+            return
+        dropped = frozenset[str]() if error is None else error.dropped
+        whole = error is None or bool(dropped)
+        shown = {(row.key, row.date): row for row in rows}
+        held = self._tracker.held_fills(self._account_id)
+        known = {(h.record.order_id, h.unfit.key) for h in held}
+        before, self._missed = self._missed, {}
+        for order in orders:
+            number, day = order.broker_order_id, order.submitted_date
+            key = order_number_key(number)
+            past, one = day < today, (order.order_id, key)
+            row = shown.get((key, day))
+            seen = row is not None and same_order(row, order)
+            if seen or (order.number_unknown and not past):
+                continue
+            counted = whole and key not in dropped
+            self._missed[one] = polls = before.get(one, 0) + counted
+            if not counted or one in known or not (past or polls >= UNSEEN_POLLS):
+                continue
+            now = await self._tracker.get(order.order_id)
+            if now is not None and now.is_open and now.broker_order_id == number:
+                await self._hold(now, UnfitFill(number, day, NOT_SHOWN[past], False))
 
     async def _take(
         self, rows: list[SeenRow], watched: set[str]
@@ -600,19 +648,22 @@ class FillReconcileScheduler:
 
     def _let_go(self, rows: list[SeenRow], blocked: set[tuple[str, str]]) -> None:
         """체결 0의 행이 푸는 보류를 푼다. 체결이 있는 행의 것은 반영의 커밋이 푼다."""
-        empty = {(row.key, row.date) for row in rows if row.filled == 0}
+        empty = {(row.key, row.date): row for row in rows if row.filled == 0}
+        plain = history_proved(self._broker, frozenset()) is None
         for held in self._tracker.held_fills(self._account_id):
             key = (held.record.order_id, held.unfit.key)
-            seen = (held.unfit.key, held.unfit.date) in empty
-            if seen and not held.unfit.filled and key not in blocked:
+            row = empty.get((held.unfit.key, held.unfit.date))
+            if row is None or held.unfit.filled or key in blocked:
+                continue
+            if plain or same_order(row, held.record):
                 self._tracker.release_fill(*key)
 
     async def _ask_held_day(
-        self, held: list[HeldFill], since: str, today: str, zone: tzinfo
+        self, held: list[HeldFill], since: str, today: str, zone: tzinfo, *, ends: bool
     ) -> int:
         """폴의 앞부터 보류된 날 하나를 따로 묻는다. 본 조회가 하루로 물은 날은 뺀다."""
         left = self._tracker.held_fills(self._account_id)
-        now = {h.unfit.date for h in left if h.unfit.date != since}
+        now = {h.unfit.date for h in left if not h.unfit.date == since == today}
         days = sorted(now & {h.unfit.date for h in held})
         if not days:
             return 0
@@ -630,7 +681,9 @@ class FillReconcileScheduler:
                 for left_over in self._tracker.held_fills(self._account_id):
                     if (left_over.unfit.key, left_over.unfit.date) == ("", day):
                         self._tracker.release_fill(left_over.record.order_id, "")
-                await self._tracker.expire_stale(self._account_id, before_date=today)
+                await self._tracker.expire_stale(
+                    self._account_id, before_date=today if ends else ""
+                )
             return applied
         return 0
 
@@ -886,6 +939,8 @@ class FillReconcileScheduler:
         if not (self._fallback_enabled and self._trade_service is not None):
             return 0
         if not getattr(self._broker, "is_paper", False):
+            return 0
+        if history_proved(self._broker, frozenset()) is not None:
             return 0
 
         open_orders = await self._tracker.get_open_orders(self._account_id)

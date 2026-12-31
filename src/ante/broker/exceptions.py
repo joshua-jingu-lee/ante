@@ -100,7 +100,8 @@ class IncompleteListError(APIError):
     기대는 판정에 쓰지 않는다. ``cursor_broken``은 다음 쪽이 있다고 밝힌 응답의 연속
     키가 문자열이 아니어서 이어 받지 못했는지다. ``whole_rows``는 받은 행 하나가 그
     종목의 보유의 전부라고 볼 수 있는지다(대사가 받은 행을 쓰는 조건). ``nameless``는
-    주인을 모르는 체결의 종목이다(종목도 모르면 ``""``).
+    주인을 모르는 체결의 종목이다(종목도 모르면 ``""``). ``dropped``는 맞지 않아 뺀
+    주문의 번호(견주는 꼴)이고, 있으면 목록은 끝까지 왔다.
     """
 
     code: str = "BROKER_API_ERROR"
@@ -119,6 +120,7 @@ class IncompleteListError(APIError):
         self.received = received
         self.whole_rows = False
         self.nameless: frozenset[str] = frozenset()
+        self.dropped: frozenset[str] = frozenset()
 
 
 class OrderNotFoundError(BrokerError):

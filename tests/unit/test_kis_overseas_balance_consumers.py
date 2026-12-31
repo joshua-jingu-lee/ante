@@ -347,8 +347,8 @@ async def test_an_unfinished_list_after_the_balance_only_values(hands: Hands) ->
 # ── 모의의 메우기 ───────────────────────────────────────────────────────────
 
 
-async def test_the_fallback_sees_the_three_exchanges(hands: Hands) -> None:
-    """둘째 거래소의 보유로 메우고, 그 거래소가 답하지 못하면 메우지 않는다."""
+async def test_the_fallback_does_not_ask_the_overseas_holdings(hands: Hands) -> None:
+    """보유가 주문의 수량과 같아도 메우지 않고 잔고를 묻지 않는다(#3966, 18의 11.6)."""
     wallet = Wallet(is_paper=True)
     desk = await opened(hands, wallet)
     await desk.tracker.open(
@@ -374,17 +374,10 @@ async def test_the_fallback_sees_the_three_exchanges(hands: Hands) -> None:
         eventbus=desk.bus,
     )
     wallet.rows = [lot("SPY", 1, 1.0, 1.0, "10"), lot("KO", 4, 8.0, 10.0, "10")]
-    wallet.rows += [lot("KO", 16, 4.25, 10.0, "15")]
-    unfinished = Reply.of({"rt_cd": "0", "output1": wallet.of("NYSE")}, tr_cont="F")
-    for reply in (Reply(error=TimeoutError()), unfinished):
-        wallet.again()
-        wallet.failures = {2: reply}
-        with pytest.raises(BrokerError):
-            await poller._apply_position_fallback()
-        assert await desk.status("order-1") == "open"
-    wallet.failures = {}
-    assert await poller._apply_position_fallback() == 1
-    assert await desk.status("order-1") == "filled"
+    asked = len(wallet.wire.calls)
+    assert await poller._apply_position_fallback() == 0
+    assert len(wallet.wire.calls) == asked
+    assert await desk.status("order-1") == "open"
 
 
 # ── 이어진 실패의 알림 ──────────────────────────────────────────────────────

@@ -53,6 +53,8 @@ def _fixed_now():
 class FakeBroker:
     """get_order_history 호출 횟수를 세는 fake broker."""
 
+    history_proofs = None
+
     def __init__(self, history: list[dict] | None = None) -> None:
         self._history = history or []
         self.call_count = 0
@@ -346,6 +348,8 @@ def _fast_catch_up_backoff(monkeypatch):
 
 class BoomBroker:
     """get_order_history 가 항상 실패하고 호출 횟수를 세는 fake broker."""
+
+    history_proofs = None
 
     def __init__(self) -> None:
         self.call_count = 0
@@ -1000,6 +1004,8 @@ class FallbackBroker:
     ``is_paper`` 로 §11.6 paper 게이트를, ``positions_calls`` 로 §11.2 rate budget
     (미복구 open buy 없으면 get_positions 미호출)을 단언한다.
     """
+
+    history_proofs = None
 
     def __init__(
         self,

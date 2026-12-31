@@ -51,6 +51,8 @@ def _fixed_clock(manual_clock):
 
 
 class FakeBroker:
+    history_proofs = None
+
     def __init__(self, history=None, positions=None) -> None:
         self._history = history or []
         self._positions = positions or []
@@ -255,6 +257,8 @@ async def test_catch_up_failure_skips_reconcile_external_buy(stack, eventbus):
 
     class BoomBroker:
         """폴은 실패, 잔고는 미복구 체결 100주 노출."""
+
+        history_proofs = None
 
         async def get_order_history(self, from_date=None, to_date=None):
             raise RuntimeError("circuit open")

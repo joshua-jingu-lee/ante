@@ -1100,6 +1100,8 @@ class RuleEngine:
     ) -> None:
         """빠진 체결이 있는 매수의 거부를 내고 봇마다 간격을 두고 알린다."""
         reason = f"{FILLS_UNSETTLED_REASON}: {missing.detail}"
+        assert self._order_tracker is not None
+        undated = self._account_id in self._order_tracker.submissions.undated
         await self._eventbus.publish(
             _build_safe_rejected_event(
                 account_id=self._account_id, event=event, reason=reason
@@ -1107,7 +1109,7 @@ class RuleEngine:
         )
         await self._tell_refusal(
             event,
-            lambda: missing_notice(event, missing),
+            lambda: missing_notice(event, missing, undated=undated),
             (FILLS_UNSETTLED_REASON, event.bot_id),
         )
 

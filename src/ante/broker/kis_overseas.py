@@ -51,6 +51,7 @@ from ante.broker.kis_response import (
 from ante.broker.models import CommissionInfo, StopLimitTerms
 from ante.broker.unfinished_lists import uncounted
 from ante.core import clock
+from ante.core.fill_report import order_number_key
 from ante.core.market_data_vocab import CANONICAL_TIMEFRAMES
 from ante.core.price import is_valid_price
 from ante.core.request_line import order_place
@@ -637,6 +638,7 @@ class KISOverseasAdapter(KISBaseAdapter):
             error = IncompleteListError(
                 _dropped_text(dropped), query=query, received=[]
             )
+            error.dropped = frozenset(order_number_key(number) for number, _ in dropped)
             if not whole:
                 logger.warning("끝까지 받지 못한 목록에서도 %s", error)
             await self._unfinished_lists.unfinished(error)

@@ -806,7 +806,7 @@ async def test_the_submitted_date_is_the_day_the_scheduler_asks_for(
     tmp_path: Path, zone: str, day: str
 ) -> None:
     """추적기가 적은 제출일과 스케줄러가 증권사에 물은 오늘이 같다."""
-    broker = MagicMock(is_paper=False)
+    broker = MagicMock(is_paper=False, history_proofs=None)
     broker.get_order_history = AsyncMock(return_value=[])
     db = Database(str(tmp_path / "day.db"))
     await db.connect()
