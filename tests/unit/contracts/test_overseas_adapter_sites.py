@@ -214,6 +214,8 @@ LABELS = {
     "broker_short_name",
     "purchasable_probe_symbol",
     "history_proofs",
+    "time_switch",
+    "splits_by_time",
 }
 
 
@@ -917,11 +919,13 @@ ORDERS_ONE_WAY = {
     "_listed_orders": {"_fills", "_open_orders"},
     "_note_rows": {"_listed_orders"},
     "_note": {"_note_rows"},
-    "_known_today": {"_note", "_known_order", "place_order"},
+    "_known_today": {"_note", "_known_order", "place_order", "_of_another_time"},
     "_known_order": {"cancel_order"},
     "_sorted_out": {"_matched"},
+    "_of_another_time": {"_matched", "_note"},
+    "same_minute": {"_note", "_of_another_time"},
     "_folded": {"_sorted_out"},
-    "_row_flaw": {"_folded", "_note_rows"},
+    "_row_flaw": {"_folded", "_note_rows", "_matched"},
     "_open_orders": {"get_order_status", "get_pending_orders"},
     "unfinished": {"_matched"},
     "finished": {"_matched"},

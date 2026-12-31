@@ -235,21 +235,26 @@ class KISResponse:
 
 @dataclass(frozen=True, slots=True, eq=False)
 class KISOrderOutput:
-    """신규 주문 응답의 ``output``에서 읽은 주문번호와 거래소 조직번호.
+    """신규 주문 응답의 ``output``에서 읽은 주문번호와 거래소 조직번호와 주문시각.
 
-    ``output``이 객체가 아니면 두 값 모두 ``None``이다. 값의 타입은 본문 그대로다.
+    ``output``이 객체가 아니면 모두 ``None``이다. 값의 타입은 본문 그대로다.
     """
 
     odno: Any
     orgno: Any
+    ord_tmd: Any
 
     @classmethod
     def from_body(cls, body: dict[str, Any]) -> KISOrderOutput:
-        """응답 본문의 ``output``에서 ``ODNO``·``KRX_FWDG_ORD_ORGNO``를 읽는다."""
+        """응답 본문의 ``output``에서 번호와 조직번호와 ``ORD_TMD``를 읽는다."""
         output = body.get("output")
         if not isinstance(output, dict):
-            return cls(odno=None, orgno=None)
-        return cls(odno=output.get("ODNO"), orgno=output.get("KRX_FWDG_ORD_ORGNO"))
+            return cls(odno=None, orgno=None, ord_tmd=None)
+        return cls(
+            odno=output.get("ODNO"),
+            orgno=output.get("KRX_FWDG_ORD_ORGNO"),
+            ord_tmd=output.get("ORD_TMD"),
+        )
 
     @property
     def order_id(self) -> str | None:
@@ -264,6 +269,11 @@ class KISOrderOutput:
         if isinstance(self.orgno, str) and self.orgno:
             return self.orgno
         return None
+
+    @property
+    def order_time(self) -> str:
+        """주문시각의 원문. 글이 아니면 빈 글이다."""
+        return self.ord_tmd if isinstance(self.ord_tmd, str) else ""
 
 
 @dataclass(frozen=True, slots=True, eq=False)
