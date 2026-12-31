@@ -13,7 +13,11 @@ from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any, TypeGuard
 
 from ante.account.errors import AccountDeletedException
-from ante.account.gate import account_status_block_reason, build_not_ready_notification
+from ante.account.gate import (
+    ACCOUNT_SUSPENDED_REASON,
+    account_status_block_reason,
+    build_not_ready_notification,
+)
 from ante.account.presets import account_market
 from ante.account.timezone import day_zone
 from ante.broker.order_types import account_order_types
@@ -53,6 +57,7 @@ from ante.rule.global_rules import (
     TotalExposureLimitRule,
     TradingHoursRule,
 )
+from ante.rule.refusals import Notice, Refusal, refusal_notice
 from ante.rule.strategy_rules import (
     PositionSizeRule,
     TradeFrequencyRule,
@@ -694,9 +699,9 @@ class RuleEngine:
 
     async def _query_treasury_data(
         self, bot_id: str, today: date
-    ) -> tuple[dict[str, float], str | None]:
+    ) -> tuple[dict[str, float], Refusal | None]:
         """Treasury 값과, 미주입·조회 예외면 ``treasury_unavailable``을 돌려준다."""
-        failure: str | None = None
+        failure: Refusal | None = None
         result = {
             "total_pnl": 0.0,
             "prev_day_total_asset": 0.0,
@@ -705,7 +710,7 @@ class RuleEngine:
             "bot_allocated_budget": 0.0,
         }
         if self._treasury is None:
-            return result, "treasury_unavailable"
+            return result, Refusal.TREASURY_UNAVAILABLE
 
         try:
             summary = self._treasury.get_summary()
@@ -713,7 +718,7 @@ class RuleEngine:
             result["total_asset"] = summary.get("total_evaluation", 0.0)
             result["total_exposure"] = summary.get("ante_eval_amount", 0.0)
         except Exception:
-            failure = "treasury_unavailable"
+            failure = Refusal.TREASURY_UNAVAILABLE
             logger.warning("Treasury summary 조회 실패: %s", self._account_id)
 
         if bot_id:
@@ -722,13 +727,13 @@ class RuleEngine:
                 if budget is not None:
                     result["bot_allocated_budget"] = budget.allocated
             except Exception:
-                failure = "treasury_unavailable"
+                failure = Refusal.TREASURY_UNAVAILABLE
                 logger.warning("Treasury 봇 예산 조회 실패: bot=%s", bot_id)
 
         try:
             snapshot = await self._treasury.get_prev_day_snapshot(today.isoformat())
         except Exception:
-            failure = "treasury_unavailable"
+            failure = Refusal.TREASURY_UNAVAILABLE
             logger.warning("Treasury 전일 스냅샷 조회 실패: %s", self._account_id)
         else:
             total_asset = None if snapshot is None else snapshot.get("total_asset")
@@ -1049,32 +1054,23 @@ class RuleEngine:
         kind = event.order_type
         if isinstance(kind, str) and kind in accepted:
             return False
-        await self._eventbus.publish(
-            _build_safe_rejected_event(
-                account_id=self._account_id,
-                event=event,
-                reason=_order_type_refusal_reason(kind, accepted),
-            )
-        )
-        await self._tell_refusal(
+        await self._refuse(
             event,
+            Refusal.ORDER_TYPE,
+            _order_type_refusal_reason(kind, accepted),
             lambda: _order_type_refusal_notification(self._account_id, event, accepted),
         )
         return True
 
     async def _refuse_price(self, event: OrderRequestEvent, reason: str) -> None:
-        """가격의 값이 틀린 주문의 거부를 낸다. 스톱지정가이면 사람에게도 알린다."""
-        await self._eventbus.publish(
-            _build_safe_rejected_event(
-                account_id=self._account_id,
-                event=event,
-                reason=reason,
-            )
-        )
+        """가격의 값이 틀린 주문의 거부를 낸다. 스톱지정가는 까닭이 따로다."""
         if event.order_type != "stop_limit":
+            await self._refuse(event, Refusal.PRICE, reason)
             return
-        await self._tell_refusal(
+        await self._refuse(
             event,
+            Refusal.STOP_LIMIT_PRICE,
+            reason,
             lambda: _stop_limit_price_notification(self._account_id, event, reason),
         )
 
@@ -1102,24 +1098,39 @@ class RuleEngine:
         reason = f"{FILLS_UNSETTLED_REASON}: {missing.detail}"
         assert self._order_tracker is not None
         undated = self._account_id in self._order_tracker.submissions.undated
+        await self._refuse(
+            event,
+            Refusal.FILLS_UNSETTLED,
+            reason,
+            lambda: missing_notice(event, missing, undated=undated),
+            (FILLS_UNSETTLED_REASON, event.bot_id),
+        )
+
+    async def _refuse(
+        self,
+        event: Any,
+        refusal: Refusal | None,
+        reason: str,
+        build: Callable[[], NotificationEvent] | None = None,
+        key: tuple[str, ...] = (),
+    ) -> None:
+        """새 주문의 거부를 낸 뒤 알린다. 까닭의 두 칸이 조용하면 ``build``가 없다."""
         await self._eventbus.publish(
             _build_safe_rejected_event(
                 account_id=self._account_id, event=event, reason=reason
             )
         )
-        await self._tell_refusal(
-            event,
-            lambda: missing_notice(event, missing, undated=undated),
-            (FILLS_UNSETTLED_REASON, event.bot_id),
-        )
+        if refusal is not None and build is not None:
+            await self._tell_refusal(event, refusal, build, key)
 
     async def _tell_refusal(
         self,
         event: OrderRequestEvent,
+        refusal: Refusal,
         build: Callable[[], NotificationEvent],
-        key: tuple[str, ...] = (),
+        key: tuple[str, ...],
     ) -> None:
-        """거부를 알린다. 같은 주문은 간격이 지나야 다시, 실패하면 다음 거부에서."""
+        """표의 칸대로 알린다. 간격은 주문마다이고, 실패하면 다음 거부에서 알린다."""
         key = key or tuple(
             _safe_str(part)
             for part in (
@@ -1131,9 +1142,13 @@ class RuleEngine:
             )
         )
         try:
-            with self._refusals_told.claim(key) as due:
-                if due:
-                    await self._eventbus.publish(build())
+            notice = refusal_notice(refusal, event.side)
+            if notice is Notice.EACH:
+                await self._eventbus.publish(build())
+            elif notice is Notice.PACED:
+                with self._refusals_told.claim(key) as due:
+                    if due:
+                        await self._eventbus.publish(build())
         except Exception:
             logger.exception(
                 "거부의 알림 실패 — 다음 거부에서 다시 알린다: account=%s bot=%s",
@@ -1151,12 +1166,8 @@ class RuleEngine:
             self._account_id,
             exc_info=exc,
         )
-        await self._eventbus.publish(
-            _build_safe_rejected_event(
-                account_id=self._account_id,
-                event=event,
-                reason="OrderRequest preflight error (see logs)",
-            )
+        await self._refuse(
+            event, Refusal.PREFLIGHT_ERROR, "OrderRequest preflight error (see logs)"
         )
 
     @_fails_closed(_refuse_failed_request)
@@ -1185,20 +1196,18 @@ class RuleEngine:
 
         status_reason = await self._account_status_block_reason()
         if status_reason is not None:
-            await self._eventbus.publish(
-                _build_safe_rejected_event(
-                    account_id=self._account_id,
-                    event=event,
-                    reason=status_reason,
-                )
-            )
-            await self._eventbus.publish(
-                build_not_ready_notification(
+            await self._refuse(
+                event,
+                Refusal.ACCOUNT_SUSPENDED
+                if status_reason == ACCOUNT_SUSPENDED_REASON
+                else Refusal.ACCOUNT_STATUS_UNAVAILABLE,
+                status_reason,
+                lambda: build_not_ready_notification(
                     account_id=self._account_id,
                     reason=status_reason,
                     side=getattr(event, "side", ""),
                     is_liquidation=is_liquidation,
-                )
+                ),
             )
             return
 
@@ -1222,39 +1231,33 @@ class RuleEngine:
                 trading_mode=meta[1],
             )
         if meta is None or meta_blocked:
-            await self._eventbus.publish(
-                _build_safe_rejected_event(
-                    account_id=self._account_id,
-                    event=event,
-                    reason=meta_reason,
-                )
-            )
-            await self._eventbus.publish(
-                build_not_ready_notification(
+            await self._refuse(
+                event,
+                Refusal.ACCOUNT_METADATA_UNAVAILABLE
+                if meta is None
+                else Refusal.ACCOUNT_NOT_READY,
+                meta_reason,
+                lambda: build_not_ready_notification(
                     account_id=self._account_id,
                     reason=meta_reason,
                     side=getattr(event, "side", ""),
                     is_liquidation=is_liquidation,
-                )
+                ),
             )
             return
 
         if self.rules_unavailable:
             rules_reason = f"{ACCOUNT_NOT_READY_REASON}: rules_unavailable"
-            await self._eventbus.publish(
-                _build_safe_rejected_event(
-                    account_id=self._account_id,
-                    event=event,
-                    reason=rules_reason,
-                )
-            )
-            await self._eventbus.publish(
-                build_not_ready_notification(
+            await self._refuse(
+                event,
+                Refusal.RULES_UNAVAILABLE,
+                rules_reason,
+                lambda: build_not_ready_notification(
                     account_id=self._account_id,
                     reason=rules_reason,
                     side=getattr(event, "side", ""),
                     is_liquidation=is_liquidation,
-                )
+                ),
             )
             return
 
@@ -1262,13 +1265,7 @@ class RuleEngine:
             reason = (
                 f"Invalid signal side: {_safe_repr(event.side)} (allowed: buy, sell)"
             )
-            await self._eventbus.publish(
-                _build_safe_rejected_event(
-                    account_id=self._account_id,
-                    event=event,
-                    reason=reason,
-                )
-            )
+            await self._refuse(event, Refusal.SIDE, reason)
             return
 
         broker_type, trading_mode, broker_config = meta
@@ -1288,13 +1285,7 @@ class RuleEngine:
                     f"Invalid {event.exchange} symbol: {_safe_repr(event.symbol)} "
                     f"({symbol_shape(event.exchange)})"
                 )
-            await self._eventbus.publish(
-                _build_safe_rejected_event(
-                    account_id=self._account_id,
-                    event=event,
-                    reason=reason,
-                )
-            )
+            await self._refuse(event, Refusal.SYMBOL, reason)
             return
 
         if event.order_type in ("limit", "stop_limit") and event.price is None:
@@ -1340,13 +1331,7 @@ class RuleEngine:
                 f"Invalid quantity: {_safe_repr(event.quantity)} "
                 f"(quantity must be a finite number)"
             )
-            await self._eventbus.publish(
-                _build_safe_rejected_event(
-                    account_id=self._account_id,
-                    event=event,
-                    reason=reason,
-                )
-            )
+            await self._refuse(event, Refusal.QUANTITY, reason)
             return
 
         if event.price is not None and not _is_finite_quantity(event.price):
@@ -1369,24 +1354,12 @@ class RuleEngine:
 
         if event.quantity < 0:
             reason = f"Negative quantity: {event.quantity} (quantity must be positive)"
-            await self._eventbus.publish(
-                _build_safe_rejected_event(
-                    account_id=self._account_id,
-                    event=event,
-                    reason=reason,
-                )
-            )
+            await self._refuse(event, Refusal.QUANTITY, reason)
             return
 
         if event.quantity == 0:
             reason = f"Zero quantity: {event.quantity} (quantity must be positive)"
-            await self._eventbus.publish(
-                _build_safe_rejected_event(
-                    account_id=self._account_id,
-                    event=event,
-                    reason=reason,
-                )
-            )
+            await self._refuse(event, Refusal.QUANTITY, reason)
             return
 
         if not quantity_fits(event.exchange, event.quantity):
@@ -1394,24 +1367,12 @@ class RuleEngine:
                 f"Fractional quantity: {event.quantity} "
                 f"({event.exchange} orders take whole shares)"
             )
-            await self._eventbus.publish(
-                _build_safe_rejected_event(
-                    account_id=self._account_id,
-                    event=event,
-                    reason=reason,
-                )
-            )
+            await self._refuse(event, Refusal.QUANTITY, reason)
             return
 
         guard_reason = await self._check_unrecovered_buy_guard(event)
         if guard_reason is not None:
-            await self._eventbus.publish(
-                _build_safe_rejected_event(
-                    account_id=self._account_id,
-                    event=event,
-                    reason=guard_reason,
-                )
-            )
+            await self._refuse(event, Refusal.UNRECOVERED_BUY, guard_reason)
             return
 
         before = self._doubts(event.side)
@@ -1440,12 +1401,12 @@ class RuleEngine:
         )
         if position is None:
             position = (0.0, 0.0, [])
-            input_failure = input_failure or "positions_unavailable"
+            input_failure = input_failure or Refusal.POSITIONS_UNAVAILABLE
         unrealized_pnl, current_position, holdings = position
         daily_pnl = await self._query_daily_realized_pnl(today, zone)
         if daily_pnl is None:
             daily_pnl = 0.0
-            input_failure = input_failure or "positions_unavailable"
+            input_failure = input_failure or Refusal.POSITIONS_UNAVAILABLE
         account_meta: dict[str, int] | None = None
         strategy_meta: dict[str, int] | None = None
         if event.side == "buy" and input_failure is None and quote_failure is None:
@@ -1455,7 +1416,7 @@ class RuleEngine:
                 count_failed,
             ) = await self._query_recent_order_counts(event.strategy_id)
             if count_failed:
-                input_failure = "positions_unavailable"
+                input_failure = Refusal.POSITIONS_UNAVAILABLE
         holding_failure: str | None = None
         if (
             event.side == "buy"
@@ -1472,38 +1433,30 @@ class RuleEngine:
             )
         if input_failure is not None and event.side == "buy":
             input_reason = f"{ACCOUNT_NOT_READY_REASON}: {input_failure}"
-            await self._eventbus.publish(
-                _build_safe_rejected_event(
-                    account_id=self._account_id,
-                    event=event,
-                    reason=input_reason,
-                )
-            )
-            await self._eventbus.publish(
-                build_not_ready_notification(
+            await self._refuse(
+                event,
+                input_failure,
+                input_reason,
+                lambda: build_not_ready_notification(
                     account_id=self._account_id,
                     reason=input_reason,
                     side=event.side,
                     is_liquidation=is_liquidation,
-                )
+                ),
             )
             return
         if quote_failure is not None:
-            await self._eventbus.publish(
-                _build_safe_rejected_event(
-                    account_id=self._account_id,
-                    event=event,
-                    reason=f"market_buy_quote_unavailable: {quote_failure}",
-                )
+            await self._refuse(
+                event,
+                Refusal.MARKET_QUOTE,
+                f"market_buy_quote_unavailable: {quote_failure}",
             )
             return
         if holding_failure is not None:
-            await self._eventbus.publish(
-                _build_safe_rejected_event(
-                    account_id=self._account_id,
-                    event=event,
-                    reason=f"{HOLDING_QUOTE_UNAVAILABLE_REASON}: {holding_failure}",
-                )
+            await self._refuse(
+                event,
+                Refusal.HOLDING_QUOTE,
+                f"{HOLDING_QUOTE_UNAVAILABLE_REASON}: {holding_failure}",
             )
             return
 
@@ -1576,14 +1529,9 @@ class RuleEngine:
                             )
                         )
         else:
-            await self._eventbus.publish(
-                _build_safe_rejected_event(
-                    account_id=self._account_id,
-                    event=event,
-                    reason=result.rejection_reason,
-                )
-            )
+            await self._refuse(event, result.refusal, result.rejection_reason)
             await self._execute_actions(result.actions, event)
+            return
 
     async def _execute_actions(self, actions: list[RuleAction], event: object) -> None:
         """룰 위반 조치 실행."""

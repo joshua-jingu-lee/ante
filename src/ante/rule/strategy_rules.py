@@ -7,6 +7,7 @@ from typing import Any, ClassVar
 from ante.broker.unfit_fills import FillScope
 from ante.rule.base import Rule, RuleAction, RuleContext, RuleEvaluation, RuleResult
 from ante.rule.global_rules import _is_finite_numeric
+from ante.rule.refusals import Refusal
 
 
 class PositionSizeRule(Rule):
@@ -63,6 +64,7 @@ class PositionSizeRule(Rule):
                 rule_id=self.rule_id,
                 rule_name=self.name,
                 result=RuleResult.REJECT,
+                refusal=Refusal.POSITION_SIZE,
                 action=RuleAction.NOTIFY,
                 message=(
                     f"Position size would exceed limit: "
@@ -121,6 +123,7 @@ class UnrealizedLossLimitRule(Rule):
                     rule_id=self.rule_id,
                     rule_name=self.name,
                     result=RuleResult.REJECT,
+                    refusal=Refusal.UNREALIZED_LOSS,
                     action=RuleAction.NOTIFY,
                     message=(
                         f"Unrealized loss {loss_pct:.1%} "
@@ -180,6 +183,7 @@ class TradeFrequencyRule(Rule):
                 rule_id=self.rule_id,
                 rule_name=self.name,
                 result=RuleResult.REJECT,
+                refusal=Refusal.TRADE_COUNT_UNAVAILABLE,
                 action=RuleAction.LOG,
                 message="Recent trade count unavailable",
             )
@@ -190,6 +194,7 @@ class TradeFrequencyRule(Rule):
                 rule_id=self.rule_id,
                 rule_name=self.name,
                 result=RuleResult.REJECT,
+                refusal=Refusal.TRADE_FREQUENCY,
                 action=RuleAction.LOG,
                 message=(
                     f"Trade frequency limit exceeded: {recent_trades} >= {max_trades}"
