@@ -286,6 +286,8 @@ class Ends:
             await desk.db.execute(f"DELETE FROM {name}")
         await self._tracker._warm_open_cache()
         self._tracker.submissions._sending.clear()
+        for kept in ("_telling", "_revived"):
+            vars(self._tracker.submissions).get(kept, set()).clear()
         await self._tracker.submissions.initialize()
         self._tracker.submissions.notices = NoticeInterval()
 

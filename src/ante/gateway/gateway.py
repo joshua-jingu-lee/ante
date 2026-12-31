@@ -388,14 +388,14 @@ class APIGateway:
     def _on_submit_told(self, event: object) -> None:
         """추적기와 자금이 그 이벤트를 처리한 뒤, 그것을 낸 호출을 장부에서 뺀다."""
         for submit in [s for s in self._submits if s.told is event]:
-            self._finish_sending(submit)
+            self._finish_sending(submit, told=True)
             self._submits.discard(submit)
 
-    def _finish_sending(self, submit: _Submit) -> None:
+    def _finish_sending(self, submit: _Submit, *, told: bool = False) -> None:
         """보내기를 마친 주문을 통보가 전략에 닿기 앞에 모름이나 끝으로 옮긴다."""
         if self._order_tracker is not None:
             self._order_tracker.submissions.finish(
-                submit.order_id, alive=submit.alive, number=submit.number
+                submit.order_id, alive=submit.alive, number=submit.number, told=told
             )
 
     def pending_submits(self, bot_id: str) -> list[str]:
@@ -695,6 +695,7 @@ class APIGateway:
             if submit.closing is not None:
                 await run_to_end(asyncio.wait({submit.closing}))
         finally:
+            self._finish_sending(submit, told=True)
             if submit.handed and not submit.recorded:
                 await self._tell_unrecorded(event)
 
@@ -1274,6 +1275,8 @@ class APIGateway:
             return
 
         record = await self._order_tracker.get(event.order_id)
+        if self._order_tracker.submissions.unseen(event.order_id):
+            record = None
         if record is None or record.account_id != account_id:
             logger.warning(
                 "주문 정정 거부(record 미발견/cross-account): %s (account=%s)",

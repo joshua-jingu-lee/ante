@@ -421,6 +421,7 @@ OTHER_COROUTINES = {
     "recancel": _LEFTOVER,
     "owed_of": _LEFTOVER,
     "_saved_mark": _LEFTOVER,
+    "may_revive": "추적의 되살리기의 물음 — 삭제와 정지의 표지를 읽기만 한다",
     "_tell_unconfirmed": _LEFTOVER,
     "_still_open": _SWEEP,
     "_cancel_outcome": _SWEEP,
