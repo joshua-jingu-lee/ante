@@ -724,6 +724,9 @@ LOOPS = {
     (("broker/circuit_breaker.py", "CircuitBreaker._tell"), "publish"): "알림",
     (("broker/unfit_fills.py", "UnfitFills.tell"), "_send"): "알림",
     (("broker/unanswered_orders.py", "UnansweredOrders._remind"), "_send"): "알림",
+    (("broker/unanswered_orders.py", "UnansweredOrders._tell_attached"), "_send"): (
+        "접수의 통보와 알림. 전략의 훅은 줄에 넣는다"
+    ),
     (("main.py", "_init_gateway"), "publish"): "알림",
     (("main.py", "_init_treasury_sync"), "publish"): "알림",
     (("main.py", "_notify_rules_unavailable"), "publish"): "알림",

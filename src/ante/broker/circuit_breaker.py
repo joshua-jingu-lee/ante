@@ -22,16 +22,19 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 _unrecorded: ContextVar[bool] = ContextVar("unrecorded_failures", default=False)
+_untouched: ContextVar[bool] = ContextVar("unrecorded_answers", default=False)
 
 
 @contextmanager
-def unrecorded(when: bool = True) -> Iterator[None]:
-    """``when`` 이면 이 안의 요청의 실패를 차단기에 적지 않는다. 보는 것은 그대로다."""
-    token = _unrecorded.set(when)
+def unrecorded(when: bool = True, *, answers: bool = False) -> Iterator[None]:
+    """``when`` 이면 이 안의 요청의 실패를 차단기에 적지 않는다. 보는 것은 그대로다.
+    ``answers`` 면 성공도 실패도 적지 않는다."""
+    token, other = _unrecorded.set(when or answers), _untouched.set(answers)
     try:
         yield
     finally:
         _unrecorded.reset(token)
+        _untouched.reset(other)
 
 
 class CircuitState(StrEnum):
@@ -125,8 +128,8 @@ class CircuitBreaker:
         self._order_failed_at = None
 
     def record_success(self) -> None:
-        """성공 기록 → HALF_OPEN이면 CLOSED로 복귀, OPEN이면 무시."""
-        if self._state == CircuitState.OPEN:
+        """성공 기록 → HALF_OPEN이면 CLOSED로 복귀. OPEN이거나 적지 않을 것이면 무시."""
+        if self._state == CircuitState.OPEN or _untouched.get():
             return
         if self._state == CircuitState.HALF_OPEN:
             self._transition(CircuitState.CLOSED, "API 호출 성공")

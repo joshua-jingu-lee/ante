@@ -57,7 +57,7 @@ async def test_only_the_reservation_of_an_unknown_buy_is_freed_later(
     tmp_path: Path,
 ) -> None:
     before = unpacked(json.loads(BEFORE.read_text(encoding="utf-8")))
-    now = await table(tmp_path, CELLS, unrevived=UNTRACKED)
+    now = await table(tmp_path, CELLS, unrevived=UNKNOWN)
     assert now.keys() == before.keys()
     changed, left, early, unreserved = set(), set(), set(), 0
     for cell, seen in now.items():

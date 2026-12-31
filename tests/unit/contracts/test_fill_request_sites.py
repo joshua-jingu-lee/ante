@@ -20,13 +20,13 @@ from tests.unit.contracts.test_order_type_definitions import (
 
 POLLER = "broker/fill_scheduler.py"
 OWNER = "FillReconcileScheduler"
-ALWAYS = "실패를 적는다"
-EXCUSED = "unrecorded(excused)"
+ALWAYS = "실패를 적는다. 붙인 주문만 묻는 폴이면 부르는 자리가 적지 않게 싼다"
+EXCUSED = "unrecorded(excused, answers=extra)"
 
 REQUESTS: dict[tuple[str, str], str] = {
     ("_poll", "self._ask"): EXCUSED,
     ("_ask_held_day", "self._ask"): "uncounted(), unrecorded(self._excused(asked))",
-    ("_ask_unanswered_day", "self._ask"): "uncounted(), unrecorded()",
+    ("_ask_unanswered_day", "self._ask"): "uncounted(), unrecorded(answers=extra)",
     ("_ask", "self._broker.get_order_history"): "부르는 세 자리가 정한다",
     ("_apply_position_fallback", "self._broker.get_positions"): ALWAYS,
     ("_ask_numbers", "self._broker.ask_living_orders"): "어댑터가 적지 않는다(#3946)",
@@ -111,6 +111,7 @@ def test_the_failures_are_recorded_in_one_place() -> None:
     ]
     assert callers(sources, "unrecorded") == [
         (POLLER, f"{OWNER}._ask_unanswered_day"),
+        (POLLER, f"{OWNER}._poll"),
         (POLLER, f"{OWNER}._poll"),
         (POLLER, f"{OWNER}._ask_held_day"),
     ]

@@ -134,7 +134,9 @@ async def _written(at: World, bot_id: str, *, sent: bool) -> None:
         )
     )
     if sent:
-        await tracker.submissions.close(at.order_id, alive=True, number=None)
+        store = tracker.submissions
+        await store.close(at.order_id, alive=True, number=None)
+        store.finish(at.order_id, alive=True, number=None, told=True)
 
 
 def _row(at: World, number: str, filled: float, **over: Any) -> Raw:
@@ -316,12 +318,13 @@ def _made(at: World, rule: str) -> list[Any]:
 
 
 async def table(folder: Path, cells: list[str]) -> dict[str, Any]:
-    """그 칸들의 표. 칸마다 시계를 처음부터 센다."""
+    """그 칸들의 표. 칸마다 시계를 처음부터 센다. 내역의 주문은 붙이지 않는다."""
     found: dict[str, Any] = {}
     for i, cell in enumerate(cells):
         manual = Hands(folder / "clock").clock
         with clock.use_clock(manual):
             async with opened(folder / f"{i}.db", manual) as at:
+                at.keep_unrevived()
                 found[cell] = await (acted if cell in ACTS else walked)(at, cell)
     return found
 

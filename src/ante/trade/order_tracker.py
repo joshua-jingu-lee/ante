@@ -556,26 +556,25 @@ class OrderTracker:
         exchange: str | None = None,
         stop_price: float | None = None,
         revived: Submission | None = None,
-    ) -> None:
+    ) -> bool:
         """``OrderSubmittedEvent`` 로 추적 주문 seed.
 
         order_id PK 재제출(중복 이벤트)은 무시한다. 열린 주문이면 쓰기 잠금도 기다리지
         않는다 — 끊긴 제출의 기록을 마치는 길이 정지의 취소를 늦추지 않게 한다.
         같은 ``(account_id, broker_order_id, submitted_date)`` UNIQUE 충돌도
-        저장하지 않고, 다른 주문이면 오류 로그를 남긴다. 제출 기록은 같은 트랜잭션에서
+        저장하지 않고, 다른 주문이면 오류 로그와 거짓이다. 제출 기록은 같은 트랜잭션에서
         지우거나 번호를 채워 남긴다. ``revived`` 는 ``revive`` 만 준다.
 
         **외부 ``Database.transaction()`` 안에서 호출 금지(자체 commit 소유)**.
         """
         validated = require_account_id(account_id, context="order_tracker.open")
-        if (validated, bot_id, order_id) in self._open_cache:
-            return
+        opened = (validated, bot_id, order_id) in self._open_cache
+        if opened or self.submissions.unseen(order_id):
+            return True
 
         async def write() -> tuple[int | None, bool]:
-            if revived is not None:
-                if not await self._revivable(revived):
-                    return None, False
-                await self.submissions.save(revived)
+            if revived and not await self._readied(revived, broker_order_id):
+                return None, False
             inserted = await self._db.execute_fetch_one(
                 """INSERT INTO order_tracker
                        (order_id, account_id, bot_id, strategy_id, broker_order_id,
@@ -604,14 +603,17 @@ class OrderTracker:
                 ),
             )
             known = inserted is not None or await self._read(order_id) is not None
-            kept = None if known and revived is None else broker_order_id
-            await self.submissions.settle(order_id, kept)
+            if known or revived is None:
+                kept = None if known and revived is None else broker_order_id
+                await self.submissions.settle(order_id, kept)
             return None if inserted is None else int(inserted["row"]), known
 
         def mirror(written: tuple[int | None, bool]) -> None:
             row, known = written
             if known:
-                self.submissions.tracked(order_id, revived=revived is not None)
+                self.submissions.tracked(
+                    order_id, revived=broker_order_id if revived else ""
+                )
             if row is None:
                 return
             self._last = max(self._last, (row, order_id))
@@ -656,10 +658,11 @@ class OrderTracker:
             validated,
             row is not None,
         )
+        return known
 
-    async def _revivable(self, order: Submission) -> bool:
+    async def _revivable(self, order: Submission, number: str | None) -> bool:
         """끝나지 않았고, 번호를 다른 주문이 쓰지 않고, 그 봇의 주문을 적어도 되는가."""
-        number, day = order.broker_order_id, order.submitted_date
+        day = order.submitted_date
         return (
             number is not None
             and await self.submissions.revivable(order)
@@ -667,14 +670,24 @@ class OrderTracker:
             and await self._may_revive(order.bot_id, order.order_id)
         )
 
-    async def revive(self, order: Submission) -> None:
-        """번호를 받고도 추적하지 못한 주문을 조회 없이 추적에 적는다."""
-        if not await self._revivable(order):
-            return
-        sent = asdict(order)
+    async def _readied(self, order: Submission, number: str) -> bool:
+        """트랜잭션 안에서 다시 보고, 되살릴 주문이면 그 기록의 행이 있게 한다."""
+        may = await self._revivable(order, number)
+        if may:
+            await self.submissions.save(order)
+        return may
+
+    async def revive(self, order: Submission, found: str | None = None) -> bool:
+        """받은 번호나 내역에서 찾은 번호로 추적에 적는다. 적지 않았으면 거짓이다."""
+        number = found or order.broker_order_id
+        if not await self._revivable(order, number):
+            return False
+        sent = {**asdict(order), "broker_order_id": number}
         del sent["absent_at"]
         quantity, price = sent.pop("quantity"), sent.pop("price")
-        await self.open(**sent, ordered_qty=quantity, order_price=price, revived=order)
+        return await self.open(
+            **sent, ordered_qty=quantity, order_price=price, revived=order
+        )
 
     async def open_submitted(self, event: OrderSubmittedEvent) -> None:
         """제출 이벤트로 추적 주문을 seed 한다 — 주문번호가 빠졌으면 건너뛴다."""
@@ -1519,6 +1532,15 @@ class OrderTracker:
             (account_id, day),
         )
         return {order_number_key(row["broker_order_id"]): row["of"] for row in rows}
+
+    async def sent_on(self, account_id: str, day: str) -> list[OrderTrackerRecord]:
+        """그 날에 내거나 정정한 추적된 주문. 상태를 가리지 않는다."""
+        return await self._records(
+            """WHERE account_id = ?1 AND (submitted_date = ?2 OR order_id IN (
+                      SELECT m.order_id FROM order_broker_numbers m
+                       WHERE m.number_date = ?2))""",
+            (account_id, day),
+        )
 
     async def lookup_order_id(
         self, account_id: str, broker_order_id: str, submitted_date: str

@@ -108,7 +108,8 @@ async def test_an_unknown_submit_the_broker_took_fills_with_its_reservation(
 ) -> None:
     """「접수 여부 미상 — 그대로 묶인다」(treasury/04).
 
-    증권사가 주문을 받고 답만 잃는다. 추적되는 다른 지정가가 폴러를 조회하게 한다.
+    증권사가 주문을 받고 답만 잃는다. 추적되는 다른 지정가가 폴러를 조회하게 하고,
+    그 답이 주문을 붙여 체결을 그 예약으로 정산한다.
     """
     exchange = desk.exchange
 
@@ -130,7 +131,8 @@ async def test_an_unknown_submit_the_broker_took_fills_with_its_reservation(
 
     assert exchange.queries == asked + 1
     assert exchange.orders[taken].row["tot_ccld_qty"] == f"{LOT:g}"
-    assert desk.reserved() == {tracked: COST, unknown: COST}
+    assert await desk.status(unknown) == "filled"
+    assert desk.reserved() == {tracked: COST}
 
 
 # ── 취소 ──
