@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """미국 통장의 실제 계좌의 점검의 읽는 명령 (#4031). 유지관리자만 실행한다.
 
-``steps`` 는 절차와 메뉴를, ``watch`` 는 제품의 조회의 가린 기록을 낸다. 주문과 정정과
-취소는 보내기 전에 끝낸다. 규칙의 정본은
+``steps`` 는 절차와 메뉴를, ``watch`` 는 제품의 조회의 가린 기록을, ``judge`` 는 요지의
+초안과 판정의 표를 낸다. 주문과 정정과 취소는 보내기 전에 끝낸다. 규칙의 정본은
 ``docs/specs/broker-adapter/09-kis-overseas-adapter.md`` 「실제 계좌의 점검」이다.
 """
 
@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import kis_overseas_drafts as drafts
 import kis_overseas_proofs as proofs
 import probe_kis_overseas as probe
 
@@ -53,30 +54,30 @@ WHEN = (
     "체결되는 1주는 NYSE의 종목으로 권한다. 실전의 NASD의 범위가 함께 답이 나온다.",
     "주문은 증권사의 앱에서 낸다. watch는 주문의 앞에 켜 두고, 자정의 앞뒤와 체결의 "
     "앞뒤에 걸치게 한다. 앞의 읽기에 없던 행만 새 주문으로 본다.",
+    "judge는 요지의 초안을 결과의 자리의 proofs에 둔다. 사람이 채우는 칸을 고친 뒤 "
+    "다시 부른다. 있는 파일은 덮지 않는다. 지우면 다시 만든다.",
+    "한국 07:00 뒤의 읽기가 있어야 그 날의 모든 행으로 적는다. 저장소로는 경계를 "
+    "채우는 데 쓴 날의 요지만 옮긴다.",
 )
 
 
 def steps() -> dict[str, Any]:
-    """절차와 메뉴. 메뉴는 판정의 파일의 값에서 읽는다."""
-    needed = {proofs.LIVE: proofs.LIVE_PROOFS} | {
-        name: proofs.LIVE_PROOFS | proofs_of
-        for name, (proofs_of, _) in proofs.FEATURES.items()
-    }
-    menu = [
-        {
-            "opens": name,
-            "proofs": sorted(p.name for p in listed),
-            "items": [*proofs.LIVE_ITEMS],
-        }
-        for name, listed in needed.items()
-    ]
-    return {"when": [*WHEN], "menu": menu}
+    """절차, 항목마다 채우는 쪽, 메뉴. 메뉴는 판정의 파일의 값에서 읽는다."""
+    menu, needed = [], {name: more for name, (more, _) in proofs.FEATURES.items()}
+    for name, more in {proofs.LIVE: set(), **needed}.items():
+        listed = sorted(p.name for p in proofs.LIVE_PROOFS | more)
+        menu.append({"opens": name, "proofs": listed, "items": [*proofs.LIVE_ITEMS]})
+    return {"when": [*WHEN], "items": drafts.who(), "menu": menu}
 
 
 def steps_text() -> str:
     """``steps`` 의 글."""
     told = steps()
     lines = ["절차", *(f"- {line}" for line in told["when"])]
+    lines += ["", "항목마다 채우는 쪽과 사람이 채우는 칸"]
+    for item, how in told["items"].items():
+        cells = (f" {k}({', '.join(v)})" for k, v in how["cells"].items())
+        lines.append(f"- {item}: {how['by']}{''.join(cells)}")
     lines += ["", "메뉴 (여는 것: 근거와 전제가 모두 서야 한다)"]
     lines += [
         f"- {m['opens']}: {', '.join(m['proofs'] + m['items'])}" for m in told["menu"]
@@ -114,7 +115,7 @@ class Reader(product_code.KISOverseasAdapter):
         super().__init__(config)
         if self.is_paper:
             raise probe.ProbeError("모의투자는 점검하지 않습니다.", 2)
-        self._redactor, self._keep = redactor, keep
+        self._redactor, self._keep, self.said_no = redactor, keep, False
 
     @property
     def _session(self) -> Any:
@@ -136,15 +137,9 @@ class Reader(product_code.KISOverseasAdapter):
         query = READS.get(url)
         if method != "GET" or query is None or headers.get("tr_id") != query.live_tr_id:
             raise probe.ProbeError("조회의 표에 없는 요청이라 보내지 않았습니다.")
-        _ASKED.set(
-            {
-                "name": query.name,
-                "method": method,
-                "path": query.path,
-                "tr_id": query.live_tr_id,
-                "params": self._redactor.params(params),
-            }
-        )
+        asked = {"name": query.name, "method": method, "path": query.path}
+        shown = self._redactor.params(params)
+        _ASKED.set({**asked, "tr_id": query.live_tr_id, "params": shown})
         return await super()._send_http(
             method, url, headers, params, json_data, timeout
         )
@@ -152,6 +147,7 @@ class Reader(product_code.KISOverseasAdapter):
     async def _handle_response(self, response: Any) -> Row:
         asked, raw = _ASKED.get(), await response.read()
         payload = probe.parse_object(raw)
+        self.said_no |= refused(response.status, payload)
         listed = next(q for q in probe.QUERIES if q.name == asked["name"])
         body: Row = {"body_omitted": probe.BODY_OMITTED, "body_bytes": len(raw)}
         if payload is not None:
@@ -163,21 +159,19 @@ class Reader(product_code.KISOverseasAdapter):
         return await super()._handle_response(response)
 
 
-def refused(error: Exception) -> bool:
-    """증권사가 답한 거부인가. 연결, 시간 초과, 코드 없는 5xx, 차단기는 아니다."""
-    code = getattr(error, "error_code", "")
-    return bool(code and code not in probe.ANTE_TRANSIENT_CODES) or (
-        400 <= getattr(error, "status_code", 0) < 500
-    )
+def refused(status: int, payload: Row | None) -> bool:
+    """연달은 실패로 셀 답인가. 성공, 잠깐의 오류의 코드, 코드 없는 5xx는 아니다.
 
-
-async def look(
-    reader: Reader, days: int, keep: Callable[[Row], None]
-) -> tuple[bool, bool]:
-    """한 번의 읽기. (하나라도 됐는가, 증권사가 거부한 것이 있는가).
-
-    내역은 한국의 오늘까지와 현지의 오늘까지다.
+    답이 없는 것(연결, 시간 초과, 차단기)은 여기에 오지 않아 세지 않는다.
     """
+    ok = status == 200 and (payload or {}).get("rt_cd") == "0"
+    code = probe.response_code(payload)
+    answered = bool(code) or status < 500
+    return answered and not ok and code not in probe.ANTE_TRANSIENT_CODES
+
+
+async def look(reader: Reader, days: int, keep: Callable[[Row], None]) -> bool:
+    """한 번의 읽기. 내역은 한국의 오늘까지와 현지의 오늘까지다. 하나라도 되면 참."""
     now = clock.now(UTC)
     local, korean = now.astimezone(NEW_YORK), now.astimezone(KOREA)
     start = f"{local - timedelta(days=days):%Y%m%d}"
@@ -190,7 +184,7 @@ async def look(
         ("open-orders", reader.get_pending_orders),
         ("balance", reader.get_account_balance),
     ]
-    worked = said_no = False
+    worked = reader.said_no = False
     for name, ask in asks:
         error = ""
         try:
@@ -198,10 +192,10 @@ async def look(
         except probe.ProbeError:
             raise
         except Exception as exc:
-            error, said_no = type(exc).__name__, said_no or refused(exc)
+            error = type(exc).__name__
         worked = worked or not error
         keep({"name": name, "error": error, **probe._received_at(clock.now(UTC))})
-    return worked, said_no
+    return worked
 
 
 async def watch(
@@ -232,8 +226,7 @@ async def watch(
         "app_secret": keys.app_secret,
         "account_no": keys.cano + keys.product,
         "is_paper": False,
-        "buy_commission_rate": 0.0,
-        "sell_commission_rate": 0.0,
+        **dict.fromkeys(("buy_commission_rate", "sell_commission_rate"), 0.0),
         "day_zone": NEW_YORK,
     }
     reader = Reader(config, redactor, keep)
@@ -249,8 +242,8 @@ async def watch(
         for count in range(args.minutes * 60 // args.interval + 1):
             while (left := tick + count * args.interval - probe._monotonic()) > 0:
                 await probe._sleep(left)
-            worked, said_no = await look(reader, args.days, keep)
-            failed = 0 if worked else failed + said_no
+            worked = await look(reader, args.days, keep)
+            failed = 0 if worked else failed + reader.said_no
             say(f"읽기 {count + 1}: {'받음' if worked else '실패'}")
             if failed >= probe.MAX_REPEATED_ERROR_ROUNDS:
                 raise probe.ProbeError("모든 조회가 연달아 실패해 멈춥니다.")
@@ -268,6 +261,10 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("steps", help="절차와 메뉴", allow_abbrev=False).add_argument(
         "--json", action="store_true"
     )
+    judging = commands.add_parser(
+        "judge", help="요지의 초안과 판정의 표", allow_abbrev=False
+    )
+    judging.add_argument("place", type=Path, help="watch의 결과의 자리")
     reading = commands.add_parser(
         "watch", help="조회를 되풀이해 가린 기록을 남긴다", allow_abbrev=False
     )
@@ -290,6 +287,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "steps":
             say(json.dumps(steps(), ensure_ascii=False) if args.json else steps_text())
+        elif args.command == "judge":
+            drafts.judge(args.place, say)
         elif not args.confirmed:
             raise probe.ProbeError(
                 f"{probe.CONFIRM_FLAG} 없이는 토큰도 받지 않습니다.", 2

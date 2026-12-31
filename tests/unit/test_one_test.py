@@ -33,3 +33,17 @@ def test_every_cell_runs_and_every_failure_is_told(tmp_path: Path) -> None:
     assert "[p]" not in said and "['a'] " in said and "['b'] " in said
     with pytest.raises(AssertionError, match="칸이 없다"):
         in_one_test("name", [])
+
+
+def test_a_skipped_cell_is_a_failure_and_the_rest_still_run() -> None:
+    ran = []
+
+    @in_one_test("number", [1, 2, 3])
+    def check(number: int) -> None:
+        ran.append(number)
+        if number == 2:
+            pytest.skip("둘째")
+
+    with pytest.raises(AssertionError, match=r"\[2\] Skipped: 둘째"):
+        check()
+    assert ran == [1, 2, 3]

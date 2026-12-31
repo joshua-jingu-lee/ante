@@ -438,6 +438,7 @@ scripts/
 ├── import_baseline.json
 ├── inspect_kis_overseas.py           # 해외 통장의 점검의 절차와 읽는 명령
 ├── install-service.sh                # OS 감지 후 systemd/launchd 서비스 설치
+├── kis_overseas_drafts.py            # 해외 통장의 점검의 읽기에서 요지의 초안을 끌어낸다
 ├── kis_overseas_proofs.py            # 해외 통장의 점검의 판정과 기록의 꼴과 잠금
 ├── kis_response_reads_baseline.json
 ├── lint_baseline.json

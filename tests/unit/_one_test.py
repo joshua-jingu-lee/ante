@@ -14,6 +14,9 @@ from typing import Any
 
 import pytest
 
+CAUGHT = (Exception, pytest.fail.Exception, pytest.skip.Exception)
+"건너뛴 칸도 실패로 센다. 그러지 않으면 남은 칸을 돌지 않고 전체를 건너뛴다."
+
 
 def in_one_test(
     names: str | tuple[str, ...], values: Iterable[Any], ids: Any = None
@@ -36,7 +39,7 @@ def in_one_test(
                     given["tmp_path"].mkdir()
                 try:
                     check(**given)
-                except (Exception, pytest.fail.Exception) as error:
+                except CAUGHT as error:
                     failed[name] = f"{type(error).__name__}: {error}"[:2000]
             if failed:
                 told = "\n".join(f"[{name}] {why}" for name, why in failed.items())
