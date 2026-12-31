@@ -2,7 +2,7 @@
 
 - ``src/ante/rule`` 의 구독은 모두 분류표에 있고, 주문을 판정하는 처리기는 그 장치를
   쓴다.
-- 정정의 거부는 한 곳에서만 만든다.
+- 정정의 거부는 한 곳에서만 만든다. 정정과 새 주문의 거부를 낸 갈래는 바로 돌아간다.
 - 판정의 길의 파일에서 예외를 받는 자리는 종류와 무관하게 까닭과 함께 적은 목록과
   같다.
 - 장치가 기대는 사실과 차례가 지켜진다.
@@ -349,15 +349,53 @@ def named_results(sources: _Sources) -> Counter[tuple[str, str]]:
     )
 
 
+REFUSERS = {
+    "_on_order_modify": {"_reject_modify"},
+    "_on_order_request": {
+        "_refuse",
+        "_refuse_price",
+        "_refuse_missing_fill",
+        "_refuses_order_type",
+    },
+}
+"""판정의 처리기마다 거부를 내는 메서드. ``_refuses_order_type`` 은 조건이 부른다."""
+
+AFTER = {"build_not_ready_notification", "_execute_actions"}
+"""거부를 낸 뒤 돌아가기 앞에 둘 수 있는 문장이 부르는 이름."""
+
+
+def _named_in(node: ast.AST) -> set[str]:
+    return {_name(call.func) for call in ast.walk(node) if isinstance(call, ast.Call)}
+
+
 def unreturned(sources: _Sources) -> list[int]:
-    """정정의 판정에서 거부를 낸 뒤 돌아가지 않는 갈래."""
-    return [
-        node.lineno
-        for node in ast.walk(_function(sources, _ENGINE, "_on_order_modify"))
-        if isinstance(node, ast.If)
-        and any("_reject_modify" in ast.unparse(s) for s in node.body)
-        and not isinstance(node.body[-1], ast.Return)
-    ]
+    """판정에서 거부를 낸 뒤 바로 돌아가지 않는 갈래. 거부가 갈래의 밖이어도 센다."""
+    found = []
+    for handler, refusers in REFUSERS.items():
+        function = _function(sources, _ENGINE, handler)
+        blocks = [function.body]
+        for node in ast.walk(function):
+            if isinstance(node, ast.If):
+                blocks += [node.body, node.orelse]
+                if _named_in(node.test) & refusers:
+                    [*_, last] = node.body
+                    found += [] if isinstance(last, ast.Return) else [node.lineno]
+            elif isinstance(node, ast.For | ast.While | ast.With | ast.AsyncWith):
+                blocks.append(node.body)
+        for block in blocks:
+            for place, statement in enumerate(block):
+                if isinstance(statement, ast.Expr) and _named_in(statement) & refusers:
+                    rest = block[place + 1 :]
+                    if not _goes_back(rest):
+                        found.append(statement.lineno)
+    return found
+
+
+def _goes_back(rest: list[ast.stmt]) -> bool:
+    """거부의 뒤의 문장이 돌아감이거나, 알림과 조치 하나 뒤의 돌아감이다."""
+    if len(rest) == 2 and _named_in(rest[0]) & AFTER:
+        rest = rest[1:]
+    return len(rest) == 1 and isinstance(rest[0], ast.Return)
 
 
 def copiers(sources: _Sources) -> set[str]:
@@ -531,7 +569,7 @@ def test_the_approval_is_given_in_one_place() -> None:
     assert approvers(_sources()) == APPROVERS
 
 
-def test_a_refused_modify_goes_no_further() -> None:
+def test_a_refused_modify_or_order_goes_no_further() -> None:
     assert unreturned(_sources()) == []
 
 
@@ -721,6 +759,42 @@ def test_a_refusal_without_a_return_is_found() -> None:
     line = "            await self._reject_modify(event, result.rejection_reason)\n"
     changed = _changed(_ENGINE, f"{line}            return\n", line)
     assert len(unreturned(changed)) == 1
+
+
+_BARE = {
+    "gate": ("            return\n\n        meta = await", "\n        meta = await"),
+    "side": (
+        "            await self._refuse(event, Refusal.SIDE, reason)\n"
+        "            return\n",
+        "            await self._refuse(event, Refusal.SIDE, reason)\n",
+    ),
+    "price": (
+        "            return\n\n        if event.price is not None and event.price < 0:",
+        "\n        if event.price is not None and event.price < 0:",
+    ),
+    "type": (
+        "        if await self._refuses_order_type(event, accepted):\n"
+        "            return\n",
+        "        if await self._refuses_order_type(event, accepted):\n"
+        "            pass\n",
+    ),
+    "rules": (
+        "            await self._execute_actions(result.actions, event)\n"
+        "            return\n",
+        "            await self._execute_actions(result.actions, event)\n",
+    ),
+    "outside": (
+        "        before = self._doubts(event.side)\n",
+        '        await self._refuse(event, None, "")\n'
+        "        before = self._doubts(event.side)\n",
+    ),
+}
+"""거부 뒤의 돌아감을 뺀 사본들. ``outside`` 는 갈래의 밖에서 거부한다."""
+
+
+@pytest.mark.parametrize("name", _BARE)
+def test_a_refused_order_without_a_return_is_found(name: str) -> None:
+    assert len(unreturned(_changed(_ENGINE, *_BARE[name]))) == 1
 
 
 def test_a_result_compared_directly_is_found() -> None:

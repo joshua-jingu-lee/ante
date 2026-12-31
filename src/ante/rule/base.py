@@ -8,6 +8,7 @@ from enum import StrEnum
 from typing import Any, ClassVar, assert_never
 
 from ante.broker.unfit_fills import FillScope
+from ante.rule.refusals import Refusal
 
 
 class RuleResult(StrEnum):
@@ -49,6 +50,8 @@ class RuleEvaluation:
     action: RuleAction
     message: str
     metadata: dict[str, Any] = field(default_factory=dict)
+    refusal: Refusal | None = None
+    """거부한 까닭. 내장 룰은 거부할 때 채우고, 그 밖의 결과에는 ``None``이다."""
 
 
 @dataclass
@@ -146,6 +149,11 @@ class EvaluationResult:
     evaluations: list[RuleEvaluation] = field(default_factory=list)
     rejection_reason: str = ""
     actions: list[RuleAction] = field(default_factory=list)
+
+    @property
+    def refusal(self) -> Refusal | None:
+        """거부한 룰이 적은 까닭. 평가는 거부에서 끝나므로 마지막 평가의 것이다."""
+        return self.evaluations[-1].refusal if self.evaluations else None
 
 
 COMMON_CONFIG_KEYS: frozenset[str] = frozenset(

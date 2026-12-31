@@ -9,6 +9,7 @@ from ante.broker.unfit_fills import FillScope
 from ante.core import clock
 from ante.rule.base import Rule, RuleAction, RuleContext, RuleEvaluation, RuleResult
 from ante.rule.exceptions import RuleConfigError
+from ante.rule.refusals import Refusal
 
 if TYPE_CHECKING:
     from datetime import time
@@ -80,6 +81,7 @@ class DailyLossLimitRule(Rule):
                     rule_id=self.rule_id,
                     rule_name=self.name,
                     result=RuleResult.REJECT,
+                    refusal=Refusal.DAILY_LOSS,
                     action=RuleAction.NOTIFY,
                     message=(
                         f"Daily loss limit exceeded: "
@@ -145,6 +147,7 @@ class TotalExposureLimitRule(Rule):
                 rule_id=self.rule_id,
                 rule_name=self.name,
                 result=RuleResult.REJECT,
+                refusal=Refusal.EXPOSURE_UNAVAILABLE,
                 action=RuleAction.LOG,
                 message=(
                     f"Total exposure cannot be judged: {context.exposure_unavailable}. "
@@ -170,6 +173,7 @@ class TotalExposureLimitRule(Rule):
                     rule_id=self.rule_id,
                     rule_name=self.name,
                     result=RuleResult.REJECT,
+                    refusal=Refusal.TOTAL_EXPOSURE,
                     action=RuleAction.NOTIFY,
                     message=(
                         f"Total exposure would exceed limit: "
@@ -291,6 +295,7 @@ class TradingHoursRule(Rule):
                     rule_id=self.rule_id,
                     rule_name=self.name,
                     result=RuleResult.REJECT,
+                    refusal=Refusal.TRADING_HOURS_TIMEZONE,
                     action=RuleAction.LOG,
                     message=(
                         f"Trading rejected for bot {context.bot_id!r} "
@@ -322,6 +327,7 @@ class TradingHoursRule(Rule):
                 rule_id=self.rule_id,
                 rule_name=self.name,
                 result=RuleResult.REJECT,
+                refusal=Refusal.TRADING_HOURS_CLOSED,
                 action=RuleAction.LOG,
                 message=(
                     f"Trading not allowed at {current_time.isoformat()} "

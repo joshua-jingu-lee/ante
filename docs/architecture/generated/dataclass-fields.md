@@ -174,6 +174,7 @@
 | `action` | `RuleAction` | — |  |
 | `message` | `str` | — |  |
 | `metadata` | `dict[str, Any]` | `dict()` |  |
+| `refusal` | `Refusal \| None` | `None` | 거부한 까닭. 내장 룰은 거부할 때 채우고, 그 밖의 결과에는 ``None``이다. |
 
 ## RuleContext
 
