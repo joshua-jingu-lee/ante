@@ -21,7 +21,7 @@ import random
 import re
 import sys
 from collections.abc import Iterable, Iterator
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -35,6 +35,7 @@ from ante.broker.kis import GATEWAY_MSG_CODE_PREFIXES
 from ante.broker.registry import BROKER_REGISTRY
 from ante.core import clock
 from ante.gateway.cancel_confirm import NEEDED
+from tests.unit._one_test import in_one_test
 from tests.unit.contracts.test_broker_departures import _changed, _sources, _walk
 from tests.unit.kis_overseas_replies import ROOT as REPLIES
 
@@ -72,6 +73,7 @@ NUMBER = {
     "path": ("앱 도구", ""),
     "session": ("프리장 정규장의_자정_앞 정규장의_자정_뒤 애프터장", ""),
     "than_previous": ("처음 크다", "같다 작다"),
+    "branch_to_previous": ("처음 같다", "다르다"),
 }
 LATE = ("직후 1분_뒤 5분_뒤 더_늦게", "")
 TABLE: dict[str, tuple[dict[str, tuple[str, str]], dict[str, tuple[str, str]]]] = {
@@ -137,6 +139,8 @@ TABLE: dict[str, tuple[dict[str, tuple[str, str]], dict[str, tuple[str, str]]]] 
     "B4": ({"next_day": ("없다", "있다")}, {}),
     "B5": ({"number": ("그대로다 새_번호다", ""), "seen": ("한_행 여러_행", "")}, {}),
     "B6": ({"amended_quantity": ("전체_수량 남은_수량", "")}, {}),
+    "B7": ({"dollars_to_app": ("같다 다르다", "")}, {}),
+    "B8": ({"nyse_shown": ("보인다 안_보인다", "")}, {}),
 }
 "항목마다의 (칸, 행의 칸). 칸은 (서는 값, 서지 않는 값)이고 밑줄은 빈칸이다."
 HEAD = {"source": ("실제", "만든_자료"), "month": ("2031-01 2031-12", "")}
@@ -146,6 +150,7 @@ SHORT = {("source", "만든 자료"), ("all_rows", "일부"), ("amended", "끝�
     ("why", "다른 까닭"),
     ("read", "직후"),
     ("read", "1분 뒤"),
+    ("branch_to_previous", "다르다"),
 }
 "서지 않으나 반례도 아닌 값."
 JUDGED = ("A1", "A2", "A3", "A4", "A5", "A6", "B1", "B2", "B3", "B4")
@@ -172,8 +177,12 @@ def _values(texts: str) -> list[str]:
 
 
 def _day(item: str, *rows: tuple[str, str, str]) -> dict[str, Any]:
-    keys = ("path", "session", "than_previous")
-    made = [dict(zip(keys, row, strict=True)) for row in rows]
+    """채번지점은 「처음」인 행 말고는 모두 앞의 행과 같다."""
+    keys = ("path", "session", "than_previous", "branch_to_previous")
+    made = [
+        dict(zip(keys, (*row, "처음" if row[2] == "처음" else "같다"), strict=True))
+        for row in rows
+    ]
     return {
         "item": item,
         "source": "실제",
@@ -190,6 +199,7 @@ WHOLE = (
     ("도구", AFTER, "크다"),
     ("앱", LATE_HOURS, "크다"),
 )
+APP_ONLY = tuple(("앱", session, than) for _, session, than in WHOLE)
 BLANK = (("앱", BEFORE, "처음"), ("도구", AFTER, "크다"), ("앱", LATE_HOURS, "크다"))
 "프리장과 정규장의 경계가 빈 날."
 
@@ -223,7 +233,9 @@ def _with(
     record: dict[str, Any], spot: tuple[int | None, str], value: Any
 ) -> dict[str, Any]:
     """그 칸만 바꾼 기록. ``None`` 이면 칸을 뺀다."""
-    changed = json.loads(json.dumps(record))
+    changed = {**record}
+    if "rows" in record:
+        changed["rows"] = [{**row} for row in record["rows"]]
     at, key = spot
     part = changed if at is None else changed["rows"][at]
     part.pop(key, None)
@@ -277,7 +289,52 @@ def _expected(states: dict[str, str]) -> set[HistoryProof]:
     return set(ALL) - lost
 
 
-@pytest.mark.parametrize("rest", ["서다", "기록이 없다"])
+@pytest.fixture
+def tool_rows_taken(monkeypatch: pytest.MonkeyPatch) -> None:
+    """취소를 보내는 명령이 생긴 뒤의 판정이다. 「도구」의 행을 받는다.
+
+    지금의 판정은 받지 않아 번호의 근거가 서지 않는다. 그 근거가 선 뒤의 규칙을 보는
+    테스트만 쓴다. 지금의 값은 ``test_no_row_of_the_tool_is_taken_yet`` 이 본다.
+    """
+    monkeypatch.setitem(proofs.NUMBERS, "path", proofs.Cell("앱,도구"))
+
+
+def _tool_days() -> Iterator[tuple[tuple[str, str, str], ...]]:
+    """넷까지의 행에서 「도구」의 행이 하나라도 있는 날."""
+    yield from (d for d in _every_day() if "도구" in {path for path, _, _ in d})
+
+
+def test_no_row_of_the_tool_is_taken_yet(monkeypatch: pytest.MonkeyPatch) -> None:
+    """「도구」의 행이 든 날은 서지 않고 반례도 아니다. 받으면 열넷이 선다."""
+    whole = []
+    for rows in _tool_days():
+        found = proofs.judge([_day("A5", *rows), _day("B1", *rows)])
+        assert found.proofs == set(), rows
+        against = {than for _, _, than in rows} & {"같다", "작다"}
+        for item in ("A5", "B1"):
+            assert found.items[item] is not Verdict.STOOD, rows
+            assert (found.items[item] is Verdict.COUNTER) is bool(against), rows
+        if len(rows) == 4 and _numbers_stand(rows):
+            whole.append(rows)
+    for rows in whole:
+        both = [_day("A5", *rows), _pretended("B1"), _day("B1", *APP_ONLY)]
+        assert proofs.judge(both).proofs == set(), rows
+    everything = _all_but()
+    found = proofs.judge(everything)
+    assert found.proofs == ALL - {ONCE}
+    assert found.items["A5"] is Verdict.SHORT
+    assert proofs.opened(found.proofs, found.items) == set()
+    fault = "기록이 세우지 않은 근거: NUMBER_ONCE"
+    assert proofs.lock_faults(OPEN, LISTED, everything, NOW) == [fault]
+    assert proofs.lock_faults(OPEN, {LOCAL}, everything, NOW) != []
+    assert "그 명령이 생기기 전에는 판정이 「도구」의 행을 받지 않아" in _section()
+    monkeypatch.setitem(proofs.NUMBERS, "path", proofs.Cell("앱,도구"))
+    stood = [proofs.judge([_day("A5", *rows)]).proofs == {ONCE} for rows in whole]
+    assert stood == [True] * 14
+
+
+@in_one_test("rest", ["서다", "기록이 없다"])
+@pytest.mark.usefixtures("tool_rows_taken")
 def test_every_pair_of_items_in_every_state(rest: str) -> None:
     states = {item: _states(item) for item in JUDGED}
     count = 0
@@ -293,6 +350,7 @@ def test_every_pair_of_items_in_every_state(rest: str) -> None:
     assert count == 45 * 49
 
 
+@pytest.mark.usefixtures("tool_rows_taken")
 def test_the_two_records_of_the_numbers_in_every_state() -> None:
     """A5의 날에 빈 경계가 있으면 B1이 섰을 때만 번호의 근거가 선다."""
     blank = _day("A5", *BLANK)
@@ -305,7 +363,8 @@ def test_the_two_records_of_the_numbers_in_every_state() -> None:
         assert found.proofs == ({ONCE} if state == "서다" else set()), state
 
 
-@pytest.mark.parametrize("item", list(TABLE))
+@in_one_test("item", list(TABLE))
+@pytest.mark.usefixtures("tool_rows_taken")
 def test_every_value_of_every_cell(item: str) -> None:
     """칸 하나의 값만 바꾼다. 다른 항목의 답은 그대로이고 새로 서는 근거는 없다."""
     cells, row = TABLE[item]
@@ -325,7 +384,8 @@ def test_every_value_of_every_cell(item: str) -> None:
                 continue
             key = (spot[1], value)
             want = Verdict.COUNTER
-            if value in ("모름", None):
+            no_first = spot == (0, "branch_to_previous")
+            if value in ("모름", None) or no_first:
                 want = Verdict.VAGUE
             elif key in SHORT:
                 want = Verdict.SHORT
@@ -339,7 +399,7 @@ def test_every_value_of_every_cell(item: str) -> None:
                 )
 
 
-@pytest.mark.parametrize("item", JUDGED)
+@in_one_test("item", JUDGED)
 def test_no_two_vague_or_missing_cells_stand(item: str) -> None:
     for one, other in itertools.combinations(_spots(item), 2):
         for first, second in itertools.product(("모름", None), repeat=2):
@@ -381,6 +441,7 @@ def _every_day() -> Iterator[tuple[tuple[str, str, str], ...]]:
             yield tuple((*p, word) for p, word in zip(places, words, strict=True))
 
 
+@pytest.mark.usefixtures("tool_rows_taken")
 def test_every_order_of_the_numbers() -> None:
     stood = 0
     for rows in _every_day():
@@ -388,6 +449,38 @@ def test_every_order_of_the_numbers() -> None:
         assert (ONCE in found.proofs) is _numbers_stand(rows), rows
         stood += ONCE in found.proofs
     assert stood == 2**4 - 2
+
+
+@pytest.mark.usefixtures("tool_rows_taken")
+def test_every_branch_of_the_numbers() -> None:
+    """번호가 커져도 채번지점이 한 번이라도 다르거나 모르면 서지 않는다."""
+    stood = []
+    values = ("처음", "같다", "다르다", "모름", None)
+    for branches in itertools.product(values, repeat=len(WHOLE)):
+        day = _day("A5", *WHOLE)
+        for at, branch in enumerate(branches):
+            day = _with(day, (at, "branch_to_previous"), branch)
+        found = proofs.judge([day])
+        assert found.items["A5"] is not Verdict.COUNTER
+        if ONCE in found.proofs:
+            stood.append(branches)
+    assert stood == [("처음", "같다", "같다", "같다")]
+
+
+@pytest.mark.usefixtures("tool_rows_taken")
+def test_branches_told_apart_never_stand_even_for_one_run_of_numbers() -> None:
+    """스펙의 대가다. 앱과 도구의 채번지점이 다르면 번호가 이어져 커져도 서지 않는다."""
+    assert "앱과 도구의 채번지점이 다른 증권사에서는" in _section()
+    known = [("앱", place) for place in (PRE, BEFORE, AFTER, LATE_HOURS)]
+    for paths in itertools.product(("앱", "도구"), repeat=len(known)):
+        words = ("처음", *["크다"] * (len(known) - 1))
+        day = _day("A5", *zip(paths, (p for _, p in known), words, strict=True))
+        both = len(set(paths)) == 2
+        assert (ONCE in proofs.judge([day]).proofs) is both
+        for at, (one, other) in enumerate(itertools.pairwise(paths), start=1):
+            if one != other:
+                day = _with(day, (at, "branch_to_previous"), "다르다")
+        assert proofs.judge([day]).proofs == set()
 
 
 def _record_rule(record: dict[str, Any], skip: Iterable[str] = ()) -> str:
@@ -406,7 +499,10 @@ def _record_rule(record: dict[str, Any], skip: Iterable[str] = ()) -> str:
     if row is NUMBER:
         than = [one["than_previous"] for one in rows]
         at = [_values(NUMBER["session"][0]).index(one["session"]) for one in rows]
+        branch = [one["branch_to_previous"] for one in rows]
         if than != ["처음", *["크다"] * (len(rows) - 1)] or at != sorted(at):
+            return "안 섰다"
+        if branch != ["처음", *["같다"] * (len(rows) - 1)]:
             return "안 섰다"
     return "섰다"
 
@@ -445,7 +541,9 @@ def _shaken(dice: random.Random, item: str) -> dict[str, Any]:
         kept = sorted(dice.sample(range(len(rows)), dice.randrange(len(rows) + 1)))
         record["rows"] = [rows[n] for n in kept]
         if kept and item in ("A5", "B1"):
-            record["rows"][0]["than_previous"] = "처음"
+            record["rows"][0] |= dict.fromkeys(
+                ("than_previous", "branch_to_previous"), "처음"
+            )
     cells, row = TABLE[item]
     for _ in range(dice.choice((0, 0, 0, 1, 2))):
         spots: list[tuple[int | None, str]] = [(None, k) for k in {**HEAD, **cells}]
@@ -457,6 +555,7 @@ def _shaken(dice: random.Random, item: str) -> dict[str, Any]:
     return record
 
 
+@pytest.mark.usefixtures("tool_rows_taken")
 def test_shaken_records_stand_as_the_rule_written_apart() -> None:
     dice = random.Random(4031)
     stood = dict.fromkeys(HistoryProof, 0)
@@ -504,8 +603,8 @@ def test_a_history_cut_by_the_korean_date_is_against_the_local_date() -> None:
         assert proofs.opened(found.proofs, found.items) == set()
 
 
-@pytest.mark.parametrize("days", [0, 1, 7], ids=["same_day", "next_day", "a_week"])
-@pytest.mark.parametrize("korean", [True, False], ids=["korean_cut", "local_cut"])
+@in_one_test("days", [0, 1, 7], ids=["same_day", "next_day", "a_week"])
+@in_one_test("korean", [True, False], ids=["korean_cut", "local_cut"])
 def test_the_answer_about_the_period_does_not_depend_on_when_it_is_read(
     days: int, korean: bool
 ) -> None:
@@ -530,6 +629,7 @@ def test_the_answer_about_the_period_does_not_depend_on_when_it_is_read(
     assert (LOCAL in proofs.judge([record]).proofs) is not korean
 
 
+@pytest.mark.usefixtures("tool_rows_taken")
 def test_numbers_that_began_again_or_apart_can_still_stand() -> None:
     """스펙의 한계다. 정규장의 처음에 다시 시작해도, 셋째인 도구의 번호를 따로 매겨도
     뒤의 번호가 크면 모른다."""
@@ -566,7 +666,7 @@ FORBIDDEN = ("order_number", "odno", "symbol", "amount_usd", "qty", "time", "dat
 FORBIDDEN += ("note", "memo", "account", "made", "comment")
 
 
-@pytest.mark.parametrize("key", FORBIDDEN)
+@in_one_test("key", FORBIDDEN)
 def test_a_key_that_is_not_a_cell_is_refused(key: str, tmp_path: Path) -> None:
     for item, (_, row) in TABLE.items():
         for at in (None, 0) if row else (None,):
@@ -584,7 +684,7 @@ def test_a_key_that_is_not_a_cell_is_refused(key: str, tmp_path: Path) -> None:
         proofs.read_records(tmp_path)
 
 
-@pytest.mark.parametrize(
+@in_one_test(
     "value",
     [
         "EGW00201",
@@ -762,7 +862,7 @@ def test_control_a_question_for_no_proof_that_begins_to_ask_is_caught() -> None:
     assert callers(changed) != _sites()
 
 
-@pytest.mark.parametrize(
+@in_one_test(
     "line",
     [
         "        history_proved(broker, NEEDED)\n",
@@ -790,12 +890,14 @@ LISTED = frozenset({LOCAL, ONCE})
 
 
 def test_the_product_opens_nothing_without_a_record() -> None:
+    assert proofs.NUMBERS["path"].weigh("도구") is Verdict.SHORT
     listed = BROKER_REGISTRY["kis-overseas"].history_proofs
     records = proofs.read_records(FOLDER)
     now = f"{clock.now(ZoneInfo('Asia/Seoul')):%Y-%m}"
     assert proofs.lock_faults(VIRTUAL_ONLY_BROKER_TYPES, listed, records, now) == []
 
 
+@pytest.mark.usefixtures("tool_rows_taken")
 def test_a_record_of_a_month_to_come_is_caught() -> None:
     """지어낸 기록의 달은 2031년 1월이다. 모르거나 빠진 달은 서지 않을 뿐이다."""
     records = _all_but()
@@ -819,6 +921,7 @@ def test_opening_without_records_is_caught() -> None:
         assert proofs.lock_faults(CLOSED, {proof}, [], NOW) == [fault]
 
 
+@pytest.mark.usefixtures("tool_rows_taken")
 def test_opening_with_whole_records_passes() -> None:
     """실전의 행만 세운 것과 모두 세운 것."""
     live = [_pretended(item) for item in ("A1", "A2", "A3", "A4", "A5", "A6")]
@@ -831,14 +934,16 @@ def test_a_proof_that_is_not_listed_does_not_open_the_live_account() -> None:
         assert proofs.lock_faults(OPEN, listed, _all_but(), NOW) != []
 
 
-@pytest.mark.parametrize("item", ["A1", "A2", "A3", "A4", "A5", "A6"])
+@in_one_test("item", ["A1", "A2", "A3", "A4", "A5", "A6"])
+@pytest.mark.usefixtures("tool_rows_taken")
 def test_every_premise_that_does_not_stand_is_caught(item: str) -> None:
     for state, records in _states(item).items():
         found = proofs.lock_faults(OPEN, LISTED, [*_all_but(item), *records], NOW)
         assert (found == []) is (state == "서다"), state
 
 
-@pytest.mark.parametrize(("item", "proof"), [("B2", DONE), ("B3", FINAL), ("B1", ONCE)])
+@in_one_test(("item", "proof"), [("B2", DONE), ("B3", FINAL), ("B1", ONCE)])
+@pytest.mark.usefixtures("tool_rows_taken")
 def test_a_listed_proof_with_a_record_against_it_is_caught(
     item: str, proof: HistoryProof
 ) -> None:
@@ -847,6 +952,7 @@ def test_a_listed_proof_with_a_record_against_it_is_caught(
     assert proofs.lock_faults(CLOSED, ALL, records, NOW) == [fault]
 
 
+@pytest.mark.usefixtures("tool_rows_taken")
 def test_an_order_that_outlived_the_day_keeps_the_live_account_shut() -> None:
     """본 적이 없거나 애매하면 막지 않고, 넘겨 산 기록이 하나라도 있으면 막는다."""
     assert "넘겨 산 주문의 기록이 하나라도 있으면 실전을 막는다" in _section()
@@ -858,6 +964,7 @@ def test_an_order_that_outlived_the_day_keeps_the_live_account_shut() -> None:
         assert proofs.judge(known).proofs == ALL
 
 
+@pytest.mark.usefixtures("tool_rows_taken")
 def test_the_limits_of_the_spec_are_those_of_the_lock() -> None:
     """꼴만 맞는 코드를 받고, 판정하지 않는 항목의 기록이 없어도 막지 않는다."""
     said = _section()
@@ -875,6 +982,7 @@ def test_the_limits_of_the_spec_are_those_of_the_lock() -> None:
     assert proofs.judge([_pretended("B3")]).proofs == {FINAL}
 
 
+@pytest.mark.usefixtures("tool_rows_taken")
 def test_a_record_against_it_that_is_taken_away_is_not_seen() -> None:
     """스펙의 한계다. 지우거나 「모름」으로 바꾼 반례와 오래된 달을 잠금은 모른다."""
     said = _section()
@@ -924,6 +1032,28 @@ def test_the_table_of_the_spec_is_the_judged_one() -> None:
     assert "5분 뒤나 더 늦게" in rows["B3"][1]
     assert "B4의 반례의 기록이 없다" in _section()
     assert "앞날의 달을 적은 기록이 없다" in _section()
+
+
+@pytest.mark.usefixtures("tool_rows_taken")
+def test_the_times_of_the_spec_are_those_of_the_calendar() -> None:
+    """현지의 09:30과 16:00, 한국의 자정과 07:00에서 다시 셈한 두 자리다."""
+    korea, york = ZoneInfo("Asia/Seoul"), ZoneInfo("America/New_York")
+    want: dict[str, list[str]] = {"정규장의 한국의 자정 앞": [], "애프터장의 매도": []}
+    for day in (date(2031, 1, 15), date(2031, 7, 15)):
+        opens, closes = (
+            datetime.combine(day, at, york).astimezone(korea)
+            for at in (time(9, 30), time(16))
+        )
+        assert (opens.date(), closes.date()) == (day, day + timedelta(days=1))
+        want["정규장의 한국의 자정 앞"].append(f"{opens:%H:%M}부터 24:00")
+        want["애프터장의 매도"].append(f"{closes:%H:%M}부터 07:00")
+    assert {row[0]: row[1:] for row in _rows("**때**")} == want
+    assert "프리장의 매수는 정규장의 바로 앞에, 나머지는 경계의 바로 뒤에" in _section()
+    missed = [("앱", PRE, "처음"), ("앱", AFTER, "크다"), ("도구", AFTER, "크다")]
+    late = _day("A5", *missed, ("앱", LATE_HOURS, "크다"))
+    assert "빈 경계는 B1로 채운다" in _section()
+    assert proofs.judge([late]).proofs == set()
+    assert proofs.judge([late, _pretended("B1")]).proofs == {ONCE}
 
 
 def test_the_menu_of_the_spec_is_the_script() -> None:

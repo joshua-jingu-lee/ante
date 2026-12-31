@@ -436,6 +436,7 @@ scripts/
 ├── generate_ipc_commands.py          # IPC 명령 문서 자동 생성
 ├── generate_project_structure.py     # 프로젝트 구조 Agent INDEX 생성/check
 ├── import_baseline.json
+├── inspect_kis_overseas.py           # 해외 통장의 점검의 절차와 읽는 명령
 ├── install-service.sh                # OS 감지 후 systemd/launchd 서비스 설치
 ├── kis_overseas_proofs.py            # 해외 통장의 점검의 판정과 기록의 꼴과 잠금
 ├── kis_response_reads_baseline.json
