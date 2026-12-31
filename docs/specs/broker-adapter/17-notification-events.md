@@ -27,6 +27,8 @@ category: broker
 사유: {reason}
 ```
 
+대사의 세 알림(이 알림, 「포지션 동기화 지연」, 「계좌 단위 포지션 불일치」)의 수량은 정수가 아니면 소수까지 적는다(#3968).
+
 > 종목 표기는 `InstrumentService.format_label(symbol, markdown=True)`로 생성한다
 > ([instrument.md](../instrument/instrument.md#instrumentservice), #2377). 종목명
 > 조회가 가능하면 `` 종목: `{symbol}` ({name}) ``로 병기하고, 조회 불가(미적재·
