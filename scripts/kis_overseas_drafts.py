@@ -41,7 +41,7 @@ HUMAN = {
 }
 "도구가 「모름」으로 두는 칸. 사람이 앱의 화면, 남은 기록, 증권사의 답으로 채운다."
 LATER = ("A4", "A10", "B2", "B3")
-"주문과 취소를 보내는 명령이 있어야 초안이 나오는 항목."
+"초안을 끌어내는 것이 아직 없는 항목."
 
 
 def who() -> dict[str, Row]:
@@ -54,7 +54,7 @@ def who() -> dict[str, Row]:
             key: [v for v in f"{c.good},{c.bad},{c.short}".split(",") if v] + [UNKNOWN]
             for key, c in human.items()
         }
-        by = "주문과 취소를 보내는 명령(아직 없다)" if item in LATER else "도구"
+        by = "보낸 것의 초안(아직 없다)" if item in LATER else "도구"
         told[item] = {"by": "사람" if mine else by, "cells": mine}
     return told
 
