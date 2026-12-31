@@ -4,7 +4,7 @@
 > 생성 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_project_structure.py`
 > Check 명령: `PYTHONPATH=$PWD/src .venv/bin/python scripts/generate_project_structure.py --check`
 > 생성 기준: 현재 Git 추적/비무시 파일 트리 (`git ls-files --cached --others --exclude-standard`)
-> 마지막 생성 시점: 2026-12-30 (KST)
+> 마지막 생성 시점: 2026-12-31 (KST)
 
 ## 최상위 구조
 
@@ -362,6 +362,7 @@ tests/
 │   └── strategies/
 ├── fixtures/
 │   ├── kis_overseas/
+│   │   ├── proofs/
 │   │   ├── spec/
 │   │   └── synthetic/
 │   └── upgrade/
@@ -436,6 +437,7 @@ scripts/
 ├── generate_project_structure.py     # 프로젝트 구조 Agent INDEX 생성/check
 ├── import_baseline.json
 ├── install-service.sh                # OS 감지 후 systemd/launchd 서비스 설치
+├── kis_overseas_proofs.py            # 해외 통장의 점검의 판정과 기록의 꼴과 잠금
 ├── kis_response_reads_baseline.json
 ├── lint_baseline.json
 ├── probe_kis_overseas.py             # 해외 주식의 실제 응답을 받는 읽기 전용 조회
