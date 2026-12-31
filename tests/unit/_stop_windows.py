@@ -16,7 +16,13 @@ from typing import Any
 from ante.core import clock
 from tests.unit._async_test_utils import hooks_done, until
 from tests.unit._ending_rig import BOT, STOP
-from tests.unit._stop_limit_rig import Desk, Hands, an_external_signal, signal
+from tests.unit._stop_limit_rig import (
+    ACCOUNT,
+    Desk,
+    Hands,
+    an_external_signal,
+    signal,
+)
 
 ENTRIES = ("step", "fill", "external")
 PLACES = ("reserve", "limit", "broker", "record", "late", "account")
@@ -69,7 +75,10 @@ def cells() -> list[str]:
 
 
 async def window(desk: Desk, cell: str) -> str:
-    """칸 하나: 나가지 않음, 취소됨, 열린 채 남음. 없는 자리면 빈 글이다."""
+    """칸 하나: 나가지 않음, 취소됨, 열린 채 남음. 없는 자리면 빈 글이다.
+
+    붙든 주문은 정지가 끝난 뒤에 놓아, 기계의 빠르기와 상관없이 차례가 하나다.
+    """
     how, entry, place, side, kind = cell.split("/")
     submissions: Any = getattr(desk.tracker, "submissions", None)
     if place in ("record", "late") and submissions is None:
@@ -83,7 +92,7 @@ async def window(desk: Desk, cell: str) -> str:
 
         async def limit(_: float) -> None:
             try:
-                await until(lambda: stopping is not None, "정지")
+                await until(lambda: stopping is not None and stopping.done(), "정지")
             finally:
                 expired.set()
 
@@ -99,6 +108,11 @@ async def window(desk: Desk, cell: str) -> str:
     else:
         asked = asyncio.ensure_future(desk.bot.on_external_signal(an_external_signal()))
     manager: Any = desk.manager
+
+    def left() -> bool:
+        """적기를 붙든 자리에서, 그 제출이 적기를 더 기다리지 않는다."""
+        return place in ("record", "late") and not submissions.sending(ACCOUNT)
+
     try:
         await until(held.reached.is_set, f"{place}에 닿음")
         if how == "stop":
@@ -108,10 +122,11 @@ async def window(desk: Desk, cell: str) -> str:
         else:
             stopping = asyncio.ensure_future(manager.delete_bot(BOT))
         await until(lambda: desk.bot._run.orders_closed, "정지가 관문을 닫음")
-        await asyncio.wait({stopping}, timeout=0.05)
+        # 스텝의 정지는 끊긴 제출의 적기를 기다려, 놓기 앞에는 끝나지 않는다.
+        ended = stopping.done
+        await until(lambda: ended() or (entry == "step" and left()), "정지의 끝")
         if place == "late":
-            await until(expired.is_set, "기한이 지남")
-            await asyncio.sleep(0.005)
+            await until(lambda: expired.is_set() and left(), "기한이 지남")
     finally:
         held.gate.set()
     going = [task for task in (asked, stopping) if task is not None]

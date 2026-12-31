@@ -846,15 +846,22 @@ async def test_one_request_at_a_time_per_account(
 
 
 class Queued:
-    """어댑터의 요청 창의 대기를 시계로 재는 ``asyncio``."""
+    """어댑터의 요청 창의 대기를 시계로 재는 ``asyncio``.
 
-    def __init__(self, hands: Hands) -> None:
-        self.hands = hands
+    ``waits`` 는 자리를 기다리기 시작할 때마다 시계가 가기 앞에 기다린다.
+    """
+
+    def __init__(
+        self, hands: Hands, waits: Callable[[], Awaitable[None]] | None = None
+    ) -> None:
+        self.hands, self.waits = hands, waits
 
     def __getattr__(self, name: str) -> Any:
         return getattr(asyncio, name)
 
     async def sleep(self, seconds: float) -> None:
+        if self.waits is not None:
+            await self.waits()
         self.hands.clock.advance(seconds)
         await asyncio.sleep(0)
 
@@ -873,7 +880,17 @@ async def test_another_request_waits_for_two_slots_at_most(
     exchange._cancel = lambda _: NO  # type: ignore[method-assign]
     del broker._rate_limit_wait
     monkeypatch.setattr("ante.broker.kis.asyncio", Queued(hands))
-    monkeypatch.setattr("ante.core.request_line.asyncio", Queued(hands))
+    met: list[tuple[int, float, asyncio.Task[None]]] = []
+
+    async def meet() -> None:
+        """이 작업이 처음 자리를 기다릴 때 다른 요청 하나를 뒤에 세운다."""
+        if met or asyncio.current_task() is not task:
+            return
+        at = (len(started), hands.clock.monotonic())
+        met.append((*at, asyncio.create_task(ask())))
+        await until(lambda: len(broker._request_line._line) == 2, "다른 요청이 줄에 섬")
+
+    monkeypatch.setattr("ante.core.request_line.asyncio", Queued(hands, meet))
     requests = {
         "place": lambda: broker.place_order(SYMBOL, "buy", 1, "limit", 1000.0),
         "cancel": lambda: broker.cancel_order("0000000099"),
@@ -890,21 +907,25 @@ async def test_another_request_waits_for_two_slots_at_most(
         with suppress(APIError):
             await requests[other]()
 
+    def ahead(before: int, asked: float, work: Any) -> list[Any]:
+        """그 요청이 온 뒤 앞서 나간 것들. 기다림이 두 자리 안인지도 본다."""
+        [mine] = [n for n, (_, by) in enumerate(started) if by is work][:1]
+        assert started[mine][0] - asked <= 2 * _RATE_WINDOW_SECONDS + 1e-6
+        return [by for _, by in started[before:mine]]
+
     broker._send_http = send
     hands.clock.advance(60)
     [task] = await launch(desk)
-    met = 0
+    await until(lambda: met, "이 작업의 요청이 자리를 기다림")
+    [(before, asked, work)] = met
+    await within(work)
+    assert ahead(before, asked, work) == [task]
     while not task.done():
         before, asked = len(started), hands.clock.monotonic()
-        work = asyncio.ensure_future(ask())
+        work = asyncio.create_task(ask())
         await within(work)
-        [mine] = [n for n, (_, by) in enumerate(started) if by is work][:1]
-        ahead = [by for _, by in started[before:mine]]
-        assert ahead in ([], [task])
-        assert started[mine][0] - asked <= 2 * _RATE_WINDOW_SECONDS + 1e-6
-        met += ahead == [task]
+        assert ahead(before, asked, work) in ([], [task])
         await asyncio.sleep(0)
-    assert met > 0
 
 
 # ── 끝과 알림 ──
