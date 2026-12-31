@@ -14,9 +14,9 @@ import pytest
 
 from ante.eventbus.events import OrderFailedEvent
 from tests.unit._async_test_utils import until
-from tests.unit._ending_rig import BOT
-from tests.unit._stop_limit_rig import Desk, desk, hands
-from tests.unit._stop_windows import HOWS, WAITING, cells, window, windows
+from tests.unit._ending_rig import BOT, STOP
+from tests.unit._stop_limit_rig import Desk, an_external_signal, desk, hands, signal
+from tests.unit._stop_windows import HOWS, WAITING, Held, cells, window, windows
 
 __all__ = ["desk", "hands"]
 
@@ -64,6 +64,38 @@ async def test_a_buy_stopped_while_it_waits_ends_and_leaves_nothing(
     assert await desk.db.fetch_all("SELECT * FROM order_submissions") == []
     assert desk.manager is not None
     assert desk.manager.running(BOT) is None
+
+
+@pytest.mark.parametrize("kind", ["limit", "stop_limit"])
+async def test_an_open_sell_tracked_when_the_cleanup_starts_is_cancelled(
+    desk: Desk, kind: str
+) -> None:
+    """정리가 시작할 때 추적된 열린 매도는 그 정지가 취소한다."""
+    await desk.hold()
+    sending, reading = Held(), Held()
+    gateway, tracker = desk.gateway, desk.tracker
+    gateway._get_broker = sending.before(gateway._get_broker)  # type: ignore[method-assign]
+    over = {"stop_price": STOP} if kind == "stop_limit" else {}
+    desk.script.signals = [signal(kind, "sell", 1.0, **over)]
+    asked = asyncio.ensure_future(desk.bot.on_external_signal(an_external_signal()))
+    await until(sending.reached.is_set, "보내기의 앞")
+    tracker.get_open_orders = reading.before(  # type: ignore[method-assign]
+        tracker.get_open_orders
+    )
+    assert desk.manager is not None
+    before = len(desk.exchange.orders)
+    stopping = asyncio.ensure_future(desk.manager.stop_bot(BOT))
+    try:
+        await until(reading.reached.is_set, "정지의 조회의 앞")
+        assert len(desk.exchange.orders) == before
+        sending.gate.set()
+        await asyncio.wait_for(asked, 30.0)
+    finally:
+        sending.gate.set()
+        reading.gate.set()
+    await asyncio.wait_for(stopping, 30.0)
+    [order] = list(desk.exchange.orders.values())[before:]
+    assert not order.open
 
 
 async def test_a_run_that_failed_and_will_restart_is_not_stopped(desk: Desk) -> None:
