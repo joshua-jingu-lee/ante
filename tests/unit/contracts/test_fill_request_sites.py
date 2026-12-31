@@ -34,10 +34,12 @@ REQUESTS: dict[tuple[str, str], str] = {
 "묻는 자리와, 그 자리를 싼 문맥. 문맥이 없으면 왜 그런지다."
 NO_REQUEST = {
     ("__init__", "self._broker"),
+    ("_hold_unseen", "self._broker"),
+    ("_let_go", "self._broker"),
     ("catch_up_once", "self._broker.tell_incomplete_list"),
     ("_apply_position_fallback", "self._broker"),
 }
-"증권사에 묻지 않는 자리. 받은 것을 적는 것, 알림, 모의투자인지 읽는 것이다."
+"증권사에 묻지 않는 자리. 적는 것, 알림, 모의투자인지와 근거의 목록을 읽는 것이다."
 HISTORY_CALLERS = {
     (POLLER, f"{OWNER}._ask"),
     ("ipc/registry.py", "_handle_broker_order_history"),

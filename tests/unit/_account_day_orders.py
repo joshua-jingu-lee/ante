@@ -411,6 +411,8 @@ class NoRows(OrderTracker):
 class Polled:
     """이력의 행마다 체결의 반영과 스톱지정가의 감시가 받은 날짜를 적는 폴."""
 
+    history_proofs = None
+
     def __init__(self, tracker: NoRows) -> None:
         self.tracker = tracker
         self.asked: list[Any] = []

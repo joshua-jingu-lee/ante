@@ -69,14 +69,20 @@ def _asked(order: Submission) -> Unanswered:
     return Unanswered(order.order_id, order.bot_id, order.order_type, terms)
 
 
-def _todo(bots: Iterable[str]) -> str:
-    """끝나지 않은 주문의 알림에 적는 할 일."""
+def _todo(bots: Iterable[str], *, dated: bool) -> str:
+    """끝나지 않은 주문의 알림에 적는 할 일. ``dated`` 는 이력으로 끝내는지다."""
     ends = [f"`ante bot stop {b}`, `ante bot remove {b} --yes`" for b in bots]
+    how = (
+        "주문을 낸 날이 지나면 그 날의 체결 내역으로 끝내고, 내역으로 가를 수 없으면 "
+        "끝내지 않습니다. 더 기다리지 않으려면"
+        if dated
+        else "이 증권사는 체결 내역의 날짜의 기준을 확인하지 못해, 낸 날이 지나도 "
+        "내역으로 끝내지 않습니다. 끝내려면"
+    )
     return (
         "증권사 앱에서 이 주문을 확인하세요. 체결됐어도 장부에 반영되지 않습니다. "
-        "주문을 낸 날이 지나면 그 날의 체결 내역으로 끝내고, 내역으로 가를 수 없으면 "
-        "끝내지 않습니다. 더 기다리지 않으려면 앱에서 이 주문과 보유를 정리한 뒤 봇을 "
-        f"정지하고 지우세요: {', '.join(ends)}"
+        f"{how} 앱에서 이 주문과 보유를 정리한 뒤 봇을 정지하고 지우세요: "
+        f"{', '.join(ends)}"
     )
 
 
@@ -97,11 +103,14 @@ class UnansweredOrders:
         eventbus: EventBus | None,
         label: Callable[[str, str | None], str],
         treasury: Treasury | None = None,
+        dated: Callable[[], bool] = lambda: True,
     ) -> None:
+        """``dated`` 가 거짓이면 이력의 날짜를 믿지 못해 모르는 주문을 끝내지 않는다."""
         self._account_id = account_id
         self._tracker = tracker
         self._send = _nowhere if eventbus is None else eventbus.publish
         self._label = label
+        self._dated = dated
         self._treasury = treasury
         self._asked_day = ""
         self._found: set[tuple[str, str]] = set()
@@ -110,6 +119,8 @@ class UnansweredOrders:
     async def look(self) -> None:
         """모르는 주문을 알리고, 예산을 환수한 봇의 것은 목록 없이 끝낸다."""
         store, left = self._tracker.submissions, []
+        if not self._dated():
+            store.undated.add(self._account_id)
         for order in store.unknown(self._account_id):
             with logged("접수 여부를 모르는 주문의 확인", self._account_id):
                 if not await self._tracker.is_refunded(order.bot_id):
@@ -171,6 +182,7 @@ class UnansweredOrders:
         today = business_date(clock.now(UTC), zone)
         left = self._tracker.submissions.left(self._account_id)
         left = [order for order in left if order.order_id not in self._bound]
+        left = [o for o in left if o.absent_at or self._dated()]
         times = [
             datetime.fromisoformat(o.absent_at) if o.absent_at else None for o in left
         ]
@@ -232,6 +244,7 @@ class UnansweredOrders:
             left = vague.get(order_id, [])
             notice = self._notice(NoticeKind.UNCLEAR, [here[order_id]], left, _UNSURE)
             told[order_id] = (notice, [])
+        told = self._sure(told, unknown)
         for order_id, (notice, shown) in list(told.items()):
             if not await self._told((notice.title, notice.message), notice):
                 del told[order_id]
@@ -240,6 +253,12 @@ class UnansweredOrders:
                 self._found |= {(r.key, day) for r in shown} | {(order_id, "")} & pairs
         ended = unknown & (told.keys() | {i for i, _ in self._found})
         await self._drop(last if whole else set(), ended)
+
+    def _sure[T](self, told: dict[str, T], unknown: set[str]) -> dict[str, T]:
+        """날짜의 근거가 없으면 모르는 주문의 끝을 뺀 것이다."""
+        if self._dated():
+            return told
+        return {i: end for i, end in told.items() if i not in unknown}
 
     async def _told(self, key: tuple[str, ...], notice: NotificationEvent) -> bool:
         """알린다. 6시간 안에 알린 것이면 다시 내지 않는다. 내지 못했으면 거짓이다."""
@@ -258,7 +277,8 @@ class UnansweredOrders:
         why: str = "",
     ) -> NotificationEvent:
         """주문들과 내역의 주문번호와 할 일을 적은 알림. ``why`` 는 끝낸 까닭이다."""
-        level, end = "error", _todo({o.bot_id: None for o in orders})
+        bots = dict.fromkeys(o.bot_id for o in orders)
+        level, end = "error", _todo(bots, dated=self._dated())
         held: dict[str, str] = {}
         lost = (
             "내역에서 체결을 찾았습니다. 장부에 붙이지 않고 끝냈고, 거래와 예산에 "

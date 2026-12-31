@@ -45,6 +45,8 @@ pytestmark = pytest.mark.usefixtures("manual_clock")
 class _History:
     """폴마다 답을 하나씩 준다: 누적 체결 수량이나 던질 예외."""
 
+    history_proofs = None
+
     def __init__(self) -> None:
         self.answers: list[float | Exception] = []
         self.calls = 0

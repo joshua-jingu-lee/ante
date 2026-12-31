@@ -136,7 +136,7 @@ class OrderSubmissions:
 
     보내는 중인 주문은 메모리로 가른다. 보내기를 마치고 남은 주문은 거울(``_left``)에
     있다. 끝과 지움은 커밋의 뒤에만 옮기고, 새 주문은 저장의 앞에 둔다. ``notices``
-    는 마지막으로 알린 때다.
+    는 마지막으로 알린 때이고 ``undated`` 는 이력으로 끝내지 않는 계좌다.
     """
 
     def __init__(
@@ -148,6 +148,7 @@ class OrderSubmissions:
         self._left: dict[str, Submission] = {}
         self._apart: dict[tuple[str, str], Collection[str]] = {}
         self.notices = NoticeInterval()
+        self.undated: set[str] = set()
 
     async def initialize(self) -> None:
         """표를 만들고 남은 행을 메모리로 읽는다."""

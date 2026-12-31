@@ -29,7 +29,7 @@ from ante.trade.order_tracker import OrderTracker
 from tests.conftest import ManualClock
 from tests.unit._stop_limit_bench import TEN, Bench
 from tests.unit._unfinished_rig import NOTICE, RECOVERED
-from tests.unit._unfit_rig import HELD
+from tests.unit._unfit_rig import FREED, HELD
 from tests.unit.kis_overseas_orders import (
     ACCT,
     CUTS,
@@ -176,7 +176,11 @@ async def test_the_received_fills_of_an_unfinished_list_are_applied(
     tmp_path: Path,
 ) -> None:
     """받은 쪽만 반영하고 만료는 쉰다. 다음의 온전한 폴 뒤에는 늘 온전했던 때와 같다."""
-    whole = [fill_row(FIRST, 10, 10), fill_row(SECOND, 10, 4)]
+    whole = [
+        fill_row(FIRST, 10, 10),
+        fill_row(SECOND, 10, 4),
+        fill_row(OLD, 10, ord_dt=YESTERDAY),
+    ]
 
     async def ready(desk: Desk) -> tuple[str, str, str]:
         return (
@@ -212,7 +216,9 @@ async def test_the_received_fills_of_an_unfinished_list_are_applied(
 async def test_a_mismatched_order_does_not_stop_the_others(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """실제 루프로 세 번 폴한다. 간격은 늘 60초이고 만료는 쉬며 셋째에 한 번 알린다."""
+    """실제 루프로 세 번 폴한다. 간격은 늘 60초이고 만료는 쉬며 셋째에 한 번 알린다.
+
+    내역에 없는 지난 날의 주문은 첫 폴에서 보류되고 그 폴에서 알린다(#3966)."""
     good, bad, old = (
         await desk.limit(FIRST),
         await desk.limit(SECOND),
@@ -244,9 +250,10 @@ async def test_a_mismatched_order_does_not_stop_the_others(
         old: ("open", 0.0),
     }
     assert await desk.bought() == [10.0]
-    assert desk.titles() == [NOTICE]
-    assert told[-1] == 1 and told.count(1) == 1
-    assert "체결 내역의 맞지 않는 주문 · 이어서 3번" in desk.alerts[0].message
+    assert desk.titles() == [HELD, NOTICE]
+    assert [h.record.order_id for h in desk.tracker.held_fills(ACCT)] == [old]
+    assert told[-1] == 2
+    assert "체결 내역의 맞지 않는 주문 · 이어서 3번" in desk.alerts[1].message
 
 
 async def test_the_period_does_not_move_past_a_mismatched_order(desk: Desk) -> None:
@@ -273,9 +280,13 @@ async def test_the_order_that_comes_right_is_applied_and_the_recovery_is_told(
     assert await desk.ask() is None
     assert await desk.states() == {
         bad: ("partially_filled", 4.0),
-        old: ("expired", 0.0),
+        old: ("open", 0.0),
     }
-    assert desk.titles() == [NOTICE, RECOVERED]
+    assert desk.titles() == [HELD, NOTICE, RECOVERED]
+    desk.orders.book.append(fill_row(OLD, 10, ord_dt=YESTERDAY))
+    assert await desk.ask() is None
+    assert (await desk.states())[old] == ("expired", 0.0)
+    assert desk.titles() == [HELD, NOTICE, RECOVERED, FREED]
 
 
 async def test_the_catch_up_applies_tells_at_once_and_is_ready(desk: Desk) -> None:
@@ -314,15 +325,17 @@ async def test_a_broken_row_stops_the_poll(desk: Desk) -> None:
     assert await desk.states() == {good: ("open", 0.0), old: ("open", 0.0)}
 
 
-async def test_an_empty_history_ends_only_the_orders_of_past_days(
+async def test_an_empty_history_holds_only_the_orders_of_past_days(
     tmp_path: Path,
 ) -> None:
+    """만료로 끝내지 않고 보류한다. 오늘의 것은 폴 하나로 보류하지 않는다(#3966)."""
     for name, output in (("array", []), ("frame", blank_order_row())):
         async with opened(tmp_path / f"{name}.db") as desk:
             new, old = await desk.limit(FIRST), await desk.limit(OLD, YESTERDAY)
             desk.orders.pages = [({"output": output}, "D")]
             assert await desk.ask() is None
-            assert await desk.states() == {new: ("open", 0.0), old: ("expired", 0.0)}
+            assert await desk.states() == {new: ("open", 0.0), old: ("open", 0.0)}
+            assert [h.record.order_id for h in desk.tracker.held_fills(ACCT)] == [old]
 
 
 # ── 날짜의 뜻이 틀렸을 때 (#3903이 붙이던 것을 보류로 바꿨다. 해외는 배선 전이다) ──

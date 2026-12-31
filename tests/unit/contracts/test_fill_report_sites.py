@@ -33,6 +33,7 @@ FALLBACK = (POLLER, "FillReconcileScheduler._apply_position_fallback")
 HOLD = (POLLER, "FillReconcileScheduler._hold")
 LET_GO = (POLLER, "FillReconcileScheduler._let_go")
 UNLOOKED = (POLLER, "FillReconcileScheduler._hold_unlooked")
+UNSEEN = (POLLER, "FillReconcileScheduler._hold_unseen")
 DAY = (POLLER, "FillReconcileScheduler._ask_held_day")
 REQUIRED = {
     "order_id",
@@ -93,6 +94,12 @@ LIVES = (
         "없음",
         "test_a_day_never_seen_is_asked_until_it_is_answered",
         "test_a_day_past_the_watch_is_asked_after_a_reboot",
+    ),
+    Life(
+        "온전한 이력에 없는 열린 주문을 건다(_hold_unseen)",
+        "없음",
+        "메모리만 바꿔 실패하지 않는다",
+        "test_a_reboot_and_the_next_day_hold_it_before_it_expires",
     ),
     Life(
         "그 날의 온전한 답이 번호 없는 보류를 푼다(_ask_held_day)",
@@ -182,7 +189,7 @@ COMPARED: dict[_Site, str] = {
     ("core/fill_report.py", "FillReport.unsure"): (
         "주문 수량(sent_quantity). 빈 칸은 모름이라고 드러낸다"
     ),
-    ("broker/fill_rows.py", "astray"): (
+    ("broker/fill_rows.py", "same_order"): (
         "종목(sent_symbol), 방향, 주문 수량(sent_quantity). 빈 칸은 같지 않다"
     ),
     ("trade/order_numbers.py", "fold_fills"): (
@@ -298,6 +305,7 @@ def test_holds_are_made_and_let_go_in_a_closed_list() -> None:
             ("_hold", TAKE): 2,
             ("_hold", FALLBACK): 1,
             ("_hold", UNLOOKED): 1,
+            ("_hold", UNSEEN): 1,
             ("hold_fill", HOLD): 1,
             ("hold_fill", CLOSABLE): 1,
             ("release_fill", LET_GO): 1,
@@ -306,13 +314,14 @@ def test_holds_are_made_and_let_go_in_a_closed_list() -> None:
         }
     )
     assert held_uses(_sources()) == HELD_USES
-    named = (Path(__file__).parents[1] / "test_held_fill_lives.py").read_text() + (
-        Path(__file__).parents[1] / "test_held_fills.py"
-    ).read_text()
+    named = "".join(
+        (Path(__file__).parents[1] / f"test_{name}.py").read_text()
+        for name in ("held_fill_lives", "held_fills", "unseen_orders_effects")
+    )
     for life in LIVES:
         for cell in (life.failing, life.rebooted):
             assert cell.startswith("test_") is (f"async def {cell}(" in named), cell
-    assert len(LIVES) == 10
+    assert len(LIVES) == 11
     assert sites(_sources(), "_let_go") == [TAKE]
     assert sites(_sources(), "close_held") == [
         ("bot/executor.py", "BotEffects._refund")
@@ -329,7 +338,7 @@ def test_the_rows_are_sorted_and_held_before_any_fill_and_the_expiry() -> None:
     assert in_order(_sources(), TAKE, "_sort", "_hold", "_let_go", "apply_cumulative")
     assert in_order(_sources(), WHOLE, "_apply_locked", "release_fill")
     poll = (POLLER, "FillReconcileScheduler._poll")
-    assert in_order(_sources(), poll, "_take", "expire_stale")
+    assert in_order(_sources(), poll, "_take", "_hold_unseen", "expire_stale")
     asked = [node.lineno for _, node in calls(_sources(), "_ask_held_day")]
     [expired] = [
         n.lineno for site, n in calls(_sources(), "expire_stale") if site == poll
@@ -394,7 +403,7 @@ def test_control_a_raw_comparison_is_found() -> None:
     raw["broker/fill_rows.py"] = raw["broker/fill_rows.py"].replace(
         'sent_symbol(row.symbol or "")', "row.symbol"
     )
-    assert raw_symbols(raw) == [("broker/fill_rows.py", "astray")]
+    assert raw_symbols(raw) == [("broker/fill_rows.py", "same_order")]
     more = dict(_sources())
     more["trade/fill_applier.py"] += (
         "\n\ndef f(report, record):\n    return report.symbol == record.symbol\n"

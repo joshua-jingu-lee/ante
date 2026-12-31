@@ -562,6 +562,8 @@ async def test_cache_mirrors_partial_and_evicts_filled(db, tracker):
 
 
 class _History:
+    history_proofs = None
+
     def __init__(self, history: list[dict[str, Any]]) -> None:
         self._history = history
 

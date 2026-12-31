@@ -25,7 +25,7 @@ from ante.core.fill_report import (
 from ante.core.time import business_date
 
 if TYPE_CHECKING:
-    from ante.trade.order_tracker import NumberedOrder
+    from ante.trade.order_tracker import NumberedOrder, OrderTrackerRecord
 
 _LIMITED = frozenset({"limit", "stop_limit"})
 "주문가가 체결가의 한계인 유형."
@@ -112,6 +112,15 @@ def read_rows(
     ]
 
 
+def same_order(row: SeenRow, order: OrderTrackerRecord) -> bool:
+    """종목과 방향과 주문 수량이 그 주문이 낸 것과 같은지. 모르는 칸은 다른 것이다."""
+    return (sent_symbol(row.symbol or ""), row.side, row.amount("quantity")) == (
+        sent_symbol(order.symbol),
+        order.side,
+        float(sent_quantity(order.ordered_qty)),
+    )
+
+
 def _unpaid(filled: float, price: float, owner: NumberedOrder) -> bool:
     """누적 수량은 앞에 적은 것보다 늘었는데 누적 금액은 늘지 않았는지."""
     amount = filled * price
@@ -160,13 +169,8 @@ def astray(
     """
     for owner in owners:
         order = owner.record
-        same = (sent_symbol(row.symbol or ""), row.side, row.amount("quantity")) == (
-            sent_symbol(order.symbol),
-            order.side,
-            float(sent_quantity(order.ordered_qty)),
-        )
         if (
-            same
+            same_order(row, order)
             and row.date > owner.date
             and order.is_open
             and (row.key, owner.date) not in rows

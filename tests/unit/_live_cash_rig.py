@@ -73,6 +73,7 @@ class Bank:
     ``meanwhile`` 은 현금을 읽은 뒤 답이 돌아오기 전에 한 번 돈다.
     """
 
+    history_proofs = None
     purchasable_probe_symbol = "AAPL"
 
     def __init__(
