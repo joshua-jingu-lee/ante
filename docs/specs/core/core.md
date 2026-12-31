@@ -71,6 +71,10 @@ BEGIN과 commit 사이 await 경계에서 태스크가 전환되면 트랜잭션
    point에서만 전달되고 aiosqlite는 첫 suspension 이전 동기 구간에서 SQL을 worker
    FIFO에 enqueue하므로, ROLLBACK은 enqueue가 보장되고 worker FIFO 직렬성에 의해
    다음 SQL보다 먼저 settle된다. `asyncio.shield`는 사용하지 않는다.
+   커밋을 맡기기 전에 취소된 쓰기는 하나도 남지 않고, 그 취소가 같은 연결의 다음
+   쓰기를 실패시키지 않는다. 행을 돌려받는 쓰기는 실행, 행 받기, 커서 닫기를 DB
+   스레드의 일 하나로 끝낸다. `ROLLBACK`은 열린 문장을 닫지 않기 때문이다.
+   `execute_script`는 문장마다 커밋하므로 이 문장의 대상이 아니다.
    - **bounded known-limitation**: COMMIT을 기다리는 동안의 취소는 커밋됐는지를 호출자가
      알 수 없다. 그래서 메모리와 DB를 함께 바꾸는 예약과 예약의 해제와 가상 체결의
      반영과 정산은 `run_to_end`로 돌아 취소가 그 끝의 뒤에 든다(트랜잭션 안에서는 부르지
