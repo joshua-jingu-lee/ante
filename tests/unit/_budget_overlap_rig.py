@@ -328,7 +328,7 @@ class Stack:
             get=AsyncMock(return_value=account),
             list=AsyncMock(return_value=[account]),
             get_broker=AsyncMock(return_value=self.broker),
-            get_cached_broker=AsyncMock(return_value=None),
+            get_cached_broker=AsyncMock(return_value=self.broker),
             get_sync=lambda _: account,
             peek_status=lambda _: account.status,
             commission_rates=lambda _: commission_rates(account),

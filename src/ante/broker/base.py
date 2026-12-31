@@ -101,6 +101,8 @@ class BrokerAdapter(ABC):
     purchasable_probe_symbol: str
     history_proofs: ClassVar[frozenset[HistoryProof] | None] = None
     "실전의 체결 내역에서 근거가 선 것. ``None`` 이면 이 목록을 쓰지 않는다."
+    answer_limit: float = 35.0
+    "토큰 둘(앱 키가 같은 다른 계좌의 것과 제 것), 주문, 조회의 제한의 합(초)."
 
     def __init__(self, config: dict[str, Any]) -> None:
         self.config = config

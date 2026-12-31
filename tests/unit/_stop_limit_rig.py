@@ -439,9 +439,10 @@ class Desk(Stack):
         )
 
     async def give(self, *signals: Signal) -> list[str]:
-        """스텝 하나로 내고, 그 요청들의 주문 ID를 준다."""
+        """스텝 하나로(마흔을 넘으면 나누어) 내고, 그 요청들의 주문 ID를 준다."""
         before = len(self.seen[OrderRequestEvent])
-        await self.enter("step", *signals)
+        for start in range(0, max(1, len(signals)), 40):
+            await self.enter("step", *signals[start : start + 40])
         asked = self.seen[OrderRequestEvent][before:]
         return [str(event.event_id) for event in asked]
 
