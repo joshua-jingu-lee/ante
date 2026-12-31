@@ -9,6 +9,9 @@
 지난다. 표지 파일에 pid를 남기는 일은 그 끼움의 대상을 모두 감싼 뒤의 마지막 일이다 —
 함수의 이름이 바뀌어 하나라도 감싸지 못하면 표지가 남지 않고, 기동이 「끼움이 데몬에
 실리지 않았다」로 실패한다.
+
+제출의 답을 잃는 끼움(``lose``)은 붙들지 않는다. 원래의 제출을 끝까지 부른 뒤,
+``release``가 없으면 답 대신 접수 여부를 알 수 없다는 증권사의 오류를 올린다.
 """
 
 from __future__ import annotations
@@ -32,6 +35,9 @@ ORDER_MARKER_ENV = "ANTE_E2E_ORDER_GATE_MARKER"
 ORDER_TARGET = "place_order"
 SETTLE_GATE_ENV = "ANTE_E2E_SETTLE_GATE_DIR"
 SETTLE_MARKER_ENV = "ANTE_E2E_SETTLE_GATE_MARKER"
+LOSE_ENV = "ANTE_E2E_LOSE_ANSWER_DIR"
+LOSE_MARKER_ENV = "ANTE_E2E_LOSE_ANSWER_MARKER"
+LOST = "e2e가 버린 답"
 _BROKER = ("ante.broker.mock", "MockBrokerAdapter")
 GATES = (
     (GATE_ENV, MARKER_ENV, ((*_BROKER, TARGET),)),
@@ -79,6 +85,32 @@ def wrap(
     return held
 
 
+def lose(original: Call, gate_dir: Path) -> Call:
+    """접수한 뒤 ``release``가 생기기까지 그 답을 버리고, 버릴 때마다 한 줄을 적는다."""
+    from ante.broker.exceptions import ORDER_OUTCOME_UNKNOWN, APIError
+
+    async def lost(self: Any, *args: Any, **kwargs: Any) -> Any:
+        answer = await original(self, *args, **kwargs)
+        if (gate_dir / RELEASE).exists():
+            return answer
+        _append(gate_dir / ENTERED, f"{os.getpid()} {answer}")
+        raise APIError(LOST, error_code=ORDER_OUTCOME_UNKNOWN)
+
+    lost.__wrapped__ = original  # type: ignore[attr-defined]
+    lost.__name__ = ORDER_TARGET
+    return lost
+
+
+def install_loss(cls: type, gate_dir: Path, marker_path: str | None) -> None:
+    """``cls`` 의 제출이 답을 잃게 한다. 감싼 뒤에만 표지에 pid를 남긴다."""
+    original = cls.__dict__.get(ORDER_TARGET)
+    if original is None or not inspect.iscoroutinefunction(original):
+        raise CancelGateError(f"{cls.__name__}.{ORDER_TARGET}을 감쌀 수 없다")
+    setattr(cls, ORDER_TARGET, lose(original, gate_dir))
+    if marker_path:
+        _append(Path(marker_path), str(os.getpid()))
+
+
 def install(
     cls: type,
     gate_dir: Path,
@@ -114,3 +146,10 @@ for _gate_env, _marker_env, _targets in GATES:
     _gate_dir = os.environ.get(_gate_env)
     if _gate_dir:
         install_all(_targets, Path(_gate_dir), os.environ.get(_marker_env))
+
+if os.environ.get(LOSE_ENV):
+    install_loss(
+        getattr(importlib.import_module(_BROKER[0]), _BROKER[1]),
+        Path(os.environ[LOSE_ENV]),
+        os.environ.get(LOSE_MARKER_ENV),
+    )

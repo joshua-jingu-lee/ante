@@ -1009,6 +1009,8 @@ class DaemonHarness:
         self.cancel_gate_marker_path = root / "cancel-gate-pids"
         self.order_gate_dir = root / "order-gate"
         self.order_gate_marker_path = root / "order-gate-pids"
+        self.lost_answer_dir = root / "lost-answer"
+        self.lost_answer_marker_path = root / "lost-answer-pids"
         self.settle_gate_dir = root / "settle-gate"
         self.settle_gate_marker_path = root / "settle-gate-pids"
         self.kill_gate_dir = root / "kill-gate"
@@ -1017,6 +1019,7 @@ class DaemonHarness:
         self.allow_mock_live = False
         self.cancel_gate = False
         self.order_gate = False
+        self.lose_answers = False
         self.settle_gate = False
         self.token: str | None = None
         self.proc: subprocess.Popen[bytes] | None = None
@@ -1047,6 +1050,7 @@ class DaemonHarness:
                 harness.logs_dir,
                 harness.cancel_gate_dir,
                 harness.order_gate_dir,
+                harness.lost_answer_dir,
                 harness.settle_gate_dir,
             ):
                 path.mkdir()
@@ -1070,6 +1074,7 @@ class DaemonHarness:
 
         ``allow_mock_live``이면 ``(mock, live)`` 계좌를 여는 테스트 주입을,
         ``cancel_gate``와 ``order_gate``이면 mock 브로커의 취소와 주문의 제출을,
+        ``lose_answers``이면 접수한 주문의 답을 버리는 끼움을,
         ``settle_gate``이면 정산의 발행을 붙드는 끼움(``cancel_gate.py``)을,
         ``set_clock`` 뒤에는 시계를 옮기는 끼움(``clock_shift.py``)을 켠다.
         설치된 ``ante``로 돌 때는 저장소의 소스를 경로에 넣지 않는다.
@@ -1098,6 +1103,9 @@ class DaemonHarness:
         if self.order_gate:
             env[cancel_gate.ORDER_GATE_ENV] = str(self.order_gate_dir)
             env[cancel_gate.ORDER_MARKER_ENV] = str(self.order_gate_marker_path)
+        if self.lose_answers:
+            env[cancel_gate.LOSE_ENV] = str(self.lost_answer_dir)
+            env[cancel_gate.LOSE_MARKER_ENV] = str(self.lost_answer_marker_path)
         if self.settle_gate:
             env[cancel_gate.SETTLE_GATE_ENV] = str(self.settle_gate_dir)
             env[cancel_gate.SETTLE_MARKER_ENV] = str(self.settle_gate_marker_path)
@@ -1358,6 +1366,7 @@ class DaemonHarness:
         for name, on, pids in (
             ("취소를 붙드는 끼움", self.cancel_gate, self.cancel_gate_pids()),
             ("주문의 제출을 붙드는 끼움", self.order_gate, self.order_gate_pids()),
+            ("제출의 답을 버리는 끼움", self.lose_answers, self.lost_answer_pids()),
             ("정산의 발행을 붙드는 끼움", self.settle_gate, self.settle_gate_pids()),
         ):
             loaded = self.daemon_pid in pids
@@ -1550,6 +1559,18 @@ class DaemonHarness:
     def order_gate_pids(self) -> set[int]:
         """주문의 제출을 붙드는 끼움이 감싸기를 마친 하위 프로세스의 pid."""
         return {int(line) for line in _filled_lines(self.order_gate_marker_path)}
+
+    def lost_answer_pids(self) -> set[int]:
+        """제출의 답을 버리는 끼움이 감싸기를 마친 하위 프로세스의 pid."""
+        return {int(line) for line in _filled_lines(self.lost_answer_marker_path)}
+
+    def lost_answers(self) -> list[str]:
+        """접수됐으나 답을 버린 주문의 줄(pid와 주문번호)."""
+        return _filled_lines(self.lost_answer_dir / CANCEL_GATE_ENTERED)
+
+    def keep_answers(self) -> None:
+        """그 뒤의 제출은 답을 받게 한다(여러 번 불러도 같다)."""
+        (self.lost_answer_dir / CANCEL_GATE_RELEASE).touch()
 
     def settle_gate_pids(self) -> set[int]:
         """정산의 발행을 붙드는 끼움이 감싸기를 마친 하위 프로세스의 pid."""

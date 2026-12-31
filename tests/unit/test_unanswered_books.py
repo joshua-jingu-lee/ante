@@ -211,6 +211,7 @@ async def test_a_fill_that_appears_after_the_last_look_is_not_told(at: World) ->
     before = await book(at)
     for _ in range(2):
         await _next_day(at)
+    await at.poll()
     assert at.desk.tracker.submissions.left(ACCOUNT) == []
     assert [n.title for n in at.told if n.title == GONE] == [GONE]
     at.told.clear()

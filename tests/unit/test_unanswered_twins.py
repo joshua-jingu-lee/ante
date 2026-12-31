@@ -25,6 +25,7 @@ from tests.unit._unanswered_rig import (
     OTHER,
     TITLE,
     World,
+    gone,
     lose,
     world,
 )
@@ -126,7 +127,8 @@ async def test_a_fill_is_told_as_one_order_and_an_order_ends_once(
                     mine = [n for n in told if order_id in n.message]
                     assert 1 <= len(mine) <= 1 + late, cell
                     assert len({n.message for n in mine}) == len(mine), cell
-                assert left(at) == {}, cell
+                assert all(left(at).values()), cell
+                await gone(at)
 
 
 def _failing(real: Callable[..., Any], title: str) -> Callable[..., Any]:
@@ -154,7 +156,8 @@ async def test_a_told_pair_is_kept_as_ended_until_the_last_look(at: World) -> No
     await at.poll()
     assert (at.exchange.asked, at.told) == ([], [])
     await _day(at)
-    assert (ends(at), left(at)) == ([], {})
+    assert (ends(at), left(at)) == ([], {at.order_id: True})
+    await gone(at)
 
 
 async def test_a_told_pair_whose_end_was_not_saved_ends_in_the_next_poll(
@@ -234,7 +237,7 @@ async def test_an_ended_order_does_not_vanish_quietly(at: World, shown: str) -> 
         assert told == [("error", FOUND)]
     else:
         assert told == [("error", UNCLEAR)]
-    assert left(at) == {}
+    await gone(at)
 
 
 UNREAD: dict[str, tuple[bool, str]] = {
@@ -287,7 +290,10 @@ async def test_a_row_that_stays_is_told_every_six_hours(
     await at.poll()
     known = paired and event != "다시 띄움"
     assert [n.title for n in ends(at)] == ([] if known else [FOUND])
-    assert left(at) == {}
+    if event == "봇을 지움":
+        assert left(at) == {}
+    else:
+        await gone(at)
 
 
 async def test_the_last_word_is_not_lost_when_its_publish_fails(at: World) -> None:
@@ -307,7 +313,7 @@ async def test_the_last_word_is_not_lost_when_its_publish_fails(at: World) -> No
     [notice] = ends(at)
     assert (notice.level, notice.title) == ("error", UNCLEAR)
     assert "끝낸 주문" in notice.message and "bot remove" not in notice.message
-    assert left(at) == {}
+    await gone(at)
 
 
 async def test_after_a_restart_the_doubt_waits_for_its_day_to_be_asked(

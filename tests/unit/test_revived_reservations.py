@@ -22,7 +22,7 @@ EARLIER = {
         for fact in ("부분 체결", "전량 체결")
         for path in (*RUNNING, "봇의 정지", "계좌의 정지")
     },
-    EXPIRED: {f"체결 0 / {path}" for path in RUNNING},
+    EXPIRED: {f"체결 0 / {path}" for path in (*RUNNING, "봇의 정지", "계좌의 정지")},
 }
 """이 길들에서 되살리지 않은 주문보다 예약이 이르게 줄어드는 칸의 전부. 닫힌 목록의
 셋째는 한 번 반영한 뒤의 취소이고 ``test_revive_costs.py`` 가 나란히 잠근다."""
@@ -66,4 +66,4 @@ async def test_a_revived_buy_is_settled_and_freed_like_a_tracked_one(
         assert len(kept_rows) <= 2 or path == "끊긴 목록" or path in STOPPED, cell
         assert seen[-1]["record"] == [], cell
     assert earlier == EARLIER
-    assert count == 48
+    assert count == 54

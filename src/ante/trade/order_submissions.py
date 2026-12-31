@@ -151,6 +151,7 @@ class OrderSubmissions:
         self._telling: set[str] = set()
         self._unseen: set[str] = set()
         self._seen: set[str] = set()
+        self._cleared: set[str] = set()
         self._apart: dict[tuple[str, str], Collection[str]] = {}
         self.notices = NoticeInterval()
         self.undated: set[str] = set()
@@ -346,6 +347,16 @@ class OrderSubmissions:
         for order_id in dropped:
             self._left.pop(order_id, None)
             self._unseen.discard(order_id)
+            self._cleared.discard(order_id)
+
+    def clear(self, orders: Collection[str]) -> None:
+        """마지막 물음까지 그 주문의 것일 수 있는 체결이 없었다."""
+        self._cleared |= self._left.keys() & set(orders)
+
+    def keeps(self, order_id: str) -> bool:
+        """끝냈으나 자금의 회수가 예약을 아직 풀지 않을 주문인지. 메모리만 읽는다."""
+        order = self._left.get(order_id)
+        return bool(order and order.absent_at) and order_id not in self._cleared
 
     def left(self, account_id: str) -> list[Submission]:
         """그 계좌의 보내기를 마치고 남은 주문. 보낸 차례다. 끝낸 것도 든다."""
