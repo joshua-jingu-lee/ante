@@ -98,7 +98,7 @@ DATES = {
     "when": Cell("한국의 자정 뒤"),
     "ord_dt": Cell("현지", "한국"),
     "dmst_ord_dt": Cell("현지,한국"),
-    "asked": Cell("현지의 오늘까지", "한국의 오늘까지만"),
+    "asked": Cell("그 현지 날짜까지", "하루 더 물어야 온다"),
 }
 POLLS = ",".join(f"폴 {n}" for n in range(1, SEEN_WITHIN + 1))
 UNFILLED = Cell("0의 글", "빈 글,없는 칸,다른 글")

@@ -21,6 +21,7 @@ import random
 import re
 import sys
 from collections.abc import Iterable, Iterator
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -81,7 +82,7 @@ TABLE: dict[str, tuple[dict[str, tuple[str, str]], dict[str, tuple[str, str]]]] 
             "when": ("한국의_자정_뒤", ""),
             "ord_dt": ("현지", "한국"),
             "dmst_ord_dt": ("현지 한국", ""),
-            "asked": ("현지의_오늘까지", "한국의_오늘까지만"),
+            "asked": ("그_현지_날짜까지", "하루_더_물어야_온다"),
         },
     ),
     "A2": (
@@ -491,24 +492,53 @@ def test_no_repeated_number_alone_does_not_stand() -> None:
 
 
 def test_a_history_cut_by_the_korean_date_is_against_the_local_date() -> None:
-    """응답의 날짜가 현지여도 제품이 묻는 기간에 그 행이 오지 않으면 서지 않는다."""
+    """응답의 날짜가 현지여도 그 날짜까지 물어 그 행이 오지 않으면 서지 않는다."""
     whole = _pretended("A1")
     assert {row["ord_dt"] for row in whole["rows"]} == {"현지"}
     assert proofs.judge([whole]).proofs == {LOCAL}
     for at in range(len(whole["rows"])):
-        late = _with(whole, (at, "asked"), "한국의 오늘까지만")
+        late = _with(whole, (at, "asked"), "하루 더 물어야 온다")
         found = proofs.judge([*_all_but("A1"), whole, late])
         assert found.items["A1"] is Verdict.COUNTER
         assert LOCAL not in found.proofs
         assert proofs.opened(found.proofs, found.items) == set()
 
 
-def test_numbers_that_began_again_can_still_stand() -> None:
-    """스펙의 한계다. 정규장의 처음에 다시 시작해도 뒤의 번호가 크면 모른다."""
-    assert "다시 시작하거나" in _section()
+@pytest.mark.parametrize("days", [0, 1, 7], ids=["same_day", "next_day", "a_week"])
+@pytest.mark.parametrize("korean", [True, False], ids=["korean_cut", "local_cut"])
+def test_the_answer_about_the_period_does_not_depend_on_when_it_is_read(
+    days: int, korean: bool
+) -> None:
+    """현지의 오후에 낸 행을 ``days`` 일 뒤에 읽는다. 내역을 거르는 날짜는 둘 중 하나다.
+
+    「현지의 오늘까지」로 물으면 날이 바뀐 뒤에는 어느 쪽이든 행이 와서 가르지 못한다.
+    """
+    local = date(2031, 1, 6)
+    kept = local + timedelta(days=korean)
+    came_by_today = kept <= local + timedelta(days=days)
+    assert came_by_today is (days > 0 or not korean)
+    true = {
+        "그 현지 날짜까지": kept <= local,
+        "하루 더 물어야 온다": local < kept <= local + timedelta(days=1),
+    }
+    cell = proofs.LOOKS["A1"].rows["asked"]
+    said = [v for v in (cell.good, cell.bad) if true[v]]
+    assert len(said) == 1
+    record = _pretended("A1")
+    for row in record["rows"]:
+        row["asked"] = said[0]
+    assert (LOCAL in proofs.judge([record]).proofs) is not korean
+
+
+def test_numbers_that_began_again_or_apart_can_still_stand() -> None:
+    """스펙의 한계다. 정규장의 처음에 다시 시작해도, 셋째인 도구의 번호를 따로 매겨도
+    뒤의 번호가 크면 모른다."""
+    assert "다시 시작하거나 앱과 도구의 번호가 따로 매겨지는" in _section()
     for numbers, stands in (
         ((100, 150, 900, 2000), True),
         ((100, 50, 900, 2000), False),
+        ((100, 150, 160, 170), True),
+        ((100, 150, 10, 170), False),
     ):
         words = ["처음"]
         words += ["크다" if a < b else "작다" for a, b in itertools.pairwise(numbers)]
@@ -831,7 +861,7 @@ def test_an_order_that_outlived_the_day_keeps_the_live_account_shut() -> None:
 def test_the_limits_of_the_spec_are_those_of_the_lock() -> None:
     """꼴만 맞는 코드를 받고, 판정하지 않는 항목의 기록이 없어도 막지 않는다."""
     said = _section()
-    assert "응답의 코드는 꼴만 본다" in said
+    assert "꼴만 맞는 응답의 코드" in said
     for item in ("A4", "B2"):
         unknown = _with(_pretended(item), (None, "code"), "ZZZZ9999")
         assert proofs.record_faults(unknown) == []
@@ -843,6 +873,19 @@ def test_the_limits_of_the_spec_are_those_of_the_lock() -> None:
     early = _with(_pretended("B3"), (None, "read"), "1분 뒤")
     assert proofs.judge([early]).proofs == set()
     assert proofs.judge([_pretended("B3")]).proofs == {FINAL}
+
+
+def test_a_record_against_it_that_is_taken_away_is_not_seen() -> None:
+    """스펙의 한계다. 지우거나 「모름」으로 바꾼 반례와 오래된 달을 잠금은 모른다."""
+    said = _section()
+    assert "반례의 기록을 지우거나 「모름」으로 바꾸는 것, 달이 오래된 기록" in said
+    whole = _all_but()
+    against = _with(_pretended("B3"), (None, "later"), "늘었다")
+    hidden = _with(against, (None, "later"), "모름")
+    old = [_with(one, (None, "month"), "2001-01") for one in whole]
+    assert proofs.lock_faults(OPEN, ALL, [*whole, against], NOW) != []
+    for records in (whole, [*whole, hidden], old):
+        assert proofs.lock_faults(OPEN, ALL, records, NOW) == []
 
 
 # ── 스펙 ─────────────────────────────────────────────────────────────────────
@@ -876,7 +919,7 @@ def test_the_table_of_the_spec_is_the_judged_one() -> None:
     assert noted == set(TABLE) - set(JUDGED)
     assert proofs.SEEN_WITHIN == fill_scheduler.UNSEEN_POLLS == 3
     assert "셋째 폴" in rows["A2"][2]
-    assert "제품이 묻는 기간(현지의 오늘까지)으로 물어 그 행이 왔는가" in rows["A1"][1]
+    assert "조회의 끝을 그 행의 현지 날짜로 두고 물어도 그 행이 왔는가" in rows["A1"][1]
     assert "바로 앞의 구간과 바로 뒤의 구간에 행이 다 있다" in rows["A5"][2]
     assert "5분 뒤나 더 늦게" in rows["B3"][1]
     assert "B4의 반례의 기록이 없다" in _section()
