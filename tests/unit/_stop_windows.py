@@ -80,6 +80,7 @@ async def window(desk: Desk, cell: str) -> str:
     붙든 주문은 정지가 끝난 뒤에 놓아, 기계의 빠르기와 상관없이 차례가 하나다.
     """
     how, entry, place, side, kind = cell.split("/")
+    earlier = asyncio.all_tasks()
     submissions: Any = getattr(desk.tracker, "submissions", None)
     if place in ("record", "late") and submissions is None:
         return ""
@@ -132,6 +133,8 @@ async def window(desk: Desk, cell: str) -> str:
     going = [task for task in (asked, stopping) if task is not None]
     await asyncio.wait_for(asyncio.gather(*going, return_exceptions=True), 30.0)
     await hooks_done(desk.bot)
+    # 끊긴 제출이 남긴 일이 뒤늦게 내는 주문도 센다.
+    await until(lambda: not asyncio.all_tasks() - earlier, "창이 띄운 일의 끝")
     made = list(desk.exchange.orders.values())[before:]
     if not made:
         return "나가지 않음"
