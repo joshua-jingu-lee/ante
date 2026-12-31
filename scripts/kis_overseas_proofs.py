@@ -83,6 +83,7 @@ NUMBERS = {
     "path": Cell("앱,도구"),
     "session": Cell(",".join(SESSIONS)),
     "than_previous": Cell(f"{FIRST},크다", "같다,작다"),
+    "branch_to_previous": Cell(f"{FIRST},같다", short="다르다"),
 }
 SHAPE = {
     "number_to_order": Cell("다르다", "같다,없다"),
@@ -132,6 +133,8 @@ LOOKS: dict[str, Look] = {
     "B4": Look({"next_day": Cell("없다", "있다")}),
     "B5": Look({"number": Cell("그대로다,새 번호다"), "seen": Cell("한 행,여러 행")}),
     "B6": Look({"amended_quantity": Cell("전체 수량,남은 수량")}),
+    "B7": Look({"dollars_to_app": Cell("같다,다르다")}),
+    "B8": Look({"nyse_shown": Cell("보인다,안 보인다")}),
 }
 JUDGED = ("A1", "A2", "A3", "A4", "A5", "A6", "B1", "B2", "B3", "B4")
 "판정이 답하는 항목. 나머지는 본 것을 적기만 한다."
@@ -186,8 +189,10 @@ def _weigh(record: Record, skip: Collection[str] = ()) -> Verdict:
 def _in_order(rows: list[Record]) -> bool:
     """「처음」이 첫 행 하나뿐이고 세션이 뒤로 가지 않는지."""
     at = [SESSIONS.index(r["session"]) for r in rows if r.get("session") in SESSIONS]
-    firsts = [row.get("than_previous") == FIRST for row in rows]
-    return firsts == [n == 0 for n in range(len(rows))] and at == sorted(at)
+    alone = [n == 0 for n in range(len(rows))]
+    told = ("than_previous", "branch_to_previous")
+    firsts = all([row.get(key) == FIRST for row in rows] == alone for key in told)
+    return firsts and at == sorted(at)
 
 
 def _crossed(days: Iterable[Record]) -> bool:

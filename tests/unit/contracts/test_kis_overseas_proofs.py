@@ -72,6 +72,7 @@ NUMBER = {
     "path": ("앱 도구", ""),
     "session": ("프리장 정규장의_자정_앞 정규장의_자정_뒤 애프터장", ""),
     "than_previous": ("처음 크다", "같다 작다"),
+    "branch_to_previous": ("처음 같다", "다르다"),
 }
 LATE = ("직후 1분_뒤 5분_뒤 더_늦게", "")
 TABLE: dict[str, tuple[dict[str, tuple[str, str]], dict[str, tuple[str, str]]]] = {
@@ -137,6 +138,8 @@ TABLE: dict[str, tuple[dict[str, tuple[str, str]], dict[str, tuple[str, str]]]] 
     "B4": ({"next_day": ("없다", "있다")}, {}),
     "B5": ({"number": ("그대로다 새_번호다", ""), "seen": ("한_행 여러_행", "")}, {}),
     "B6": ({"amended_quantity": ("전체_수량 남은_수량", "")}, {}),
+    "B7": ({"dollars_to_app": ("같다 다르다", "")}, {}),
+    "B8": ({"nyse_shown": ("보인다 안_보인다", "")}, {}),
 }
 "항목마다의 (칸, 행의 칸). 칸은 (서는 값, 서지 않는 값)이고 밑줄은 빈칸이다."
 HEAD = {"source": ("실제", "만든_자료"), "month": ("2031-01 2031-12", "")}
@@ -146,6 +149,7 @@ SHORT = {("source", "만든 자료"), ("all_rows", "일부"), ("amended", "끝�
     ("why", "다른 까닭"),
     ("read", "직후"),
     ("read", "1분 뒤"),
+    ("branch_to_previous", "다르다"),
 }
 "서지 않으나 반례도 아닌 값."
 JUDGED = ("A1", "A2", "A3", "A4", "A5", "A6", "B1", "B2", "B3", "B4")
@@ -172,8 +176,12 @@ def _values(texts: str) -> list[str]:
 
 
 def _day(item: str, *rows: tuple[str, str, str]) -> dict[str, Any]:
-    keys = ("path", "session", "than_previous")
-    made = [dict(zip(keys, row, strict=True)) for row in rows]
+    """채번지점은 「처음」인 행 말고는 모두 앞의 행과 같다."""
+    keys = ("path", "session", "than_previous", "branch_to_previous")
+    made = [
+        dict(zip(keys, (*row, "처음" if row[2] == "처음" else "같다"), strict=True))
+        for row in rows
+    ]
     return {
         "item": item,
         "source": "실제",
@@ -325,7 +333,8 @@ def test_every_value_of_every_cell(item: str) -> None:
                 continue
             key = (spot[1], value)
             want = Verdict.COUNTER
-            if value in ("모름", None):
+            no_first = spot == (0, "branch_to_previous")
+            if value in ("모름", None) or no_first:
                 want = Verdict.VAGUE
             elif key in SHORT:
                 want = Verdict.SHORT
@@ -390,6 +399,21 @@ def test_every_order_of_the_numbers() -> None:
     assert stood == 2**4 - 2
 
 
+def test_every_branch_of_the_numbers() -> None:
+    """번호가 커져도 채번지점이 한 번이라도 다르거나 모르면 서지 않는다."""
+    stood = []
+    values = ("처음", "같다", "다르다", "모름", None)
+    for branches in itertools.product(values, repeat=len(WHOLE)):
+        day = _day("A5", *WHOLE)
+        for at, branch in enumerate(branches):
+            day = _with(day, (at, "branch_to_previous"), branch)
+        found = proofs.judge([day])
+        assert found.items["A5"] is not Verdict.COUNTER
+        if ONCE in found.proofs:
+            stood.append(branches)
+    assert stood == [("처음", "같다", "같다", "같다")]
+
+
 def _record_rule(record: dict[str, Any], skip: Iterable[str] = ()) -> str:
     """기록 하나의 답을 손으로 적은 표에서 다시 정한 것."""
     cells, row = TABLE[record["item"]]
@@ -406,7 +430,10 @@ def _record_rule(record: dict[str, Any], skip: Iterable[str] = ()) -> str:
     if row is NUMBER:
         than = [one["than_previous"] for one in rows]
         at = [_values(NUMBER["session"][0]).index(one["session"]) for one in rows]
+        branch = [one["branch_to_previous"] for one in rows]
         if than != ["처음", *["크다"] * (len(rows) - 1)] or at != sorted(at):
+            return "안 섰다"
+        if branch != ["처음", *["같다"] * (len(rows) - 1)]:
             return "안 섰다"
     return "섰다"
 
@@ -445,7 +472,9 @@ def _shaken(dice: random.Random, item: str) -> dict[str, Any]:
         kept = sorted(dice.sample(range(len(rows)), dice.randrange(len(rows) + 1)))
         record["rows"] = [rows[n] for n in kept]
         if kept and item in ("A5", "B1"):
-            record["rows"][0]["than_previous"] = "처음"
+            record["rows"][0] |= dict.fromkeys(
+                ("than_previous", "branch_to_previous"), "처음"
+            )
     cells, row = TABLE[item]
     for _ in range(dice.choice((0, 0, 0, 1, 2))):
         spots: list[tuple[int | None, str]] = [(None, k) for k in {**HEAD, **cells}]
