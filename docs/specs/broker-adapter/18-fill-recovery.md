@@ -27,7 +27,7 @@ ante가 제출한 주문은 (모의투자·실전투자 모두) 내부 체결·
   는다(6.2절).
 - **잔고-역도출 fallback (position-derived bounded fallback)**: 백스톱이 당일
   0건을 줄 때만, 잔고(`get_positions`, 체결기준 즉시반영) 증분에서 self-submitted
-  체결을 보수적으로 역도출. **KIS paper 한정 기본 활성**, bounded. 상세는 §11.
+  체결을 보수적으로 역도출. **국내 KIS의 모의투자 한정 기본 활성**, bounded. 상세는 §11.
 
 두 경로는 모두 **단일 멱등 choke point(`FillApplier`)** 로 수렴한다. 어느
 경로로 같은 체결을 몇 번 관측하든 포지션은 **정확히 한 번** 반영된다.
@@ -616,7 +616,7 @@ pagination)를 **1회** 폴해 다운타임 중 발생한 체결을 `FillApplier
    **복구**한다. 복구된 주문은 `filled`/`partially_filled`로 전이된다.
 3. **2의 복구가 끝난 뒤**, 남아 있는 open buy capacity(`Σ(ordered_qty -
    recorded_filled_qty) > 0`)에 대해서만 §11 **잔고-역도출 fallback**을 적용한다
-   (KIS paper 한정 기본 활성). ccld가 체결을 주면 capacity가 advance되어 fallback
+   (국내 KIS의 모의투자 한정 기본 활성). ccld가 체결을 주면 capacity가 advance되어 fallback
    대상이 없으므로 자동으로 건너뛴다.
 4. **2·3이 끝난 뒤에만** §8의 EOD 만료(`expire_stale`)를 돌린다.
 5. 폴의 끝에서 스톱지정가의 감시(§6.4)를 판정한다.
@@ -1019,7 +1019,7 @@ outbox가 없는 구성에만 있다.
 역도출**해 `FillApplier.apply_cumulative`로 멱등 수렴한다. fallback은 **새 권위자를
 만들지 않으며**, §5 FillApplier 단일 멱등 choke point를 그대로 재사용한다.
 
-본 절의 normative 문장은 **KIS paper(`is_paper=true`) 한정 기본 활성**을 전제로
+본 절의 normative 문장은 **국내 KIS의 모의투자(`is_paper=true`) 한정 기본 활성**을 전제로
 한다(§11.6). live 적용 범위는 §11.6 gate(실전 `TTTC0081R` 검증 포함)에 따른다.
 
 **fallback 방향 한정 — buy-only (normative, #2351):** 본 fallback 은 **매수(buy)
@@ -1174,11 +1174,11 @@ D+1 ccld 백스톱으로 반영되며, fallback이 외부분을 흡수하지 않
 
 ### 11.6 적용 범위 (모의 기본 · 실전 분리)
 
-- **KIS paper(`is_paper=true`) 한정 기본 활성**. KIS 공식 일별 결제기준 원장의
+- **국내 KIS의 모의투자(`is_paper=true`) 한정 기본 활성**. 켜는지는 [어댑터의 답 하나](04-broker-adapter-interface.md)다. KIS 공식 일별 결제기준 원장의
   당일 지연 **가능성**(tr_id 세대 무관)에 대한 멱등 백스톱 방어선으로 기본
   켠다. 신 tr_id(`VTTC0081R`)가 모의 당일 체결을 정상 반환하면 fallback은
   excess 0 수렴으로 no-op이라(§11.2) 기본 활성이 정상 동작을 바꾸지 않는다.
-- **근거의 목록([09](09-kis-overseas-adapter.md#취소로-끝났다))을 쓰는 어댑터는 모의투자여도 메우지 않고 잔고도 묻지 않는다(#3966)**.
+- **해외 어댑터는 모의투자여도 메우지 않고 잔고도 묻지 않는다(#3966, #3968)**. 내역이 늦다는 근거가 없고, 메우기는 되돌릴 수 없다.
   알려진 한계: 해외의 모의투자의 체결 내역이 늦으면 체결도 늦게 반영된다. 끝내 보이지 않으면 「보이지 않는 주문」(§5.4)의 보류와
   알림이 맡는다.
 - **live는 capability/config flag로 분리**한다. `EXCG_ID_DVSN_CD`·신

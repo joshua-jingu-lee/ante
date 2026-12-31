@@ -20,6 +20,8 @@ BrokerAdapter는 증권사 API 어댑터의 추상 기본 클래스다. 생성 �
 
 어댑터는 증권사가 받는 주문 유형만 받는다([D-025](../../decisions/D-025-order-types-follow-the-broker.md)). 어댑터의 답은 클래스 메서드 `accepted_order_types(broker_config)`이고, 정의가 없으면 빈 집합이다. 계좌의 답은 `src/ante/broker/order_types.py`의 `account_order_types`이며 증권사에 연결하지 않는다. 가상 계좌는 같은 타입의 실전 계좌가 받는 유형 가운데 시장가와 지정가만 받는다. 알려진 한계: 모의 여부(`is_paper`)가 인증정보에만 저장된 계좌는 모의투자로 읽는다. 지금의 명령은 그 키를 인증정보에 쓰지 않는다. 받지 않는 유형은 규칙 엔진이 예산을 잡기 전에 거부한다([rule-engine/07](../rule-engine/07-rule-engine-core.md#받지-않는-주문-유형)).
 
+체결 내역이 늦을 때 보유로 체결을 메우는지([18](18-fill-recovery.md) §11)는 어댑터의 답 `backfills_from_holdings()` 하나다(#3968). 기본은 「아니다」이고 국내 KIS 어댑터만 모의투자이면 「그렇다」다.
+
 | 계좌 | 받는 유형 |
 |---|---|
 | 가상 계좌(`kis-domestic`, `mock`, `test`) | `market`, `limit` |
