@@ -185,6 +185,7 @@ WRITES_LEFT = [
     ("OrderSubmissions.__init__", "self._left"),
     ("OrderSubmissions.initialize", "self._left"),
     ("OrderSubmissions.initialize", "self._left[order_id]"),
+    ("OrderSubmissions.tracked", "self._left[order_id]"),
     ("OrderSubmissions.tracked", "self._left.pop(order_id, None)"),
     ("OrderSubmissions.saw", "self._left[order_id]"),
     ("OrderSubmissions.finish", "self._left[order_id]"),

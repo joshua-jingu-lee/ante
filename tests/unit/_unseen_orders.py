@@ -187,7 +187,9 @@ class Till(Desk):
                 exchange="US",
             )
         )
-        await self.tracker.submissions.close(name, alive=True, number=None)
+        store = self.tracker.submissions
+        await store.close(name, alive=True, number=None)
+        store.finish(name, alive=True, number=None, told=True)
 
     async def unknown(self) -> str:
         """모르는 주문마다의 글자. ``?`` 모름, ``.`` 끝났으나 남음. 지운 것은 없다."""

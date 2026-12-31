@@ -67,13 +67,14 @@ class Unanswered:
 class NoticeKind(Enum):
     """알릴 일의 종류. 차례로 찾지 못해 끝냄, 가를 수 없음, 행이나 봇이 여럿이다.
 
-    뒤의 둘은 짝의 함수가 내지 않는다: 아직 모름, 체결이 있는 짝이 보임."""
+    뒤의 셋은 짝의 함수가 내지 않는다: 아직 모름, 체결이 있는 짝이 보임, 붙임."""
 
     NOT_FOUND = auto()
     UNCLEAR = auto()
     SEVERAL = auto()
     LEFT = auto()
     APPEARED = auto()
+    ATTACHED = auto()
 
 
 @dataclass(slots=True)
@@ -146,6 +147,7 @@ def match_submissions(
     ``nameless`` 는 번호 없는 체결의 종목, ``known`` 은 추적이 아는 (견주는 번호, 날짜),
     ``sending`` 과 ``changed`` 는 보내는 중인 주문과 취소하거나 정정한 주문이다."""
     found, seen = Matches([], [], []), _unknown(rows, known)
+    missing: list[Unanswered] = []
     groups: dict[tuple[bool, Terms], list[Unanswered]] = {}
     for order in orders if whole and all(row.dated for row in rows) else ():
         market, sent = order.order_type == "market", order.terms
@@ -173,22 +175,17 @@ def match_submissions(
             if any(same_terms(row_terms(row), o) is not False for o in others)
         ]
         several = len(picked) > len(group) or len({o.bot_id for o in group}) > 1
-        paid = [(row.filled or 0) * (row.amount("price") or 0) for row in picked]
-        if over and several and len(picked) > 1 and 0 in paid:
-            doubtful = picked
         if doubtful or (picked and several):
             kind = NoticeKind.UNCLEAR if doubtful else NoticeKind.SEVERAL
             if over or not doubtful:
                 found.notices.append((kind, group, doubtful or picked))
-            if doubtful or not over:
-                continue
-        ranked = sorted(
-            zip(paid, picked), key=lambda p: p[0], reverse=terms.side == "buy"
-        )
-        found.attached += [(o, row) for o, (_, row) in zip(group, ranked)]
-        found.ended += group[len(picked) :] if over else []
+            found.ended += group if over and not doubtful else []
+            continue
+        found.attached += zip(group, picked)
+        missing += group[len(picked) :] if over else []
+    found.ended += missing
     taken = [row for _, row in found.attached]
-    for order in found.ended:
+    for order in missing:
         left = [
             row
             for row, _ in seen

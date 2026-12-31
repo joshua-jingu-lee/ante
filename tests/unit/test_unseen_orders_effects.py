@@ -198,8 +198,9 @@ async def test_the_refused_buy_says_when_the_unknown_order_never_ends_itself(
     [told] = [n for n in at.told if "매수를 내지 않음" in n.title]
     assert at.order_id in told.message
     assert (
-        "증권사가 접수했는지 모르는 주문입니다. 주문을 낸 날이 지나 그 날의 체결 "
-        f"내역으로 끝나면 풀립니다. {f'{NEVER} ' if lists else ''}더 기다리지 않으려면 "
+        "증권사가 접수했는지 모르는 주문입니다. 체결 내역에서 찾아 붙이거나, 낸 날이 "
+        f"지나 그 날의 내역으로 끝내면 풀립니다. {f'{NEVER} ' if lists else ''}"
+        "더 기다리지 않으려면 "
         "앱에서 이 주문과 보유를 정리한 뒤 봇을 정지하고 지우세요: "
     ) in told.message
 

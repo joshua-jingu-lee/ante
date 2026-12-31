@@ -137,7 +137,7 @@ def holders(sources: _Sources) -> set[_Site]:
     }
 
 
-def test_the_provisional_is_touched_only_in_the_listed_places() -> None:
+def test_the_provisional_is_sent_only_in_the_listed_places() -> None:
     assert holders(_sources()) == HOLDERS
     line = '        held_qty = position["quantity"]\n'.replace("        ", " " * 12)
     more = _changed("trade/position.py", line, line + " " * 12 + "_ = record.held\n")
