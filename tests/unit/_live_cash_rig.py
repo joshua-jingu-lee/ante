@@ -114,6 +114,9 @@ class Bank:
             "total_profit_loss": 0.0,
         }
 
+    def backfills_from_holdings(self) -> bool:
+        return self.is_paper
+
     async def get_buyable(self, symbol: str) -> dict[str, float]:
         return {"order_buyable_amount": float(self.reported)}
 

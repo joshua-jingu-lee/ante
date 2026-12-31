@@ -232,9 +232,7 @@ FORMATS: dict[str, Counter[tuple[str, str]]] = {
             ("broker/stop_limit_watch.py", "notification"): 4,
             ("broker/kis.py", "place_order"): 1,
             ("gateway/gateway.py", "_log_submitted"): 1,
-            ("trade/reconciler.py", "_publish_self_submitted"): 2,
-            ("trade/reconciler.py", "detect_account_level"): 2,
-            ("trade/reconciler.py", "reconcile"): 2,
+            ("trade/reconciler.py", "_shares"): 1,
             (RECORDER, "_on_filled"): 2,
         }
     ),

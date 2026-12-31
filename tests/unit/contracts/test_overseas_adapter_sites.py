@@ -204,6 +204,7 @@ INHERITED = {
     "living_orders",
     "ask_living_orders",
     "answer_limit",
+    "backfills_from_holdings",
 }
 LABELS = {
     "broker_id",

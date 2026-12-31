@@ -37,9 +37,9 @@ NO_REQUEST = {
     ("_hold_unseen", "self._broker"),
     ("_let_go", "self._broker"),
     ("catch_up_once", "self._broker.tell_incomplete_list"),
-    ("_apply_position_fallback", "self._broker"),
+    ("_apply_position_fallback", "self._broker.backfills_from_holdings"),
 }
-"증권사에 묻지 않는 자리. 적는 것, 알림, 모의투자인지와 근거의 목록을 읽는 것이다."
+"증권사에 묻지 않는 자리. 적는 것, 알림, 메우는지와 근거의 목록을 읽는 것이다."
 HISTORY_CALLERS = {
     (POLLER, f"{OWNER}._ask"),
     ("ipc/registry.py", "_handle_broker_order_history"),

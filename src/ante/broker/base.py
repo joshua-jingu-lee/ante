@@ -118,6 +118,10 @@ class BrokerAdapter(ABC):
         """이 설정의 계좌가 받는 주문 유형. 정의하지 않은 어댑터는 빈 집합이다."""
         return frozenset()
 
+    def backfills_from_holdings(self) -> bool:
+        """체결 내역이 늦을 때 보유로 체결을 메우는지. 기본은 메우지 않는다."""
+        return False
+
     def bind_account(self, account_id: str, eventbus: EventBus) -> None:
         """어댑터가 맡은 계좌와 알림을 낼 버스를 묶는다. 기본은 하지 않는다."""
         return None
