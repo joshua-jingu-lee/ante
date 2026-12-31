@@ -280,6 +280,19 @@ class Database:
                 await self._best_effort_rollback(conn)
                 raise
 
+    @staticmethod
+    async def _write_rows(
+        conn: aiosqlite.Connection,
+        sql: str,
+        params: tuple[Any, ...],
+        *,
+        first_only: bool,
+    ) -> list[dict[str, Any]]:
+        """실행, 행 받기, 커서 닫기를 DB 스레드의 일 하나로 끝낸다."""
+        call: Callable[..., Awaitable[list[sqlite3.Row]]] = conn._execute
+        rows = await call(_read_rows, conn._conn, sql, params, first_only)
+        return [dict(row) for row in rows]
+
     async def _read(
         self,
         sql: str,
@@ -317,19 +330,16 @@ class Database:
         """
         conn = self._get_writer()
         if self._in_transaction:
-            async with conn.execute(sql, params) as cursor:
-                row = await cursor.fetchone()
-                return dict(row) if row else None
+            rows = await self._write_rows(conn, sql, params, first_only=True)
+            return rows[0] if rows else None
         async with self._write_lock:
             try:
-                async with conn.execute(sql, params) as cursor:
-                    row = await cursor.fetchone()
-                    result = dict(row) if row else None
+                rows = await self._write_rows(conn, sql, params, first_only=True)
                 await conn.commit()
             except BaseException:
                 await self._best_effort_rollback(conn)
                 raise
-        return result
+        return rows[0] if rows else None
 
     async def execute_fetch_all(
         self, sql: str, params: tuple[Any, ...] = ()
@@ -345,19 +355,15 @@ class Database:
         """
         conn = self._get_writer()
         if self._in_transaction:
-            async with conn.execute(sql, params) as cursor:
-                rows = await cursor.fetchall()
-                return [dict(row) for row in rows]
+            return await self._write_rows(conn, sql, params, first_only=False)
         async with self._write_lock:
             try:
-                async with conn.execute(sql, params) as cursor:
-                    rows = await cursor.fetchall()
-                    result = [dict(row) for row in rows]
+                rows = await self._write_rows(conn, sql, params, first_only=False)
                 await conn.commit()
             except BaseException:
                 await self._best_effort_rollback(conn)
                 raise
-        return result
+        return rows
 
     async def fetch_all(
         self,
