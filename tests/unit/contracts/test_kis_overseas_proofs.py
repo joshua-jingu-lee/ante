@@ -17,6 +17,7 @@ import ast
 import importlib.util
 import itertools
 import json
+import random
 import re
 import sys
 from collections.abc import Iterable, Iterator
@@ -27,6 +28,7 @@ import pytest
 
 from ante.account.presets import VIRTUAL_ONLY_BROKER_TYPES
 from ante.broker.base import HistoryProof
+from ante.broker.kis import GATEWAY_MSG_CODE_PREFIXES
 from ante.broker.registry import BROKER_REGISTRY
 from ante.gateway.cancel_confirm import NEEDED
 from tests.unit.contracts.test_broker_departures import _changed, _sources, _walk
@@ -56,7 +58,7 @@ ALL = frozenset(HistoryProof)
 # ── 손으로 적은 표 ───────────────────────────────────────────────────────────
 
 STATUS = ("완료", "거부 전송 빈_글 모르는_글")
-CODE = ("APBK0000 EGW00000", "")
+CODE = ("APBK0000 MCA00000", "")
 SAME = ("같다", "다르다")
 DAY = {"all_rows": ("모두", "일부")}
 NUMBER = {
@@ -110,6 +112,7 @@ TABLE: dict[str, tuple[dict[str, tuple[str, str]], dict[str, tuple[str, str]]]] 
             "target": ("앱에서_정정한_옛_번호", ""),
             "amended": ("살아_있다", "끝났다"),
             "sent": ("거부됐다", "받아졌다"),
+            "why": ("정정한_번호라서", "다른_까닭"),
             "code": CODE,
         },
         {},
@@ -119,10 +122,11 @@ TABLE: dict[str, tuple[dict[str, tuple[str, str]], dict[str, tuple[str, str]]]] 
             "filled": ("일부", "없다 전부"),
             "cancel_status": STATUS,
             "later": ("그대로다", "늘었다"),
+            "read": ("5분_뒤 더_늦게", "직후 1분_뒤"),
         },
         {},
     ),
-    "B4": ({"next_day": ("있다 없다", "")}, {}),
+    "B4": ({"next_day": ("없다", "있다")}, {}),
     "B5": ({"number": ("그대로다 새_번호다", ""), "seen": ("한_행 여러_행", "")}, {}),
     "B6": ({"amended_quantity": ("전체_수량 남은_수량", "")}, {}),
 }
@@ -131,9 +135,12 @@ HEAD = {"source": ("실제", "만든_자료"), "month": ("2031-01 2031-12", "")}
 SHORT = {("source", "만든 자료"), ("all_rows", "일부"), ("amended", "끝났다")} | {
     ("filled", "없다"),
     ("filled", "전부"),
+    ("why", "다른 까닭"),
+    ("read", "직후"),
+    ("read", "1분 뒤"),
 }
 "서지 않으나 반례도 아닌 값."
-JUDGED = ("A1", "A2", "A3", "A4", "A5", "A6", "B1", "B2", "B3")
+JUDGED = ("A1", "A2", "A3", "A4", "A5", "A6", "B1", "B2", "B3", "B4")
 SHAPE = {
     "number_to_order",
     "number_to_row",
@@ -236,6 +243,7 @@ def _states(item: str) -> dict[str, list[dict[str, Any]]]:
         "B1": ((1, "than_previous"), "같다"),
         "B2": ((None, "sent"), "받아졌다"),
         "B3": ((None, "later"), "늘었다"),
+        "B4": ((None, "next_day"), "있다"),
     }[item]
     return {
         "서다": [good],
@@ -246,6 +254,10 @@ def _states(item: str) -> dict[str, list[dict[str, Any]]]:
         "반례": [good, _with(good, spot, bad), good],
         "만든 자료": [_with(good, (None, "source"), "만든 자료")],
     }
+
+
+def _stood(found: Any) -> set[str]:
+    return {item for item, verdict in found.items.items() if verdict is Verdict.STOOD}
 
 
 def _expected(states: dict[str, str]) -> set[HistoryProof]:
@@ -266,9 +278,11 @@ def test_every_pair_of_items_in_every_state(rest: str) -> None:
             chosen = {**dict.fromkeys(JUDGED, rest), one: first, other: second}
             found = proofs.judge(r for i, s in chosen.items() for r in states[i][s])
             assert found.proofs == _expected(chosen), chosen
-            assert found.stood == {i for i, s in chosen.items() if s == "서다"}, chosen
+            assert _stood(found) == {i for i, s in chosen.items() if s == "서다"}, (
+                chosen
+            )
             count += 1
-    assert count == 36 * 49
+    assert count == 45 * 49
 
 
 def test_the_two_records_of_the_numbers_in_every_state() -> None:
@@ -325,7 +339,7 @@ def test_no_two_vague_or_missing_cells_stand(item: str) -> None:
             found = proofs.judge([record])
             assert found.proofs == set()
             only_shape = item == "A4" and {one[1], other[1]} <= SHAPE
-            assert found.stood == ({"A4"} if only_shape else set())
+            assert _stood(found) == ({"A4"} if only_shape else set())
 
 
 def test_the_dates_and_the_fills_need_both_kinds_of_rows() -> None:
@@ -339,16 +353,12 @@ def test_the_dates_and_the_fills_need_both_kinds_of_rows() -> None:
 
 
 def _numbers_stand(rows: Iterable[tuple[str, str, str]]) -> bool:
-    """번호의 근거를 다른 꼴로 적은 것."""
+    """번호의 근거를 다른 꼴로 적은 것. 넷까지의 행이면 구간마다 하나씩이다."""
     paths, sessions, than = zip(*rows, strict=True)
-    order = " ".join(_values(NUMBER["session"][0]))
     return (
         set(paths) == {"앱", "도구"}
         and than == ("처음", *["크다"] * (len(than) - 1))
-        and sessions[0] == PRE
-        and sessions[-1] == LATE_HOURS
-        and all(order.find(a) <= order.find(b) for a, b in itertools.pairwise(sessions))
-        and "모름" not in sessions
+        and sessions == (PRE, BEFORE, AFTER, LATE_HOURS)
     )
 
 
@@ -357,11 +367,10 @@ def _every_day() -> Iterator[tuple[tuple[str, str, str], ...]]:
     than = ("처음", "크다", "같다", "작다", "모름")
     yield from itertools.product(itertools.product(paths, sessions, than), repeat=2)
     known = list(itertools.product(("앱", "도구"), sessions[:4]))
-    for places in itertools.product(known, repeat=3):
-        yield tuple(
-            (*place, word)
-            for place, word in zip(places, ("처음", "크다", "크다"), strict=True)
-        )
+    for count in (3, 4):
+        words = ("처음", *["크다"] * (count - 1))
+        for places in itertools.product(known, repeat=count):
+            yield tuple((*p, word) for p, word in zip(places, words, strict=True))
 
 
 def test_every_order_of_the_numbers() -> None:
@@ -370,13 +379,104 @@ def test_every_order_of_the_numbers() -> None:
         found = proofs.judge([_day("A5", *rows)])
         assert (ONCE in found.proofs) is _numbers_stand(rows), rows
         stood += ONCE in found.proofs
-    assert stood == 2 + 6 * 4
+    assert stood == 2**4 - 2
+
+
+def _record_rule(record: dict[str, Any], skip: Iterable[str] = ()) -> str:
+    """기록 하나의 답을 손으로 적은 표에서 다시 정한 것."""
+    cells, row = TABLE[record["item"]]
+    rows = record.get("rows", [])
+    seen = [(k, record.get(k), good) for k, (good, _) in {**HEAD, **cells}.items()]
+    seen += [(k, one.get(k), good) for one in rows for k, (good, _) in row.items()]
+    fallen = [(k, v) for k, v, good in seen if k not in skip and v not in _values(good)]
+    if any(v not in ("모름", None) and (k, v) not in SHORT for k, v in fallen):
+        return "반례"
+    kinds = {"A1": ("row", 2), "A5": ("path", 2), "A6": ("side", 2)}
+    key, count = kinds.get(record["item"], ("", 0))
+    if fallen or (row and not rows) or len({one.get(key) for one in rows}) < count:
+        return "안 섰다"
+    if row is NUMBER:
+        than = [one["than_previous"] for one in rows]
+        at = [_values(NUMBER["session"][0]).index(one["session"]) for one in rows]
+        if than != ["처음", *["크다"] * (len(rows) - 1)] or at != sorted(at):
+            return "안 섰다"
+    return "섰다"
+
+
+def _rule(records: list[dict[str, Any]]) -> tuple[set[HistoryProof], set[str]]:
+    """(선 근거, 선 항목)을 다시 정한 것."""
+
+    def stands(item: str, skip: Iterable[str] = ()) -> bool:
+        found = {_record_rule(r, skip) for r in records if r["item"] == item}
+        return "섰다" in found and "반례" not in found
+
+    def crossed(*items: str) -> bool:
+        days = [r for r in records if r["item"] in items and _record_rule(r) == "섰다"]
+        met = [{one["session"] for one in day["rows"]} for day in days]
+        edges = itertools.pairwise(_values(NUMBER["session"][0]))
+        return all(any({*edge} <= day for day in met) for edge in edges)
+
+    stood = {i for i in JUDGED if stands(i, SHAPE if i == "A4" else ())}
+    against = any(r["item"] == "B1" and _record_rule(r) == "반례" for r in records)
+    held = {
+        LOCAL: "A1" in stood,
+        ONCE: "A5" in stood and not against and crossed("A5", "B1"),
+        DONE: stands("A4") and "B2" in stood,
+        FINAL: "B3" in stood,
+    }
+    if not crossed("A5"):
+        stood.discard("A5")
+    return {proof for proof, good in held.items() if good}, stood
+
+
+def _shaken(dice: random.Random, item: str) -> dict[str, Any]:
+    """서는 기록에서 행의 수와 칸 몇을 아무렇게나 바꾼 것."""
+    record = _pretended(item)
+    if "rows" in record and dice.random() < 0.4:
+        rows = record["rows"]
+        kept = sorted(dice.sample(range(len(rows)), dice.randrange(len(rows) + 1)))
+        record["rows"] = [rows[n] for n in kept]
+        if kept and item in ("A5", "B1"):
+            record["rows"][0]["than_previous"] = "처음"
+    cells, row = TABLE[item]
+    for _ in range(dice.choice((0, 0, 0, 1, 2))):
+        spots: list[tuple[int | None, str]] = [(None, k) for k in {**HEAD, **cells}]
+        spots += [(n, k) for n in range(len(record.get("rows", []))) for k in row]
+        spot = dice.choice(spots)
+        good, rest = {**HEAD, **cells, **row}[spot[1]]
+        values = [*_values(good), *_values(rest), "모름", None]
+        record = _with(record, spot, dice.choice(values))
+    return record
+
+
+def test_shaken_records_stand_as_the_rule_written_apart() -> None:
+    dice = random.Random(4031)
+    stood = dict.fromkeys(HistoryProof, 0)
+    for _ in range(6000):
+        records = [
+            _shaken(dice, dice.choice(JUDGED)) for _ in range(dice.randint(3, 10))
+        ]
+        found = proofs.judge(records)
+        assert (found.proofs, _stood(found)) == _rule(records), records
+        for proof in found.proofs:
+            stood[proof] += 1
+    assert min(stood.values()) > 50, stood
+
+
+def test_the_codes_of_the_gateway_are_not_an_answer_of_the_broker() -> None:
+    """제품이 거부로 세지 않는 코드로는 취소의 답을 적지 못한다."""
+    for prefix in GATEWAY_MSG_CODE_PREFIXES:
+        code = prefix + "0" * (8 - len(prefix))
+        for item in ("A4", "B2"):
+            record = _with(_pretended(item), (None, "code"), code)
+            assert len(proofs.record_faults(record)) == 1, code
 
 
 def test_no_repeated_number_alone_does_not_stand() -> None:
     """번호가 겹치지 않고 커져도 한 길뿐이거나 빈 경계가 있으면 서지 않는다."""
     app = [(("앱"), session, than) for _, session, than in WHOLE]
-    for rows in (app, BLANK, WHOLE[:3], WHOLE[1:3]):
+    ends, missed = (WHOLE[0], WHOLE[2]), (WHOLE[0], *WHOLE[2:])
+    for rows in (app, BLANK, WHOLE[:3], WHOLE[1:3], ends, missed):
         first, *rest = rows
         day = _day("A5", (first[0], first[1], "처음"), *rest)
         assert proofs.judge([day]).proofs == set()
@@ -392,7 +492,7 @@ def test_a_cancel_of_the_old_number_that_went_through_is_against_it() -> None:
 def test_a_made_record_can_only_speak_against() -> None:
     made = [_with(_pretended(i), (None, "source"), "만든 자료") for i in JUDGED]
     found = proofs.judge(made)
-    assert (found.proofs, found.stood) == (set(), set())
+    assert (found.proofs, _stood(found)) == (set(), set())
     against = _with(made[0], (0, "ord_dt"), "한국")
     assert LOCAL not in proofs.judge([*_all_but(), against]).proofs
 
@@ -421,7 +521,20 @@ def test_a_key_that_is_not_a_cell_is_refused(key: str, tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "value",
-    ["", "완료됨", "0012345678", "2031-01-02", "2031-13", "매수,매도", 1, True, 0.5]
+    [
+        "EGW00201",
+        "IGW00001",
+        "OPSQ0002",
+        "",
+        "완료됨",
+        "0012345678",
+        "2031-01-02",
+        "2031-13",
+        "매수,매도",
+        1,
+        True,
+        0.5,
+    ]
     + [["완료"], {"완료": "완료"}],
     ids=repr,
 )
@@ -489,9 +602,21 @@ def _subsets(items: Iterable[Any]) -> list[frozenset[Any]]:
     return [frozenset(s) for n in sizes for s in itertools.combinations(known, n)]
 
 
+def _answers(stood: Iterable[str]) -> dict[str, Any]:
+    """그 항목만 선 답. 나머지는 빠졌다."""
+    return dict.fromkeys(JUDGED, Verdict.VAGUE) | dict.fromkeys(stood, Verdict.STOOD)
+
+
+def test_an_order_that_outlived_the_day_closes_the_whole_menu() -> None:
+    for verdict in Verdict:
+        answers = _answers(LIVE_ITEMS) | {"B4": verdict}
+        want = set() if verdict is Verdict.COUNTER else {"실전", "취소의 확인"}
+        assert proofs.opened(ALL, answers) == want, verdict
+
+
 def test_the_menu_is_the_written_one() -> None:
     opened = {
-        (listed, items): proofs.opened(listed, items)
+        (listed, items): proofs.opened(listed, _answers(items))
         for listed in _subsets(HistoryProof)
         for items in _subsets(LIVE_ITEMS)
     }
@@ -552,7 +677,8 @@ def test_control_a_reader_without_a_row_is_caught(line: str) -> None:
 
 # ── T3 잠금 ─────────────────────────────────────────────────────────────────
 
-OPEN = VIRTUAL_ONLY_BROKER_TYPES - {"kis-overseas"}
+OPEN = frozenset({"mock", "test"})
+CLOSED = OPEN | {"kis-overseas"}
 LISTED = frozenset({LOCAL, ONCE})
 
 
@@ -568,7 +694,7 @@ def test_opening_without_records_is_caught() -> None:
     assert proofs.lock_faults(OPEN, frozenset(), []) == gaps
     for proof in HistoryProof:
         fault = f"기록이 세우지 않은 근거: {proof.name}"
-        assert proofs.lock_faults(VIRTUAL_ONLY_BROKER_TYPES, {proof}, []) == [fault]
+        assert proofs.lock_faults(CLOSED, {proof}, []) == [fault]
 
 
 def test_opening_with_whole_records_passes() -> None:
@@ -596,7 +722,18 @@ def test_a_listed_proof_with_a_record_against_it_is_caught(
 ) -> None:
     records = [*_all_but(item), *_states(item)["반례"]]
     fault = f"기록이 세우지 않은 근거: {proof.name}"
-    assert proofs.lock_faults(VIRTUAL_ONLY_BROKER_TYPES, ALL, records) == [fault]
+    assert proofs.lock_faults(CLOSED, ALL, records) == [fault]
+
+
+def test_an_order_that_outlived_the_day_keeps_the_live_account_shut() -> None:
+    """본 적이 없거나 애매하면 막지 않고, 넘겨 산 기록이 하나라도 있으면 막는다."""
+    assert "넘겨 산 주문의 기록이 하나라도 있으면 실전을 막는다" in _section()
+    for state, records in _states("B4").items():
+        known = [*_all_but("B4"), *records]
+        want = ["실전에 모자란 것: B4"] if state in ("아니다", "반례") else []
+        assert proofs.lock_faults(OPEN, LISTED, known) == want, state
+        assert proofs.lock_faults(CLOSED, LISTED, known) == [], state
+        assert proofs.judge(known).proofs == ALL
 
 
 # ── 스펙 ─────────────────────────────────────────────────────────────────────
@@ -639,11 +776,14 @@ def test_the_menu_of_the_spec_is_the_script() -> None:
         held |= {HistoryProof[word] for word in re.findall(r"`([A-Z_]+)`", ground)}
         items |= set(re.findall(r"\b[AB][1-9]", ground))
         opened += [name] if name != "없음" else []
-        assert proofs.opened(held, items) == set(opened)
+        assert proofs.opened(held, _answers(items)) == set(opened)
         assert all(
-            proofs.opened(held - {proof}, items) != set(opened) for proof in held
+            proofs.opened(held - {proof}, _answers(items)) != set(opened)
+            for proof in held
         )
-        assert all(proofs.opened(held, items - {item}) == set() for item in items)
+        assert all(
+            proofs.opened(held, _answers(items - {item})) == set() for item in items
+        )
     assert opened == [proofs.LIVE, *proofs.FEATURES]
 
 

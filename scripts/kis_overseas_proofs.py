@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from ante.broker.base import HistoryProof
+from ante.broker.error_codes import GATEWAY_MSG_CODE_PREFIXES
 
 type Record = Mapping[str, Any]
 
@@ -70,7 +71,9 @@ HEAD = {
 }
 ORDER, SAME = Cell("a,b,c,d"), Cell("같다", "다르다")
 STATUS = Cell("완료", "거부,전송,빈 글,모르는 글")
-CODE = Cell(pattern=r"[A-Z]{4}[0-9]{4}|[A-Z]{3}[0-9]{5}")
+GATEWAY = "|".join(GATEWAY_MSG_CODE_PREFIXES)
+CODE = Cell(pattern=rf"(?!{GATEWAY})([A-Z]{{4}}[0-9]{{4}}|[A-Z]{{3}}[0-9]{{5}})")
+"게이트웨이의 코드는 증권사의 답이 아니라서 받지 않는다."
 DELAY = Cell("직후,1분 뒤,5분 뒤,더 늦게")
 SESSIONS = ("프리장", "정규장의 자정 앞", "정규장의 자정 뒤", "애프터장")
 FIRST = "처음"
@@ -102,12 +105,14 @@ AMENDED = {
     "target": Cell("앱에서 정정한 옛 번호"),
     "amended": Cell("살아 있다", short="끝났다"),
     "sent": Cell("거부됐다", "받아졌다"),
+    "why": Cell("정정한 번호라서", short="다른 까닭"),
     "code": CODE,
 }
 LATER = {
     "filled": Cell("일부", short="없다,전부"),
     "cancel_status": STATUS,
     "later": Cell("그대로다", "늘었다"),
+    "read": Cell("5분 뒤,더 늦게", short="직후,1분 뒤"),
 }
 LOOKS: dict[str, Look] = {
     "A1": Look(rows=DATES, both=("row", "취소", "매도")),
@@ -122,11 +127,11 @@ LOOKS: dict[str, Look] = {
     "B1": Look(DAY, NUMBERS),
     "B2": Look(AMENDED),
     "B3": Look(LATER),
-    "B4": Look({"next_day": Cell("있다,없다")}),
+    "B4": Look({"next_day": Cell("없다", "있다")}),
     "B5": Look({"number": Cell("그대로다,새 번호다"), "seen": Cell("한 행,여러 행")}),
     "B6": Look({"amended_quantity": Cell("전체 수량,남은 수량")}),
 }
-JUDGED = ("A1", "A2", "A3", "A4", "A5", "A6", "B1", "B2", "B3")
+JUDGED = ("A1", "A2", "A3", "A4", "A5", "A6", "B1", "B2", "B3", "B4")
 "판정이 답하는 항목. 나머지는 본 것을 적기만 한다."
 
 
@@ -184,12 +189,12 @@ def _in_order(rows: list[Record]) -> bool:
 
 
 def _crossed(days: Iterable[Record]) -> bool:
-    """경계 셋마다 앞뒤에 행이 있는 날이 있는지. 온전히 선 날만 센다."""
+    """경계 셋마다 바로 앞뒤의 구간에 행이 다 있는 날이 있는지. 선 날만 센다."""
     crossed: set[int] = set()
     for day in days:
         if _weigh(day) is Verdict.STOOD:
-            at = [SESSIONS.index(row["session"]) for row in day["rows"]]
-            crossed.update(range(min(at), max(at)))
+            at = {SESSIONS.index(row["session"]) for row in day["rows"]}
+            crossed.update(n for n in at if n + 1 in at)
     return len(crossed) == len(SESSIONS) - 1
 
 
@@ -199,10 +204,6 @@ class Judgement:
 
     items: Mapping[str, Verdict]
     proofs: frozenset[HistoryProof]
-
-    @property
-    def stood(self) -> frozenset[str]:
-        return frozenset(k for k, v in self.items.items() if v is Verdict.STOOD)
 
 
 def judge(records: Iterable[Record]) -> Judgement:
@@ -241,13 +242,21 @@ FEATURES = {"취소의 확인": (CONFIRM_PROOFS, CONFIRM_SITE)}
 "근거를 읽는 기능마다의 (드는 근거, ``history_proved`` 를 부르는 파일과 함수)."
 
 
-def live_gaps(proofs: Collection[HistoryProof], items: Collection[str]) -> list[str]:
-    """실전을 열기에 모자란 근거와 전제의 이름."""
+def live_gaps(
+    proofs: Collection[HistoryProof], items: Mapping[str, Verdict]
+) -> list[str]:
+    """실전을 열기에 모자란 근거와 전제의 이름. ``items`` 는 ``judge`` 의 답이다.
+
+    B4는 전제가 아니다. 하루를 넘겨 산 주문을 본 기록이 있을 때만 막는다.
+    """
     gaps = sorted(proof.name for proof in LIVE_PROOFS.difference(proofs))
-    return gaps + [item for item in LIVE_ITEMS if item not in items]
+    gaps += [item for item in LIVE_ITEMS if items[item] is not Verdict.STOOD]
+    return gaps + ["B4"] * (items["B4"] is Verdict.COUNTER)
 
 
-def opened(proofs: Collection[HistoryProof], items: Collection[str]) -> frozenset[str]:
+def opened(
+    proofs: Collection[HistoryProof], items: Mapping[str, Verdict]
+) -> frozenset[str]:
     """선 근거와 전제가 여는 것. 실전이 닫혀 있으면 기능도 닫혀 있다."""
     if live_gaps(proofs, items):
         return frozenset()
@@ -268,7 +277,7 @@ def lock_faults(
     unproved = sorted(proof.name for proof in set(listed) - found.proofs)
     faults = [f"기록이 세우지 않은 근거: {name}" for name in unproved]
     if BROKER_TYPE not in virtual_only:
-        faults += [f"실전에 모자란 것: {gap}" for gap in live_gaps(listed, found.stood)]
+        faults += [f"실전에 모자란 것: {gap}" for gap in live_gaps(listed, found.items)]
     return faults
 
 
