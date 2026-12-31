@@ -19,6 +19,7 @@ from unittest.mock import patch
 from ante.bot.desired_store import DesiredStore
 from ante.bot.exceptions import BotError
 from ante.bot.lifecycle import Desired
+from ante.bot.outbound import Standing
 from ante.core import clock
 from ante.trade.order_tracker import OPEN_STATUSES
 from ante.treasury import Treasury
@@ -125,6 +126,7 @@ def wrong(at: World) -> list[str]:
 
     DB와 메모리를 한 순간에 읽는다. 읽는 사이에 기다리면 그동안 끝난 환수의 앞뒤가
     섞여, 있은 적이 없는 상태가 보인다.
+    봇의 삭제는 끝을 기다리지 않고 예약을 푼다. 삭제가 도는 동안의 예약은 보지 않는다.
     """
     desk, tracker, found = at.desk, at.desk.tracker, []
     status, done = _committed(at)
@@ -142,7 +144,10 @@ def wrong(at: World) -> list[str]:
         if tracker.known_doubt(ACCOUNT, SYMBOL) is None:
             found.append("반영의 앞에 고칠 수 있는 대사")
     row = at.exchange.orders[at.number]
-    if row.row["sll_buy_dvsn_cd"] == "02" and not desk.reserved().get(at.order_id):
+    assert desk.manager is not None
+    deleting = desk.manager._standing(BOT) in (Standing.DELETING, Standing.ABSENT)
+    buys = row.row["sll_buy_dvsn_cd"] == "02" and not deleting
+    if buys and not desk.reserved().get(at.order_id):
         if row.open:
             found.append("살아 있는데 풀린 예약")
         if done < happened(at):

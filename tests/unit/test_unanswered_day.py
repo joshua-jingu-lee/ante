@@ -15,7 +15,7 @@ from ante.core import clock
 from ante.eventbus.events import NotificationEvent
 from ante.trade.order_tracker import FillDoubt
 from tests.unit._async_test_utils import until
-from tests.unit._stop_limit_rig import ACCOUNT, BOT, Hands, signal, within
+from tests.unit._stop_limit_rig import ACCOUNT, BOT, KST, Hands, signal, within
 from tests.unit._submission_rounds import Writes
 from tests.unit._unanswered_rig import (
     DAY,
@@ -203,7 +203,8 @@ async def test_a_row_without_a_date_keeps_the_day_open(at: World) -> None:
 async def test_a_found_fill_is_told_as_it_is_and_not_booked(
     at: World, late: bool
 ) -> None:
-    """짝을 붙이지 않는 동안은 끝낼 때 보인 체결도 같은 제목이다. 글은 사실대로다."""
+    """붙일 수 없는 주문을 끝낼 때 보인 체결도 같은 제목이다. 글은 사실대로다."""
+    at.keep_unrevived()
     await lose(at, *BUY, 4.0)
     if late:
         at.exchange.hidden = {at.number}
@@ -283,11 +284,23 @@ async def test_the_days_take_turns(at: World) -> None:
     assert at.exchange.asked == [(day, day) for day in [*days, days[0]]]
 
 
-async def test_an_order_of_today_is_not_asked(at: World) -> None:
-    await lose(at, *BUY, 4.0)
+@pytest.mark.parametrize("beside", [False, True], ids=["본 조회 없음", "본 조회"])
+async def test_an_order_of_today_costs_one_query_a_poll(
+    at: World, beside: bool
+) -> None:
+    """본 조회가 있으면 그 답을 쓴다. 모르는 주문이 없으면 따로 묻지 않는다."""
+    today = clock.now(KST).strftime("%Y%m%d")
+    if beside:
+        await at.desk.give(replace(signal("limit"), symbol=OTHER))
     at.exchange.asked.clear()
     await at.poll()
-    assert (at.exchange.asked, left(at)) == ([], [(at.order_id, False)])
+    assert at.exchange.asked == [(today, today)] * beside
+    await lose(at, *BUY, None)
+    at.exchange.asked.clear()
+    for _ in range(3):
+        await at.poll()
+    assert at.exchange.asked == [(today, today)] * 3
+    assert left(at) == [(at.order_id, False)]
 
 
 @pytest.mark.parametrize("how", ["broken", "cut"])
@@ -308,6 +321,7 @@ async def test_the_same_order_being_sent_over_midnight_is_waited_for(
     at: World,
 ) -> None:
     """같은 조건의 주문이 보내는 중이면 그 날의 행이 누구의 것인지 모른다."""
+    at.keep_unrevived()
     await lose(at, *BUY, 4.0)
     desk = at.desk
     desk.exchange.gate.clear()
@@ -344,6 +358,7 @@ async def test_the_second_look_waits_for_an_answer(at: World) -> None:
 
 
 async def test_a_failed_publish_keeps_the_order_until_it_is_told(at: World) -> None:
+    at.keep_unrevived()
     await lose(at, *BUY, 4.0)
     asked: Any = at.desk.poller._unanswered
     real = asked._send
@@ -369,6 +384,7 @@ POINTS = [
 
 async def _until_the_end(at: World, ending: str) -> str:
     """그 끝을 낼 폴의 바로 앞까지 간다. 나야 하는 알림의 제목을 준다."""
+    at.keep_unrevived()
     await lose(at, *BUY, None if ending == "찾지 못함" else 4.0)
     if ending == "찾지 못함":
         at.exchange.hidden = set(at.exchange.orders)
@@ -532,6 +548,7 @@ async def test_the_day_takes_the_write_lock_once_and_only_to_end(
     at: World, filled: Any, turns: int
 ) -> None:
     """만료는 폴마다 한 번 잡는다. 이 물음은 끝낼 것이 있는 폴에만 한 번이다."""
+    at.keep_unrevived()
     await lose(at, *BUY, 4.0 if filled == "unread" else filled)
     if filled == "unread":
         at.exchange.row_of(at.number)["tot_ccld_qty"] = ""
@@ -545,6 +562,7 @@ async def test_the_day_takes_the_write_lock_once_and_only_to_end(
 
 
 async def test_the_numbers_of_a_day_are_read_in_one_query(at: World) -> None:
+    """재료를 읽을 때와, 붙이거나 끝내기 앞에 한 번씩이다. 행의 수와 무관하다."""
     await lose(at, *BUY, 4.0)
     at.exchange.extra = [_stray(at, odno=str(n), pdno=OTHER) for n in range(100, 140)]
     at.hands.clock.advance(DAY)
@@ -557,8 +575,8 @@ async def test_the_numbers_of_a_day_are_read_in_one_query(at: World) -> None:
 
     db.fetch_all = counted
     await within(at.desk.poller._poll_and_apply())
-    assert sum("CAST(ordered_qty AS INT) AS of" in sql for sql in asked) == 1
-    assert len(asked) < 12
+    assert sum("CAST(ordered_qty AS INT) AS of" in sql for sql in asked) == 2
+    assert len(asked) < 24
 
 
 async def test_the_numbers_of_a_revised_order_are_known_on_their_own_day(

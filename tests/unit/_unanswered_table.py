@@ -246,13 +246,14 @@ async def walked(at: World, cell: str) -> list[dict[str, Any]]:
 
 
 async def table(folder: Path, cells: list[str]) -> dict[str, list[dict[str, Any]]]:
-    """그 칸들의 표. 칸마다 시계를 처음부터 센다."""
+    """그 칸들의 표. 칸마다 시계를 처음부터 센다. 내역의 주문은 붙이지 않는다."""
     found = {}
     for i, cell in enumerate(cells):
         manual = Hands(folder / "clock").clock
         with clock.use_clock(manual):
             async with world(folder / f"{i}.db", manual) as at:
                 at.reclaims = False
+                at.keep_unrevived()
                 found[cell] = await walked(at, cell)
     return found
 

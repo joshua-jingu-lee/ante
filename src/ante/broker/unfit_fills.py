@@ -138,8 +138,8 @@ def missing_notice(
         )
     if record is not None and missing.detail == _DETAILS["UNANSWERED"]:
         why = (
-            "증권사가 접수했는지 모르는 주문입니다. 주문을 낸 날이 지나 그 날의 체결 "
-            f"내역으로 끝나면 풀립니다. {_NEVER if undated else ''}"
+            "증권사가 접수했는지 모르는 주문입니다. 체결 내역에서 찾아 붙이거나, 낸 "
+            f"날이 지나 그 날의 내역으로 끝내면 풀립니다. {_NEVER if undated else ''}"
             "더 기다리지 않으려면 앱에서 이 주문과 보유를 "
             f"정리한 뒤 봇을 정지하고 지우세요: {_removal(record.bot_id)}"
         )
@@ -325,7 +325,7 @@ def _removal(bot_id: str) -> str:
     return f"`ante bot stop {bot_id}`, `ante bot remove {bot_id} --yes`"
 
 
-async def _nowhere(_: NotificationEvent) -> None:
+async def _nowhere(_: object) -> None:
     """이벤트 버스가 없으면 로그만 남긴다."""
 
 

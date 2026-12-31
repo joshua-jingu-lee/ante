@@ -57,11 +57,10 @@ def test_the_table() -> None:
             if HUH in answers:
                 want, ended, told = 0, 0, [NoticeKind.UNCLEAR] * over
             elif crowd:
-                want = min(n, m) if over else 0
-                ended, told = (m - want if over else 0), [NoticeKind.SEVERAL]
+                want, ended, told = 0, (m if over else 0), [NoticeKind.SEVERAL]
             else:
                 want, ended, told = n, (m - n if over else 0), []
-            told = told + [NoticeKind.NOT_FOUND] * ended
+            told = told + [NoticeKind.NOT_FOUND] * (0 if crowd else ended)
             taken = {r.number for _, r in got.attached}
             near = {f"00{i + 71}" for i, k in enumerate(kinds) if k not in FAR} - taken
             for what, _, left in got.notices:
@@ -73,17 +72,6 @@ def test_the_table() -> None:
             assert got.ended == orders[want:] * over * (HUH not in answers), where
             numbers = [r.number for _, r in got.attached]
             assert len(set(numbers)) == want, where
-            if crowd and over and HUH not in answers:
-                paid = [r.filled for _, r in got.attached]
-                every = sorted(
-                    (
-                        10.0 if "전량" in k else 4.0
-                        for k, a in zip(kinds, answers)
-                        if a == YES
-                    ),
-                    reverse=side == "buy",
-                )
-                assert paid == every[:want], where
     assert seen > 40_000
 
 
@@ -230,16 +218,22 @@ def test_a_refused_row_with_a_fill_is_unclear() -> None:
         assert decided(orders_of("a", "limit", "buy"), rows, today) == NOTHING
 
 
-def test_several_rows_without_an_amount_are_unclear() -> None:
-    """차례를 정할 것이 없으면(행이 하나) 금액을 몰라도 붙는다."""
-    rows = [row("71", **F4), row("72", **{**F4, "price": 0.0})]
+@pytest.mark.parametrize("price", [100.0, 0.0], ids=["금액을 앎", "금액을 모름"])
+@pytest.mark.parametrize("side", ["buy", "sell"])
+def test_several_rows_or_bots_are_never_chosen_by_their_values(
+    side: str, price: float
+) -> None:
+    """많거나 봇이 여럿이면 값을 골라 붙이지 않고 모두 끝내며 한 번 알린다."""
+    rows = [row("71", side=side, **F4), row("72", side=side, **F10, price=price)]
     for bots in ("a", "ab"):
-        orders = orders_of(bots, "limit", "buy")
-        assert decided(orders, rows, NEXT) == NOTHING
-        [(kind, told, seen)] = ask(orders, rows, NEXT).notices
-        assert (kind, told, len(seen)) == (NoticeKind.UNCLEAR, orders, 2)
-        assert decided(orders, rows[1:], NEXT) == (1, len(bots) - 1)
-    assert decided(orders_of("aa", "limit", "buy"), rows, NEXT) == (2, 0)
+        orders = orders_of(bots, "limit", side)
+        assert decided(orders, rows, DAY) == NOTHING
+        got = ask(orders, rows, NEXT)
+        assert (got.attached, got.ended) == ([], orders)
+        assert got.notices == [(NoticeKind.SEVERAL, orders, rows)]
+    assert decided(orders_of("a", "limit", side), rows[1:], NEXT) == (1, 0)
+    assert decided(orders_of("ab", "limit", side), rows[1:], NEXT) == (0, 2)
+    assert decided(orders_of("aa", "limit", side), rows, NEXT) == (2, 0)
 
 
 @pytest.mark.parametrize("kind", ["limit", "stop_limit"])

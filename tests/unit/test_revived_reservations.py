@@ -39,7 +39,7 @@ async def test_a_revived_buy_is_settled_and_freed_like_a_tracked_one(
     for name in ("revived", "kept", "tracked"):
         (tmp_path / name).mkdir()
     now = await table(tmp_path / "revived", mine)
-    kept = await table(tmp_path / "kept", mine, unrevived=UNTRACKED)
+    kept = await table(tmp_path / "kept", mine, unrevived=(UNTRACKED,))
     usual = await table(
         tmp_path / "tracked", [cell.replace(UNTRACKED, OK) for cell in mine]
     )

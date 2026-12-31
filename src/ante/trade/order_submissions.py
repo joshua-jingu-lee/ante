@@ -210,10 +210,12 @@ class OrderSubmissions:
                 (number, order_id),
             )
 
-    def tracked(self, order_id: str, *, revived: bool = False) -> None:
-        """**post-commit 전용** 추적 기록이 생긴 주문을 빼거나 행이 보일 때까지 둔다."""
+    def tracked(self, order_id: str, *, revived: str = "") -> None:
+        """**post-commit 전용** 추적 기록이 생긴 주문을 빼거나 행이 보일 때까지 둔다.
+        ``revived`` 는 되살리거나 내역에서 찾아 붙인 주문의 번호다."""
         self._sending.pop(order_id, None)
-        if revived and order_id in self._left:
+        if revived and (left := self._left.get(order_id)):
+            self._left[order_id] = replace(left, broker_order_id=revived)
             self._unseen.add(order_id)
             logger.info("추적을 되살림: order=%s", order_id)
         else:
@@ -353,6 +355,12 @@ class OrderSubmissions:
     def unknown(self, account_id: str) -> list[Submission]:
         """그 계좌의 접수 여부를 모르는 주문. ``absent_at`` 이 있는 것은 뺀다."""
         return [s for s in self.left(account_id) if s.absent_at is None]
+
+    def rivals(self, account_id: str) -> tuple[list[Submission], list[Submission]]:
+        """내역과 짝지을 남은 주문과, 끝의 통보를 마치지 않아 다툼의 상대인 주문."""
+        left = self.left(account_id)
+        waiting = [o for o in left if o.order_id in self._telling]
+        return [o for o in left if o not in waiting], self.sending(account_id) + waiting
 
     def sending(self, account_id: str) -> list[Submission]:
         """그 계좌의 보내는 중인 주문. 끝나고 지움만 남은 것은 뺀다."""

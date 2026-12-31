@@ -97,6 +97,7 @@ async def test_a_fill_is_told_as_one_order_and_an_order_ends_once(
         with clock.use_clock(manual):
             async with world(tmp_path / f"{number}.db", manual) as at:
                 at.repeat()
+                at.keep_unrevived()
                 await at.desk.hold(20.0)
                 made = await twins(at, side, other, facts)
                 filled = [n for n in list(at.exchange.orders)[1:]]
@@ -124,7 +125,7 @@ async def test_a_fill_is_told_as_one_order_and_an_order_ends_once(
                 for order_id in made:
                     mine = [n for n in told if order_id in n.message]
                     assert 1 <= len(mine) <= 1 + late, cell
-                    assert len({n.title for n in mine}) == len(mine), cell
+                    assert len({n.message for n in mine}) == len(mine), cell
                 assert left(at) == {}, cell
 
 
@@ -139,6 +140,7 @@ def _failing(real: Callable[..., Any], title: str) -> Callable[..., Any]:
 
 async def test_a_told_pair_is_kept_as_ended_until_the_last_look(at: World) -> None:
     """짝을 알린 주문도 끝으로 적혀 남고, 남은 행은 그 날의 까닭을 늘리지 않는다."""
+    at.keep_unrevived()
     await lose(at, *BUY, 10.0)
     at.exchange.extra = [_stray(at, pdno=OTHER)]
     at.hands.clock.advance(DAY)
@@ -158,6 +160,7 @@ async def test_a_told_pair_is_kept_as_ended_until_the_last_look(at: World) -> No
 async def test_a_told_pair_whose_end_was_not_saved_ends_in_the_next_poll(
     at: World,
 ) -> None:
+    at.keep_unrevived()
     await lose(at, *BUY, 10.0)
     store: Any = at.desk.tracker.submissions
     real = store.end
@@ -175,6 +178,7 @@ async def test_a_told_pair_whose_end_was_not_saved_ends_in_the_next_poll(
 
 
 async def test_after_a_restart_the_same_pair_may_be_told_once_more(at: World) -> None:
+    at.keep_unrevived()
     made = await twins(at, "buy", False, "10")
     await _day(at, polls=1)
     assert sorted(n.title for n in ends(at)) == sorted([FOUND, GONE])
@@ -249,6 +253,7 @@ async def test_a_row_that_stays_is_told_every_six_hours(
     at: World, paired: bool, shape: str, event: str
 ) -> None:
     """마지막 물음이 이어서 읽히지 않는 동안. 폴의 수마다 남은 행의 알림을 본다."""
+    at.keep_unrevived()
     of_today, how = UNREAD[shape]
     await lose(at, *BUY, 10.0)
     at.exchange.hidden = set() if paired else {at.number}

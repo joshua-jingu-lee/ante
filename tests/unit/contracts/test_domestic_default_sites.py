@@ -371,7 +371,7 @@ def test_nobody_is_korean_only_at_the_listed_places() -> None:
 def test_every_event_is_given_the_exchange() -> None:
     sources = _sources()
     assert len(_events(sources)) == 11
-    assert len(_made(sources)) == 26
+    assert len(_made(sources)) == 27
     assert _silent(sources) == PAYLOAD
     assert sources["trade/fill_applier.py"].count('"exchange": ') == 2
 

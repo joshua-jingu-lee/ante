@@ -155,7 +155,7 @@
 
 증권사에 주문 전송됨.
 
-- 만드는 곳: `ante.gateway.gateway`
+- 만드는 곳: `ante.broker.unanswered_orders`, `ante.gateway.gateway`
 
 | 필드 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
