@@ -24,7 +24,7 @@ from ante.ipc import requests as ipc_requests
 from tests.unit._account_day_totals import ante
 from tests.unit._async_test_utils import until
 from tests.unit._reservation_table import DEAD, UNTRACKED, buy
-from tests.unit._stop_limit_rig import ACCOUNT, BOT, COST, signal
+from tests.unit._stop_limit_rig import ACCOUNT, BOT, COST, NO, signal
 from tests.unit._unanswered_rig import DAY, World
 from tests.unit._untracked_rig import (
     IDLE,
@@ -242,6 +242,39 @@ async def test_a_ledger_without_the_record_lists_them_as_unrecorded(
             order_id = row["order_id"]
             want = {**NOTHING, "order_id": order_id, "amount": held[order_id]}
             assert row == want
+
+
+@pytest.mark.parametrize(
+    ("failing", "state"),
+    [
+        (("treasury_reservations",), "unrecorded"),
+        (("treasury_reservations", "order_submissions"), "unanswered"),
+    ],
+)
+async def test_a_refused_buy_that_was_not_released_stays_listed(
+    tmp_path: Path, failing: tuple[str, ...], state: str
+) -> None:
+    """거부된 뒤 해제의 저장이 실패한 예약은 되풀이해 물어도 남아 있다. 기록의 지움도
+    실패했으면 서버는 모르는 주문으로 보지 않는데 ``unanswered`` 로 보인다."""
+    async with live(tmp_path / "server") as at:
+        db: Any = at.desk.db
+        real = db.execute
+
+        async def broken(sql: str, params: Any = ()) -> Any:
+            if any(f"DELETE FROM {table}" in sql for table in failing):
+                raise OSError("disk I/O error")
+            return await real(sql, params)
+
+        db.execute = broken
+        at.exchange.refusals = [NO]
+        [order_id] = await at.desk.give(signal("limit"))
+        db.execute = real
+        assert at.desk.tracker.submissions.unanswered(ACCOUNT, Stage) == []
+        for _ in range(2):
+            [row] = (await _asked(at, serving(at.hands.path)))[BOT]
+            assert (row["order_id"], row["state"]) == (order_id, state)
+            at.hands.clock.advance(60.0)
+            await at.poll()
 
 
 # ── 봇의 예약의 합이 보이는 자리 ──

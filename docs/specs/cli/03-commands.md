@@ -459,7 +459,7 @@ ante --format json treasury snapshot --date <날짜> --account <account_id>     
 |---|---|
 | `unanswered` | 보내는 중이거나, 접수 여부를 모르거나, 접수됐는데 추적 기록을 만들지 못함 |
 | `ended` | 찾지 못해 끝냈고 예약이 남음([18 §4.7](../broker-adapter/18-fill-recovery.md)) |
-| `unrecorded` | 제출 기록이 없음. `symbol`과 `submitted_at`은 `null`이다. 보내기 바로 앞의 정상의 매수와 가상 계좌의 매수도 이 값이다 |
+| `unrecorded` | 제출 기록이 없음. `symbol`과 `submitted_at`은 `null`이다. 보내기 바로 앞의 정상의 매수와 가상 계좌의 매수도 이 값이다. 실전 계좌에서 되풀이해 물어도 남아 있으면 정상의 매수가 아니다. 거부된 뒤 예약을 풀지 못했거나 앞 버전이 남긴 예약이다 |
 
 `portfolio value`는 계좌들의 통화가 섞이면 합의 칸과 맨 위의 `currency`를 `null`로 두고 `accounts`의 행이 계좌마다의
 통화와 값을 준다. `portfolio history`는 통화마다 행을 가른다.

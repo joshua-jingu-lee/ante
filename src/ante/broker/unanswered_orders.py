@@ -36,7 +36,9 @@ if TYPE_CHECKING:
 type Answer = tuple[list[SeenRow], IncompleteListError | None]
 
 TOLD_AT_ONCE = 10
-"이어지는 알림 하나에 싣는 주문의 수. 글이 텔레그램의 4,096자를 넘지 않게 한다."
+"이어지는 알림 하나에 싣는 주문의 수."
+TOLD_BYTES = 2 * 4_000
+"그 알림의 글의 길이(UTF-16). 텔레그램의 한도 4,096자에서 제목의 몫을 남긴다."
 
 
 _UNSURE = (
@@ -131,7 +133,7 @@ class UnansweredOrders:
         await self._remind([o for o in left if o.order_id in bound], _BOUND)
 
     async def _remind(self, orders: list[Submission], why: str = "") -> None:
-        """이어지는 알림. 6시간이 지난 주문을 봇마다 묶고, 많으면 나눈다."""
+        """이어지는 알림. 6시간이 지난 주문을 봇마다 묶고, 많거나 길면 나눈다."""
         submissions = self._tracker.submissions
         for bot in dict.fromkeys(order.bot_id for order in orders):
             waiting = [order for order in orders if order.bot_id == bot]
@@ -142,6 +144,11 @@ class UnansweredOrders:
                 ):
                     due: list[Submission] = []
                     while waiting and len(due) < TOLD_AT_ONCE:
+                        if due:
+                            more = [*due, waiting[0]]
+                            text = self._notice(NoticeKind.LEFT, more, why=why).message
+                            if len(text.encode("utf-16-le")) > TOLD_BYTES:
+                                break
                         order = waiting.pop(0)
                         if told.enter_context(
                             submissions.notices.claim((order.order_id,))

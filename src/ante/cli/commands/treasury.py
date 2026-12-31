@@ -260,6 +260,18 @@ def transactions(
     return CommandResult(data=result, text=tuple(table_lines(result["items"], columns)))
 
 
+def _reservation_lines(budgets: list[dict[str, Any]]) -> list[str]:
+    """추적 기록이 없는 예약의 표. 없으면 줄을 내지 않는다."""
+    held = [
+        {"account_id": item["account_id"], "bot_id": item["bot_id"], **line}
+        for item in budgets
+        for line in item.get("untracked_reservations", [])
+    ]
+    if not held:
+        return []
+    return ["", "추적 기록 없는 예약", *table_lines(held, [*held[0]])]
+
+
 @treasury.command("budgets")
 @click.option("--account", "account_id", default=None, help="계좌 ID 필터")
 @format_option
@@ -283,17 +295,15 @@ def budgets(ctx: click.Context, account_id: str | None) -> CommandResult:
             items = []
             for treasury_obj in treasuries:
                 held = await untracked_reservations(db, treasury_obj.account_id)
+                for bot_id, lines in held.items():
+                    mine = treasury_obj.get_reservations(bot_id)
+                    held[bot_id] = [li for li in lines if li["order_id"] in mine]
                 for budget in treasury_obj.list_budgets():
                     data = asdict(budget)
                     if hasattr(budget.last_updated, "isoformat"):
                         data["last_updated"] = budget.last_updated.isoformat()
-                    if lines := [
-                        line
-                        for line in held.get(budget.bot_id, [])
-                        if line["order_id"]
-                        in treasury_obj.get_reservations(budget.bot_id)
-                    ]:
-                        data["untracked_reservations"] = lines
+                    if held.get(budget.bot_id):
+                        data["untracked_reservations"] = held[budget.bot_id]
                     items.append(data)
             return {"budgets": items}
 
@@ -307,13 +317,7 @@ def budgets(ctx: click.Context, account_id: str | None) -> CommandResult:
 
     columns = ["account_id", "bot_id", "allocated", "available", "reserved"]
     text = table_lines(result["budgets"], columns)
-    held = [
-        {"account_id": item["account_id"], "bot_id": item["bot_id"], **line}
-        for item in result["budgets"]
-        for line in item.get("untracked_reservations", [])
-    ]
-    if held:
-        text += ["", "추적 기록 없는 예약", *table_lines(held, [*held[0]])]
+    text += _reservation_lines(result["budgets"])
     return CommandResult(data=result, text=tuple(text))
 
 

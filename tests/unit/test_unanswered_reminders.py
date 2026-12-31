@@ -17,14 +17,17 @@ from typing import Any
 
 import pytest
 
-import ante.broker.unanswered_orders as module
 from ante.broker.unanswered_orders import TOLD_AT_ONCE, UnansweredOrders
 from ante.core import clock
 from ante.core.money import money
 from ante.core.notice_interval import NoticeInterval
 from ante.eventbus.bus import EventBus
 from ante.eventbus.events import NotificationEvent
+from ante.instrument.models import Instrument
+from ante.instrument.service import InstrumentService
+from ante.notification.base import NotificationLevel
 from ante.notification.service import NotificationService
+from ante.notification.telegram import LEVEL_EMOJI
 from ante.trade.order_submissions import OrderSubmissions, Submission
 from ante.treasury.manager import TreasuryManager
 from tests.conftest import ManualClock
@@ -200,32 +203,63 @@ async def test_many_orders_are_split(count: int, notices: int) -> None:
         assert await line.poll() == []
 
 
-async def test_the_longest_notice_fits_in_a_message(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """긴 이름(계좌와 봇 30자, 종목 120자)의 주문으로 가득 찬 알림도 텔레그램의 한도
-    안이다. 상한을 다섯 더하면 넘는다."""
-    name, account_id = "가" * 120, "a" * 30
+NAMES = {
+    "짧음": "가나전자",
+    **{f"{n}자": "가" * n for n in (64, 120, 200)},
+    **{f"{n}자 모두 이스케이프": "_" * n for n in (64, 120, 200)},
+    "두 칸짜리 글자 120자": "\N{CHART WITH UPWARDS TREND}" * 120,
+    "홀로 한도를 넘음": "가" * 4100,
+}
+"종목의 이름의 꼴. 끝의 것은 주문마다 하나이던 때에도 넘었다."
+
+
+def _sent_length(notice: NotificationEvent) -> int:
+    """전송하는 글의 길이. 제목의 꾸밈과 억제된 수의 꼬리까지 텔레그램처럼 센다."""
+    head = f"{LEVEL_EMOJI[NotificationLevel.ERROR]} *{notice.title}*"
+    text = f"{head}\n{notice.message} (999999건 억제됨)"
+    return len(text.encode("utf-16-le")) // 2
+
+
+@pytest.mark.parametrize("count", [1, 2, 10, 11, 25])
+@pytest.mark.parametrize("name", NAMES)
+async def test_every_notice_fits_in_a_message(name: str, count: int) -> None:
+    """실제 표기의 이름이 길면 열보다 적게 싣는다. 빠지거나 겹친 주문은 없다."""
+    labels = InstrumentService(None)  # type: ignore[arg-type]
+    labels._cache[("0123456789", "KRX")] = Instrument(
+        symbol="0123456789", exchange="KRX", name=NAMES[name]
+    )
     with clock.use_clock(ManualClock(TEN)):
-        lengths = {}
-        for at_once in (TOLD_AT_ONCE, TOLD_AT_ONCE + 5):
-            monkeypatch.setattr(module, "TOLD_AT_ONCE", at_once)
-            orders = [
-                replace(
-                    _order(i, "b" * 30),
-                    account_id=account_id,
-                    broker_order_id="0" * 10,
-                    symbol=name,
-                    quantity=1_000_000.0,
-                )
-                for i in range(at_once)
-            ]
-            line = Line(orders, "USD")
-            line.orders._account_id = account_id
-            line.held = {o.order_id: 123_456_789.25 for o in orders}
-            [notice] = await line.poll()
-            lengths[at_once] = len(f"[ERROR] *{notice.title}*\n{notice.message}")
-        assert lengths[TOLD_AT_ONCE] < TELEGRAM_LIMIT < lengths[TOLD_AT_ONCE + 5]
+        orders = [
+            replace(
+                _order(i, "b" * 30),
+                account_id="a" * 30,
+                broker_order_id="0" * 20,
+                symbol="0123456789",
+                quantity=1_000_000.0,
+            )
+            for i in range(count)
+        ]
+        line = Line(orders, "USD")
+        line.orders._account_id = "a" * 30
+        line.orders._label = lambda s, e: labels.format_label(
+            s, e or "KRX", markdown=True
+        )
+        line.held = {o.order_id: 123_456_789_012.25 for o in orders}
+        told = await line.poll()
+        assert line.carried() == Counter(o.order_id for o in orders)
+        if name == "홀로 한도를 넘음":
+            assert len(told) == count
+            return
+        assert max(map(_sent_length, told)) <= TELEGRAM_LIMIT
+        if name == "짧음":
+            assert len(told) == -(-count // TOLD_AT_ONCE)
+
+
+async def test_a_batch_that_begins_with_a_sell_still_tells_of_the_buys() -> None:
+    """매도가 앞에 온 섞인 묶음에서도 끝의 글에 매수의 예약이 묶인다고 적는다."""
+    with clock.use_clock(ManualClock(TEN)):
+        [notice] = await Line([_order(0, side="sell"), _order(1)]).poll()
+        assert HELD in notice.message.splitlines()[-1]
 
 
 @pytest.mark.parametrize("currency", ["KRW", "USD"])
