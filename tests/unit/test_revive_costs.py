@@ -80,7 +80,7 @@ async def _cancelled_after_a_list(
     seen = [await money(at)]
     at.exchange.fill(3.0, 995.0, at.number)
     if how != "되살리지 않음":
-        assert await wrong(at) != []
+        assert wrong(at) != []
     seen.append(await money(at))
     await cancel(at)
     if how != "되살리지 않음":
@@ -266,9 +266,9 @@ async def test_an_overlapping_poll_does_not_drop_an_order_it_did_not_ask(
     tracker.get_open_orders = read
     await within(other._poll())
     assert await desk.status(at.order_id) == "open"
-    assert await wrong(at) == []
+    assert wrong(at) == []
     await at.poll()
-    assert await wrong(at) == []
+    assert wrong(at) == []
     assert await filled(at) == 4.0
 
 
@@ -279,7 +279,7 @@ async def test_an_order_is_dropped_only_by_its_own_row(at: World) -> None:
     at.exchange.hidden = {at.number}
     await at.poll()
     at.desk.tracker.submissions.saw({"another"})
-    assert await wrong(at) == []
+    assert wrong(at) == []
 
 
 # ── 보이지 않는 주문의 보류와 날짜의 근거 (#3966) ──

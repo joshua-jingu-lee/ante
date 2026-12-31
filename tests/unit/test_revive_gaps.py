@@ -22,10 +22,12 @@ from tests.unit._fill_verdicts import SAME, SIZE, judged, use
 from tests.unit._halt_mark_table import ENDED, NO, UNTRACKED, Parked, parking
 from tests.unit._leftover_rig import relisted, rounds
 from tests.unit._revive_table import (
+    DELETE,
     GONE,
     OPEN,
     PART,
     WHOLE,
+    Turn,
     filled,
     happen,
     happened,
@@ -85,7 +87,7 @@ async def test_a_cancel_between_the_reads_of_a_poll_keeps_the_order_unread(
     setattr(tracker, read, stopped)
     await at.poll()
     assert await at.desk.status(at.order_id) == "cancelled"
-    assert await wrong(at) == []
+    assert wrong(at) == []
     await reconcile(at)
     await at.poll()
     assert await filled(at) == 4.0
@@ -134,7 +136,7 @@ async def test_a_revived_order_is_still_unread_after_a_restart(
     assert await at.desk.status(at.order_id) == "open"
     await at.reboot()
     desk = at.desk
-    assert await wrong(at) == []
+    assert wrong(at) == []
     fixer = PositionReconciler(
         trade_service=desk.trades,
         eventbus=desk.bus,
@@ -194,6 +196,43 @@ async def test_an_unsaved_deletion_refuses_a_revival(
     await within(at.desk.manager.remove_bot(BOT))
     assert at.desk.treasury.get_budget(BOT) is None
     assert await at.desk.tracker.get(at.order_id) is None
+
+
+@pytest.mark.parametrize("first", [False, True], ids=["살핀 뒤", "살피기 앞"])
+async def test_a_refund_on_either_side_of_a_look_leaves_nothing_wrong(
+    at: World, monkeypatch: pytest.MonkeyPatch, first: bool
+) -> None:
+    """폴이 체결의 번호를 본 때를 사이에 두고 환수가 앞이나 뒤에 끝난다."""
+    await place(at, "stop_limit", "buy")
+    happen(at, PART)
+    turn: Any = Turn(at, "쓰기의 안, 봇을 봄", DELETE)
+    here, release = turn.here, Treasury.release_budget
+    asked, looked, gone = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    refunded: list[bool] = []
+
+    async def spot(name: str) -> None:
+        mine = turn.fired and name == "쓰기의 앞, 번호를 봄" and not asked.is_set()
+        if mine:
+            asked.set()
+            if first:
+                await within(gone.wait())
+            refunded.append(at.desk.treasury.get_budget(BOT) is None)
+        await here(name)
+        if mine:
+            looked.set()
+
+    async def released(self: Treasury, bot: str) -> float:
+        await within((asked if first else looked).wait())
+        freed = await release(self, bot)
+        gone.set()
+        return freed
+
+    turn.here = spot
+    monkeypatch.setattr(Treasury, "release_budget", released)
+    await turn.run()
+    assert refunded == [first]
+    assert turn.seen == []
+    assert at.desk.treasury.get_budget(BOT) is None
 
 
 async def test_a_resume_during_the_cleanup_does_not_open_the_revival(
@@ -273,7 +312,7 @@ async def test_nothing_is_fixed_or_bought_before_the_history_after_a_restart(
             await at.poll()
             await at.reboot()
             cell = (fact, outside)
-            assert await wrong(at) == [], cell
+            assert wrong(at) == [], cell
             assert not await _fixed(at), cell
             use(at.desk, SIZE, 90000.0)
             at.repeat()

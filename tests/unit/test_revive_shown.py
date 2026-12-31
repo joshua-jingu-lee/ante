@@ -87,7 +87,7 @@ async def test_a_revived_order_blocks_until_its_row_is_shown(
     for _ in range(4):
         at.hands.clock.advance(60.0)
         await at.poll()
-        assert await wrong(at) == []
+        assert wrong(at) == []
         assert await judged(at.desk, SAME)
         began = fixer.asks(ACCOUNT)
         held = await at.desk.broker.get_account_positions()
@@ -113,7 +113,7 @@ async def test_a_cancel_of_an_order_that_was_not_shown_keeps_the_reservation(
         await at.poll()
     await at.desk.stop()
     assert await at.desk.status(at.order_id) == "cancelled"
-    assert await wrong(at) == []
+    assert wrong(at) == []
     at.exchange.hidden = set()
     for _ in range(2):
         await at.poll()
@@ -135,7 +135,7 @@ async def test_an_unseen_cancelled_order_is_not_dropped_by_the_date_without_a_ba
         at.exchange.close()
         at.hands.clock.advance(DAY)
         await at.poll()
-        assert await wrong(at) == []
+        assert wrong(at) == []
     assert at.desk.manager is not None
     await within(at.desk.manager.remove_bot(BOT))
     await at.poll()
@@ -800,7 +800,7 @@ async def test_a_held_order_is_still_unread_after_a_restart(at: World) -> None:
     assert FillDoubt.HELD in {d.kind for d in _mine(at)}
     await at.reboot()
     at.desk.broker.history_proofs = frozenset()
-    assert await wrong(at) == []
+    assert wrong(at) == []
     row["tot_ccld_amt"] = paid
     for _ in range(2):
         await at.poll()

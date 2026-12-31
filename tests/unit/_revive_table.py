@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import sqlite3
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from itertools import product
@@ -19,6 +20,7 @@ from ante.bot.desired_store import DesiredStore
 from ante.bot.exceptions import BotError
 from ante.bot.lifecycle import Desired
 from ante.core import clock
+from ante.trade.order_tracker import OPEN_STATUSES
 from ante.treasury import Treasury
 from tests.unit._reservation_table import _copied
 from tests.unit._stop_limit_rig import (
@@ -99,30 +101,39 @@ def happen(at: World, fact: str) -> None:
 
 async def filled(at: World) -> float:
     """장부에 든 그 주문의 체결의 수량."""
-    [row] = await at.desk.db.fetch_all(
-        "SELECT COALESCE(SUM(quantity), 0) AS n FROM trades"
-        " WHERE order_id = ? AND status = 'filled'",
-        (at.order_id,),
-    )
-    return float(row["n"])
+    return _committed(at)[1]
+
+
+def _committed(at: World) -> tuple[str | None, float]:
+    """지금 커밋된 그 주문의 추적의 상태와 장부의 체결의 수량. 기다리지 않는다."""
+    url = f"{Path(at.desk.db._db_path).resolve().as_uri()}?mode=ro"
+    with contextlib.closing(sqlite3.connect(url, uri=True)) as db:
+        return db.execute(
+            """SELECT (SELECT status FROM order_tracker WHERE order_id = ?1),
+                      (SELECT COALESCE(SUM(quantity), 0.0) FROM trades
+                        WHERE order_id = ?1 AND status = 'filled')""",
+            (at.order_id,),
+        ).fetchone()
 
 
 def happened(at: World) -> float:
     return float(at.exchange.orders[at.number].row["tot_ccld_qty"])
 
 
-async def wrong(at: World) -> list[str]:
-    """지금 서 있으면 안 되는 상태. 언제 보아도 비어야 한다."""
+def wrong(at: World) -> list[str]:
+    """지금 서 있으면 안 되는 상태. 언제 보아도 비어야 한다.
+
+    DB와 메모리를 한 순간에 읽는다. 읽는 사이에 기다리면 그동안 끝난 환수의 앞뒤가
+    섞여, 있은 적이 없는 상태가 보인다.
+    """
     desk, tracker, found = at.desk, at.desk.tracker, []
-    record = await tracker.get(at.order_id)
-    refunded = desk.treasury.get_budget(BOT) is None
-    done = await filled(at)
+    status, done = _committed(at)
     if done > happened(at):
         found.append("두 번 든 체결")
-    if record is not None and record.status == "failed":
+    if status == "failed":
         found.append("실패로 닫힌 주문")
-    if refunded:
-        if record is not None and record.is_open:
+    if desk.treasury.get_budget(BOT) is None:
+        if status in OPEN_STATUSES:
             found.append("환수된 봇의 열린 주문")
         return found
     if done < happened(at):
@@ -154,7 +165,7 @@ class Turn:
 
     async def here(self, spot: str) -> None:
         """기다림 하나에 닿았다."""
-        self.seen += [f"{spot}: {w}" for w in await wrong(self.at)]
+        self.seen += [f"{spot}: {w}" for w in wrong(self.at)]
         if spot != self.spot or self.fired:
             return
         self.fired = True
@@ -267,7 +278,7 @@ class Turn:
             undo()
         if self.act == DIE and self.fired:
             await self.at.reboot()
-            self.seen += [f"다시 띄운 뒤: {w}" for w in await wrong(self.at)]
+            self.seen += [f"다시 띄운 뒤: {w}" for w in wrong(self.at)]
             await reconcile(self.at)
         elif not self.polling.cancelled() and (error := self.polling.exception()):
             raise error
@@ -414,9 +425,9 @@ async def broken(folder: Path, act: str) -> list[Any]:
             found += [(cell, w) for w in turn.seen if w not in late]
             alive = at.exchange.orders[at.number].open
             found += [(cell, w) for w in late if alive or act not in (DELETE, UNSAVED)]
-            found += [(cell, w) for w in await wrong(at)]
+            found += [(cell, w) for w in wrong(at)]
             end = await settle(at)
-            found += [(cell, w) for w in await wrong(at)]
+            found += [(cell, w) for w in wrong(at)]
             record = await at.desk.tracker.get(at.order_id)
             if act in (DELETE, UNSAVED):
                 continue
