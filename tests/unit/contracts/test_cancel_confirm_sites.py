@@ -11,7 +11,8 @@
 - 취소로 끝난 것은 근거의 번호를 보낸 번호와 견준 뒤에만 답한다. 그 근거를 읽는 자리도
   그 하나다.
 - 여는 조건의 목록(``history_proofs``)은 어댑터의 클래스가 정하고 읽는 것은 함수 하나다.
-  제품의 해외의 값은 비어 있다. 그 함수를 부르는 자리는 묻기 앞의 하나다.
+  제품의 해외의 값은 비어 있다. 그 함수를 부르는 자리는 확인이 묻기 앞의 하나와
+  체결의 폴의 넷이다.
 - 확인을 닫는 자리는 서버의 두 출구이고, 증권사의 연결과 DB를 닫기 앞이다.
 
 뒤쪽 대조군은 실제 소스를 한 곳 바꿔 판정이 달라지는지 본다.
@@ -217,6 +218,15 @@ PROOFS = [
     (BASE, "history_proved"),
     (OVERSEAS, "KISOverseasAdapter"),
 ]
+POLLER = "src/ante/broker/fill_scheduler.py"
+ASKERS = [
+    (POLLER, "FillReconcileScheduler.__init__"),
+    (POLLER, "FillReconcileScheduler._apply_position_fallback"),
+    (POLLER, "FillReconcileScheduler._hold_unseen"),
+    (POLLER, "FillReconcileScheduler._let_go"),
+    (CONFIRM, "CancelConfirm._query"),
+]
+"묻는 자리: 모르는 주문의 끝, 보이지 않는 주문의 보류와 풀기, 메우지 않기(#3966), 확인."
 ANSWERS = {"kis-domestic": None, "mock": None, "test": None, "kis-overseas": False}
 "등록된 타입마다의 답. ``None`` 은 이 목록을 쓰지 않는다는 답이다."
 
@@ -233,7 +243,7 @@ def _answers(needed: frozenset[HistoryProof], paper: bool) -> dict[str, bool | N
 def test_the_proofs_are_set_and_read_in_one_place_each() -> None:
     sources = _sources()
     assert proof_sites(sources, "history_proofs") == PROOFS
-    assert proof_sites(sources, "history_proved") == [(CONFIRM, "CancelConfirm._query")]
+    assert proof_sites(sources, "history_proved") == ASKERS
     assert "    history_proofs = frozenset()\n" in sources[OVERSEAS]
     assert proof_sites(sources, "confirmable") == []
     asked = _function(sources[CONFIRM], "CancelConfirm._query").body[-1]

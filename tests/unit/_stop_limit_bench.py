@@ -72,6 +72,8 @@ def stranger(**over: Any) -> Raw:
 class History:
     """원시 행을 실제 접기에 흘려 주는 증권사. 주문과 취소의 길은 없다."""
 
+    history_proofs = None
+
     def __init__(self) -> None:
         self.raw: list[Raw] = []
         self.calls = 0

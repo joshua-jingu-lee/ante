@@ -25,6 +25,11 @@ logger = logging.getLogger(__name__)
 _REPEATED = 3
 UNSEEN = "그 날의 내역을 끝까지 보지 못했다"
 "보류의 까닭. 온전하지 않은 행이 아니라 아직 묻지 못한 날이다."
+NOT_SHOWN = (
+    "온전한 체결 내역에 값이 같은 행이 없다",
+    "그 날의 내역에 값이 같은 행이 없다",
+)
+"보류의 까닭. 행이 보이지 않는 오늘의 주문과 지난 날의 주문이다."
 _HISTORY = ("", "")
 "폴의 실패를 세는 열쇠. 보류의 열쇠는 (주문, 견주는 번호)다."
 
@@ -82,6 +87,9 @@ _DETAILS = {
 "``FillDoubt`` 마다 거부의 사유에 적는 상세. 겹치면 앞의 것을 적는다."
 
 
+_NEVER = "내역으로 끝내지 않는 증권사면 스스로 풀리지 않습니다. "
+
+
 def missing_fill(
     doubts: Iterable[Doubt], scope: FillScope, bot_id: str, symbol: str
 ) -> MissingFill | None:
@@ -110,8 +118,12 @@ def _least_scope(
     return FillScope.BOT if apart else FillScope.SYMBOL
 
 
-def missing_notice(event: OrderRequestEvent, missing: MissingFill) -> NotificationEvent:
-    """빠진 체결이 있어 매수를 거부한 알림. 까닭과 끝나는 길을 적는다."""
+def missing_notice(
+    event: OrderRequestEvent, missing: MissingFill, *, undated: bool = False
+) -> NotificationEvent:
+    """빠진 체결이 있어 매수를 거부한 알림. 까닭과 끝나는 길을 적는다.
+
+    ``undated`` 면 모르는 주문을 이력으로 끝내지 않는 계좌다."""
     record = missing.record
     why = "그 날의 체결 내역을 끝까지 읽지 못했습니다. 읽으면 풀립니다."
     if missing.detail == _DETAILS["UNREAD"]:
@@ -127,7 +139,8 @@ def missing_notice(event: OrderRequestEvent, missing: MissingFill) -> Notificati
     if record is not None and missing.detail == _DETAILS["UNANSWERED"]:
         why = (
             "증권사가 접수했는지 모르는 주문입니다. 주문을 낸 날이 지나 그 날의 체결 "
-            "내역으로 끝나면 풀립니다. 더 기다리지 않으려면 앱에서 이 주문과 보유를 "
+            f"내역으로 끝나면 풀립니다. {_NEVER if undated else ''}"
+            "더 기다리지 않으려면 앱에서 이 주문과 보유를 "
             f"정리한 뒤 봇을 정지하고 지우세요: {_removal(record.bot_id)}"
         )
     if record is not None and missing.detail == _DETAILS["RESTED"]:
@@ -214,7 +227,9 @@ class UnfitFills:
     async def tell(self) -> None:
         """알릴 때가 된 것을 알린다. 발행이 실패한 것은 다음 폴에서 다시 난다."""
         for key, polls in list(self._polls.items()):
-            if polls < _REPEATED:
+            held = self._held.get(key)
+            past = held is not None and held.unfit.reason == NOT_SHOWN[True]
+            if polls < _REPEATED and not past:
                 continue
             interval = self._intervals.setdefault(key, NoticeInterval())
             with logged("체결의 알림", self._account_id), interval.claim(key) as due:
@@ -264,13 +279,16 @@ class UnfitFills:
                 message=f"계좌 `{self._account_id}` · 이어서 {polls}번\n{what}",
                 category="broker",
             )
+        done = "보유는 반영되지 않았습니다"
+        if held.unfit.reason in NOT_SHOWN:
+            done = "이미 반영한 체결 말고는 보유에 반영되지 않았습니다"
         return NotificationEvent(
             level="error",
             title="체결을 반영하지 못하고 있음 — 직접 확인 필요",
             message=(
                 f"{self._order(held.record)}\n까닭: {held.unfit.reason} "
-                f"(이어서 {polls}번)\n이 주문의 예약은 남아 있고 보유는 반영되지 "
-                f"않았습니다. {_todo(held.record.bot_id)}"
+                f"(이어서 {polls}번)\n이 주문의 예약은 남아 있고 {done}. "
+                f"{_todo(held.record.bot_id)}"
             ),
             category="trade",
         )
