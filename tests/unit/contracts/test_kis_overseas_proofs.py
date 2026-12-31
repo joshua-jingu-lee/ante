@@ -30,9 +30,10 @@ from ante.broker.base import HistoryProof
 from ante.broker.registry import BROKER_REGISTRY
 from ante.gateway.cancel_confirm import NEEDED
 from tests.unit.contracts.test_broker_departures import _changed, _sources, _walk
+from tests.unit.kis_overseas_replies import ROOT as REPLIES
 
 ROOT = Path(__file__).resolve().parents[3]
-FOLDER = ROOT / "tests" / "fixtures" / "kis_overseas" / "proofs"
+FOLDER = REPLIES / "proofs"
 SPEC = ROOT / "docs/specs/broker-adapter/09-kis-overseas-adapter.md"
 CONFIRM = "src/ante/gateway/cancel_confirm.py"
 
