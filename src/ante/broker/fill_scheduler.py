@@ -145,8 +145,8 @@ class FillReconcileScheduler:
                 ``None`` 이면 alert 를 surface 하지 못하나(best-effort), 멱등성·
                 수렴 정확성은 영향받지 않는다.
             fallback_enabled: position-derived fallback **마스터 disable flag**
-                (§11.6). KIS paper 기본 활성을 두되 ``False`` 로 rollback
-                가능. 실제 적용은 추가로 ``broker.is_paper`` 가 true 여야 한다.
+                (§11.6). ``False`` 면 끄고, 켜는지는 어댑터의
+                ``backfills_from_holdings`` 가 답한다.
         """
         require_account_id(account_id, context="fill_scheduler.__init__")
         self._broker = broker
@@ -938,9 +938,7 @@ class FillReconcileScheduler:
         """position-derived bounded fallback (§11). 적용 건수 반환."""
         if not (self._fallback_enabled and self._trade_service is not None):
             return 0
-        if not getattr(self._broker, "is_paper", False):
-            return 0
-        if history_proved(self._broker, frozenset()) is not None:
+        if not self._broker.backfills_from_holdings():
             return 0
 
         open_orders = await self._tracker.get_open_orders(self._account_id)

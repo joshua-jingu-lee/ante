@@ -1243,6 +1243,10 @@ class KISDomesticAdapter(KISBaseAdapter):
             return frozenset({"market", "limit"})
         return frozenset({"market", "limit", "stop_limit"})
 
+    def backfills_from_holdings(self) -> bool:
+        """모의투자의 체결 내역은 당일의 체결을 늦게 줄 수 있다."""
+        return self.is_paper
+
     def _balance_params(self) -> dict[str, str]:
         """잔고 조회 공통 파라미터."""
         return {
