@@ -885,6 +885,7 @@ LISTED = frozenset({LOCAL, ONCE})
 
 
 def test_the_product_opens_nothing_without_a_record() -> None:
+    assert proofs.NUMBERS["path"].weigh("도구") is Verdict.SHORT
     listed = BROKER_REGISTRY["kis-overseas"].history_proofs
     records = proofs.read_records(FOLDER)
     now = f"{clock.now(ZoneInfo('Asia/Seoul')):%Y-%m}"

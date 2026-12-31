@@ -520,8 +520,15 @@ def test_a_failed_read_is_marked_with_its_answer(run: Run, tmp_path: Path) -> No
     ]
 
 
-def test_rounds_that_all_fail_stop(run: Run) -> None:
-    refused = Reply.of({"rt_cd": "1", "msg_cd": "APBK0001", "msg1": "거부"})
+@pytest.mark.parametrize(
+    "refused",
+    [
+        Reply.of({"rt_cd": "1", "msg_cd": "APBK0001", "msg1": "거부"}),
+        Reply(status=401, chunks=(b"",)),
+    ],
+    ids=["code", "bare_401"],
+)
+def test_rounds_that_all_fail_stop(refused: Reply, run: Run) -> None:
     answers = broker(fills=refused, opens=refused, balance=refused)
     code, _, said = run(*WATCH, "--minutes", "30", replies=answers)
     assert code == 1 and said.count("실패\n") == probe.MAX_REPEATED_ERROR_ROUNDS
