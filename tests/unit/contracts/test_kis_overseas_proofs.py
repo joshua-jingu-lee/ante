@@ -35,6 +35,7 @@ from ante.broker.kis import GATEWAY_MSG_CODE_PREFIXES
 from ante.broker.registry import BROKER_REGISTRY
 from ante.core import clock
 from ante.gateway.cancel_confirm import NEEDED
+from tests.unit._one_test import in_one_test
 from tests.unit.contracts.test_broker_departures import _changed, _sources, _walk
 from tests.unit.kis_overseas_replies import ROOT as REPLIES
 
@@ -232,7 +233,9 @@ def _with(
     record: dict[str, Any], spot: tuple[int | None, str], value: Any
 ) -> dict[str, Any]:
     """그 칸만 바꾼 기록. ``None`` 이면 칸을 뺀다."""
-    changed = json.loads(json.dumps(record))
+    changed = {**record}
+    if "rows" in record:
+        changed["rows"] = [{**row} for row in record["rows"]]
     at, key = spot
     part = changed if at is None else changed["rows"][at]
     part.pop(key, None)
@@ -303,14 +306,17 @@ def _tool_days() -> Iterator[tuple[tuple[str, str, str], ...]]:
 
 def test_no_row_of_the_tool_is_taken_yet(monkeypatch: pytest.MonkeyPatch) -> None:
     """「도구」의 행이 든 날은 서지 않고 반례도 아니다. 받으면 열넷이 선다."""
-    days, stood = list(_tool_days()), 0
-    for rows in days:
+    whole = []
+    for rows in _tool_days():
+        found = proofs.judge([_day("A5", *rows), _day("B1", *rows)])
+        assert found.proofs == set(), rows
+        against = {than for _, _, than in rows} & {"같다", "작다"}
         for item in ("A5", "B1"):
-            found = proofs.judge([_day(item, *rows)])
-            assert found.proofs == set(), rows
             assert found.items[item] is not Verdict.STOOD, rows
-            against = {than for _, _, than in rows} & {"같다", "작다"}
             assert (found.items[item] is Verdict.COUNTER) is bool(against), rows
+        if len(rows) == 4 and _numbers_stand(rows):
+            whole.append(rows)
+    for rows in whole:
         both = [_day("A5", *rows), _pretended("B1"), _day("B1", *APP_ONLY)]
         assert proofs.judge(both).proofs == set(), rows
     everything = _all_but()
@@ -323,12 +329,11 @@ def test_no_row_of_the_tool_is_taken_yet(monkeypatch: pytest.MonkeyPatch) -> Non
     assert proofs.lock_faults(OPEN, {LOCAL}, everything, NOW) != []
     assert "그 명령이 생기기 전에는 판정이 「도구」의 행을 받지 않아" in _section()
     monkeypatch.setitem(proofs.NUMBERS, "path", proofs.Cell("앱,도구"))
-    for rows in days:
-        stood += proofs.judge([_day("A5", *rows)]).proofs == {ONCE}
-    assert stood == 14
+    stood = [proofs.judge([_day("A5", *rows)]).proofs == {ONCE} for rows in whole]
+    assert stood == [True] * 14
 
 
-@pytest.mark.parametrize("rest", ["서다", "기록이 없다"])
+@in_one_test("rest", ["서다", "기록이 없다"])
 @pytest.mark.usefixtures("tool_rows_taken")
 def test_every_pair_of_items_in_every_state(rest: str) -> None:
     states = {item: _states(item) for item in JUDGED}
@@ -358,7 +363,7 @@ def test_the_two_records_of_the_numbers_in_every_state() -> None:
         assert found.proofs == ({ONCE} if state == "서다" else set()), state
 
 
-@pytest.mark.parametrize("item", list(TABLE))
+@in_one_test("item", list(TABLE))
 @pytest.mark.usefixtures("tool_rows_taken")
 def test_every_value_of_every_cell(item: str) -> None:
     """칸 하나의 값만 바꾼다. 다른 항목의 답은 그대로이고 새로 서는 근거는 없다."""
@@ -394,7 +399,7 @@ def test_every_value_of_every_cell(item: str) -> None:
                 )
 
 
-@pytest.mark.parametrize("item", JUDGED)
+@in_one_test("item", JUDGED)
 def test_no_two_vague_or_missing_cells_stand(item: str) -> None:
     for one, other in itertools.combinations(_spots(item), 2):
         for first, second in itertools.product(("모름", None), repeat=2):
@@ -598,8 +603,8 @@ def test_a_history_cut_by_the_korean_date_is_against_the_local_date() -> None:
         assert proofs.opened(found.proofs, found.items) == set()
 
 
-@pytest.mark.parametrize("days", [0, 1, 7], ids=["same_day", "next_day", "a_week"])
-@pytest.mark.parametrize("korean", [True, False], ids=["korean_cut", "local_cut"])
+@in_one_test("days", [0, 1, 7], ids=["same_day", "next_day", "a_week"])
+@in_one_test("korean", [True, False], ids=["korean_cut", "local_cut"])
 def test_the_answer_about_the_period_does_not_depend_on_when_it_is_read(
     days: int, korean: bool
 ) -> None:
@@ -661,7 +666,7 @@ FORBIDDEN = ("order_number", "odno", "symbol", "amount_usd", "qty", "time", "dat
 FORBIDDEN += ("note", "memo", "account", "made", "comment")
 
 
-@pytest.mark.parametrize("key", FORBIDDEN)
+@in_one_test("key", FORBIDDEN)
 def test_a_key_that_is_not_a_cell_is_refused(key: str, tmp_path: Path) -> None:
     for item, (_, row) in TABLE.items():
         for at in (None, 0) if row else (None,):
@@ -679,7 +684,7 @@ def test_a_key_that_is_not_a_cell_is_refused(key: str, tmp_path: Path) -> None:
         proofs.read_records(tmp_path)
 
 
-@pytest.mark.parametrize(
+@in_one_test(
     "value",
     [
         "EGW00201",
@@ -857,7 +862,7 @@ def test_control_a_question_for_no_proof_that_begins_to_ask_is_caught() -> None:
     assert callers(changed) != _sites()
 
 
-@pytest.mark.parametrize(
+@in_one_test(
     "line",
     [
         "        history_proved(broker, NEEDED)\n",
@@ -929,7 +934,7 @@ def test_a_proof_that_is_not_listed_does_not_open_the_live_account() -> None:
         assert proofs.lock_faults(OPEN, listed, _all_but(), NOW) != []
 
 
-@pytest.mark.parametrize("item", ["A1", "A2", "A3", "A4", "A5", "A6"])
+@in_one_test("item", ["A1", "A2", "A3", "A4", "A5", "A6"])
 @pytest.mark.usefixtures("tool_rows_taken")
 def test_every_premise_that_does_not_stand_is_caught(item: str) -> None:
     for state, records in _states(item).items():
@@ -937,7 +942,7 @@ def test_every_premise_that_does_not_stand_is_caught(item: str) -> None:
         assert (found == []) is (state == "서다"), state
 
 
-@pytest.mark.parametrize(("item", "proof"), [("B2", DONE), ("B3", FINAL), ("B1", ONCE)])
+@in_one_test(("item", "proof"), [("B2", DONE), ("B3", FINAL), ("B1", ONCE)])
 @pytest.mark.usefixtures("tool_rows_taken")
 def test_a_listed_proof_with_a_record_against_it_is_caught(
     item: str, proof: HistoryProof

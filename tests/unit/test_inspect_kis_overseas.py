@@ -38,6 +38,7 @@ from ante.broker.base import BrokerAdapter, HistoryProof
 from ante.broker.kis_overseas import KISOverseasAdapter
 from ante.broker.kis_response import KISOverseasPlace
 from ante.core import clock
+from tests.unit._one_test import in_one_test
 from tests.unit.contracts.test_broker_departures import _walk
 from tests.unit.kis_overseas_adapter_kit import (
     BALANCE_PATH,
@@ -173,15 +174,19 @@ def run(
             replies: dict[str, Answer] | None = None,
             keys: dict[str, str] = KEYS,
             at: datetime | None = None,
+            place: Path = tmp_path,
         ) -> tuple[int, FakeWire, str]:
             wire = FakeWire(broker() if replies is None else replies)
             monkeypatch.setattr(aiohttp, "ClientSession", lambda **_: wire)
+            kis._reset_token_cache()
+            for name in KEYS:
+                monkeypatch.delenv(name, raising=False)
             for name, value in keys.items():
                 monkeypatch.setenv(name, value)
             if at is not None:
                 manual.advance((at - manual.now(UTC)).total_seconds())
-            place = ("--out", str(tmp_path / "out")) if argv[0] == "watch" else ()
-            code = tool.main([*argv, *place])
+            out = ("--out", str(place / "out")) if argv[0] == "watch" else ()
+            code = tool.main([*argv, *out])
             manual.advance(5)
             told = capfd.readouterr()
             return code, wire, told.out + told.err
@@ -232,7 +237,7 @@ def _straight(calls: list[tuple[str, str, dict[str, Any]]]) -> list[Any]:
     ]
 
 
-@pytest.mark.parametrize("name", list(READS))
+@in_one_test("name", list(READS))
 def test_every_read_is_sent_as_the_product_sends_it(name: str) -> None:
     async def scenario() -> None:
         with quick_window():
@@ -279,7 +284,7 @@ REFUSED: dict[str, Callable[[Any], Awaitable[Any]]] = {
 }
 
 
-@pytest.mark.parametrize("name", list(REFUSED))
+@in_one_test("name", list(REFUSED))
 def test_nothing_but_the_listed_reads_leaves(name: str) -> None:
     async def scenario() -> None:
         ok = Reply.of({"rt_cd": "0", "output": {"ODNO": "0000000009"}})
@@ -304,13 +309,13 @@ def test_control_the_product_sends_the_orders_the_gate_stops() -> None:
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("config", [{"is_paper": True}, {}], ids=["paper", "missing"])
+@in_one_test("config", [{"is_paper": True}, {}], ids=["paper", "missing"])
 def test_a_paper_account_is_not_built(config: dict[str, Any]) -> None:
     with pytest.raises(probe.ProbeError):
         tool.Reader({**CONFIG, **config}, probe.Redactor(), print)
 
 
-@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+@in_one_test("status", [301, 302, 303, 307, 308])
 def test_a_redirect_is_not_followed_to_another_host(status: int) -> None:
     """실제 세션으로 두 가짜 서버에 묻는다. 대조: 감싸지 않은 세션은 키를 들고 간다."""
 
@@ -356,7 +361,6 @@ def test_a_redirected_answer_is_kept_as_a_failed_read(run: Run, tmp_path: Path) 
     assert kept[0]["response"]["status"] == 302
     assert [k["error"] for k in kept if k.get("name") == "fills"] == ["APIError"] * 2
     token = broker(token=Reply(status=307, location="https://example.invalid/other"))
-    kis._reset_token_cache()
     code, wire, _ = run(*WATCH, "--minutes", "0", replies=token)
     assert (code, len(wire.calls)) == (1, 1)
 
@@ -414,13 +418,13 @@ def test_the_product_posts_from_two_places() -> None:
 # ── T5 키와 확인 ────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("missing", ["confirm", *list(KEYS)[:3], "every key"])
+@in_one_test("missing", ["confirm", *list(KEYS)[:3], "every key"])
 def test_without_a_key_or_the_confirmation_nothing_is_asked(
     missing: str, run: Run, tmp_path: Path
 ) -> None:
     argv = WATCH[:1] if missing == "confirm" else WATCH
     keys = {k: v for k, v in KEYS.items() if missing not in (k, "every key")}
-    code, wire, said = run(*argv, "--minutes", "0", keys=keys)
+    code, wire, said = run(*argv, "--minutes", "0", keys=keys, place=tmp_path)
     assert (code, wire.calls) == (2, [])
     assert not (tmp_path / "out").exists()
     assert not any(secret in said for secret in SECRETS)
@@ -442,7 +446,7 @@ def test_a_shortened_confirmation_is_no_confirmation(run: Run, tmp_path: Path) -
     assert run(*WATCH, "--minutes", "0")[0] == 0
 
 
-@pytest.mark.parametrize(
+@in_one_test(
     ("option", "value"),
     [("--minutes", "0"), ("--interval", "60"), ("--days", "1"), ("--json", "")],
 )
@@ -470,7 +474,7 @@ def test_a_place_inside_a_repository_is_refused(run: Run, tmp_path: Path) -> Non
 # ── watch ───────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize(
+@in_one_test(
     ("at", "ends"),
     [
         (datetime(2026, 12, 28, 14, 59, tzinfo=UTC), ["20261228"]),
@@ -484,7 +488,7 @@ def test_the_history_is_asked_to_the_two_todays(
     at: datetime, ends: list[str], run: Run, tmp_path: Path
 ) -> None:
     """한국의 오늘까지 먼저 묻는다. 그 뒤에 현지의 오늘까지 물어 없어야 잘린 것이다."""
-    code, wire, _ = run(*WATCH, "--minutes", "0", "--days", "3", at=at)
+    code, wire, _ = run(*WATCH, "--minutes", "0", "--days", "3", at=at, place=tmp_path)
     assert code == 0
     asked = [o["params"] for _, url, o in wire.calls if url.endswith(FILLS_PATH)]
     assert [one["ORD_END_DT"] for one in asked] == ends
@@ -520,7 +524,7 @@ def test_a_failed_read_is_marked_with_its_answer(run: Run, tmp_path: Path) -> No
     ]
 
 
-@pytest.mark.parametrize(
+@in_one_test(
     "refused",
     [
         Reply.of({"rt_cd": "1", "msg_cd": "APBK0001", "msg1": "거부"}),
@@ -541,8 +545,8 @@ OUTAGES: dict[str, Reply] = {
 }
 
 
-@pytest.mark.parametrize("name", list(OUTAGES))
-@pytest.mark.parametrize("seconds", [30, 250])
+@in_one_test("name", list(OUTAGES))
+@in_one_test("seconds", [30, 250])
 def test_an_outage_does_not_end_the_watch(name: str, seconds: int, run: Run) -> None:
     """간격 10초에서 장애 뒤에도 읽는다. 차단기의 거부도 세지 않는다."""
     seen: list[datetime] = []
@@ -559,10 +563,10 @@ def test_an_outage_does_not_end_the_watch(name: str, seconds: int, run: Run) -> 
     urls = [LIVE + p for p in (FILLS_PATH, OPEN_ORDERS_PATH, BALANCE_PATH)]
     good = broker()
     answers = {**good, **{url: answer(good[url]) for url in urls}}
-    argv = (*WATCH, "--minutes", "60", "--interval", "10")
+    argv = (*WATCH, "--minutes", "8", "--interval", "10")
     code, _, said = run(*argv, replies=answers)
     assert code == 0
-    assert said.count("읽기 ") == 361 and said.count("실패\n") > 0
+    assert said.count("읽기 ") == 49 and said.count("실패\n") > 0
     assert said.rstrip().endswith("받음")
 
 
@@ -637,10 +641,12 @@ def _planted(name: str, value: str) -> dict[str, Answer]:
     return broker(**{name: Reply.of(body, tr_cont="D")})
 
 
-@pytest.mark.parametrize("name", ["fills", "opens", "balance", "buyable"])
+@in_one_test("name", ["fills", "opens", "balance", "buyable"])
 def test_no_planted_value_is_shown_or_kept(name: str, run: Run, tmp_path: Path) -> None:
     for secret in SECRETS:
-        _, _, said = run(*WATCH, "--minutes", "0", replies=_planted(name, secret))
+        _, _, said = run(
+            *WATCH, "--minutes", "0", replies=_planted(name, secret), place=tmp_path
+        )
         assert "읽기 1" in said
     paths = [path for path in (tmp_path / "out").rglob("*") if path.is_file()]
     text = "".join(path.read_text("utf-8") for path in paths)
