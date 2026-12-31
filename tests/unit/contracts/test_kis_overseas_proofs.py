@@ -198,7 +198,7 @@ def _pretended(item: str) -> dict[str, Any]:
     if row:
         rows = [
             {k: _values(good)[n % len(_values(good))] for k, (good, _) in row.items()}
-            for n in range(3 if item == "A10" else 2)
+            for n in range(3 if item in ("A2", "A10") else 2)
         ]
         record["rows"] = rows
     return record
@@ -338,7 +338,7 @@ def test_no_two_vague_or_missing_cells_stand(item: str) -> None:
 
 
 def test_every_kind_of_row_is_needed() -> None:
-    kinds = {"A1": "row", "A6": "side", "A10": "order"}
+    kinds = {"A1": "row", "A2": "order", "A6": "side", "A10": "order"}
     for item, key in kinds.items():
         whole = _pretended(item)
         for gone in whole["rows"]:
@@ -426,8 +426,11 @@ def _record_rule(record: dict[str, Any], skip: Iterable[str] = ()) -> str:
         price = str(one.get("price"))
         if better != "다" and price.startswith("지정가보다") and better not in price:
             return "반례"
-    kinds = {"A1": ("row", 2), "A6": ("side", 2), "A10": ("order", 3)}
+    kinds = {"A1": ("row", 2), "A6": ("side", 2)}
+    kinds |= dict.fromkeys(("A2", "A10"), ("order", 3))
     key, count = kinds.get(record["item"], ("", 0))
+    if record["item"] == "A2":
+        rows = [one for one in rows if one.get("order") != "d"] or rows
     if fallen or (row and not rows) or len({one.get(key) for one in rows}) < count:
         return "안 섰다"
     return "섰다"
@@ -1325,6 +1328,6 @@ def test_the_spec_says_what_the_live_row_opens() -> None:
 
 
 def test_the_spec_says_there_is_no_record_while_there_is_none() -> None:
-    said = "실제의 기록은 아직 없고" in _section()
+    said = "실제의 기록은 아직 없다" in _section()
     real = [r for r in proofs.read_records(FOLDER) if r.get("source") == "실제"]
     assert said is (not real)
