@@ -128,7 +128,9 @@ LATER = {
 THREE = ("order", "a", "b", "c")
 LOOKS: dict[str, Look] = {
     "A1": Look(rows=DATES, both=("row", "취소", "매도")),
-    "A2": Look(rows={"order": ORDER, "first_seen": Cell(POLLS, "안 보인다")}),
+    "A2": Look(
+        rows={"order": ORDER, "first_seen": Cell(POLLS, "안 보인다")}, both=THREE
+    ),
     "A3": Look(rows={"order": ORDER, "unfilled": UNFILLED}),
     "A4": Look({"sent": Cell("받아졌다", "거부됐다"), "code": CODE, **SHAPE}),
     "A6": Look(rows=FILLED, both=("side", "매수", "매도")),

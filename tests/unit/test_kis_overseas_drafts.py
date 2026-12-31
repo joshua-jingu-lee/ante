@@ -378,7 +378,7 @@ def test_the_same_reads_say_nothing_new(run: Run, tmp_path: Path) -> None:
     assert "다르다" not in run("judge", str(place), keys={})[2]
     put(place, lines[12:], "20310102T000000Z-live")
     _, _, said = run("judge", str(place), keys={})
-    assert "A2-1.json: 지금의 읽기와 다르다. 지우면 다시 만든다" in said
+    assert "A3-1.json: 지금의 읽기와 다르다. 지우면 다시 만든다" in said
     assert "B7-1.json: 지금의" not in said and "반례" not in said
 
 
@@ -446,13 +446,13 @@ def test_the_cell_of_an_order_without_a_fill(name: str, tmp_path: Path) -> None:
     value, word = UNFILLED[name]
     world.orders[1].cells["ft_ccld_qty"] = value
     found = made(tmp_path, tape(world, times(world)[1:]))
-    assert found["A3-1"]["rows"] == [{"order": "a", "unfilled": word}]
+    assert found["A3-1"]["rows"] == [{"order": "d", "unfilled": word}]
     want = Verdict.STOOD if word == "0의 글" else Verdict.COUNTER
     assert judged(found).items["A3"] is want
 
 
 def test_more_than_four_orders_hide_nothing(tmp_path: Path) -> None:
-    """첫 주문(a)은 체결됐다. 넷째부터는 같은 별명을 쓴다."""
+    """이 도구가 내지 않은 주문은 모두 같은 별명을 쓴다."""
     world = whole(WINTER)
     base = world.orders[1]
     more = [replace(base, at=base.at + timedelta(seconds=n)) for n in range(1, 6)]
@@ -462,14 +462,14 @@ def test_more_than_four_orders_hide_nothing(tmp_path: Path) -> None:
     world.orders += more
     found = made(tmp_path, tape(world))
     rows = found["A3-1"]["rows"]
-    assert [row["order"] for row in rows] == ["b", "c", "d", "d", "d", "d"]
+    assert [row["order"] for row in rows] == ["d"] * 6
     assert judged(found).items["A3"] is Verdict.COUNTER
 
 
 def test_the_filled_orders_and_the_exchange(tmp_path: Path) -> None:
     world = whole(WINTER)
     found = made(tmp_path / "a", tape(world))
-    assert [row["side"] for row in found["A6-1"]["rows"]] == ["매수", "매도"]
+    assert not {"A2-1", "A6-1", "A10-1", "A4-1"} & {*found}
     assert found["B8-1"]["nyse_shown"] == "보인다"
     for order in world.orders:
         order.cells["ovrs_excg_cd"] = "NASD"
@@ -488,9 +488,9 @@ def test_the_judge_shows_the_table_and_what_is_left(run: Run, tmp_path: Path) ->
     code, wire, said = run("judge", str(place), keys={})
     assert (code, wire.calls) == (0, [])
     assert "A1: 섰다" in said and "A10: 애매하거나 빠졌다" in said
-    assert "A6-1.json: 모름인 칸 quantity, price, amount" in said
-    assert "선 근거: LOCAL_DATE\n기록이 여는 것: 없음" in said
-    assert "하나라도 없으면 위와 달리 실전은 열리지 않는다" in said
+    assert "A7-1.json: 모름인 칸 cash, holdings" in said
+    assert "선 근거: LOCAL_DATE\n기록에 모자란 것이 없는 기능: 없음" in said
+    assert "지금 실전은 닫혀 있다" in said
     files = [*(place / "proofs").iterdir()]
     assert {path.stat().st_mode & 0o777 for path in files} == {0o600}
 
@@ -499,20 +499,17 @@ def test_what_a_person_filled_is_not_written_over(run: Run, tmp_path: Path) -> N
     """고친 칸이 남고 그 값으로 판정한다. 지운 파일만 다시 만든다."""
     place = _folder(tmp_path)
     run("judge", str(place), keys={})
-    path = place / "proofs" / "A6-1.json"
+    path = place / "proofs" / "B4-1.json"
     record = json.loads(path.read_text("utf-8"))
-    cells = [(row, cell) for row in record["rows"] for cell in drafts.HUMAN["A6"]]
-    for row, cell in cells:
-        _, _, said = run("judge", str(place), keys={})
-        assert "A6: 애매하거나 빠졌다" in said
-        row[cell] = proofs.FILLED[cell].good.split(",")[0]
-        path.write_text(json.dumps(record, ensure_ascii=False), "utf-8")
+    assert "B4: 애매하거나 빠졌다" in run("judge", str(place), keys={})[2]
+    record["next_day"] = "없다"
+    path.write_text(json.dumps(record, ensure_ascii=False), "utf-8")
     kept = path.read_text("utf-8")
     _, _, said = run("judge", str(place), keys={})
-    assert "A6: 섰다" in said and path.read_text("utf-8") == kept
+    assert "B4: 섰다" in said and path.read_text("utf-8") == kept
     path.unlink()
     _, _, said = run("judge", str(place), keys={})
-    assert "A6: 애매하거나 빠졌다" in said and path.exists()
+    assert "B4: 애매하거나 빠졌다" in said and path.exists()
     path.write_text(json.dumps({**record, "memo": "지어낸 글"}), "utf-8")
     code, _, said = run("judge", str(place), keys={})
     assert code == 2 and "지어낸 글" not in said
@@ -530,8 +527,9 @@ def test_steps_names_every_cell_a_person_fills(run: Run, tmp_path: Path) -> None
     assert list(items) == list(proofs.LOOKS)
     people = {item: set(how["cells"]) for item, how in items.items() if how["cells"]}
     assert people == {i: c for i, c in left.items() if c}
-    later = {item for item, how in items.items() if "아직 없다" in how["by"]}
-    assert later == {*items} - {*left} == {*drafts.LATER}
+    later = {item for item, how in items.items() if "보지 않는다" in how["by"]}
+    sent = {"A2", "A4", "A6", "A10"}
+    assert later == {*items} - {*left} - sent == {*drafts.LATER}
     _, _, text = run("steps", keys={})
     for item, cells in people.items():
         line = next(one for one in text.splitlines() if one.startswith(f"- {item}: "))
@@ -569,7 +567,7 @@ def test_every_cell_a_person_can_fill_opens_nothing(tmp_path: Path) -> None:
             part |= {cell: look[cell].good.split(",")[0] for cell in cells}
     answer = judged(found)
     stood = {i for i, verdict in answer.items.items() if verdict is Verdict.STOOD}
-    assert stood == {"A1", "A2", "A3", "A6", "B4"}
+    assert stood == {"A1", "A3", "B4"}
     assert answer.proofs == {LOCAL}
     assert proofs.opened(answer.proofs, answer.items, []) == set()
 
@@ -633,7 +631,7 @@ def test_a_row_of_an_unknown_kind_is_no_order(word: Any, tmp_path: Path) -> None
     world = whole(WINTER)
     world.orders[2].cells["rvse_cncl_dvsn"] = word
     found = made(tmp_path, tape(world))
-    assert len(found["A2-1"]["rows"]) == 3
+    assert len(found["A3-1"]["rows"]) == 1
     assert [row["row"] for row in found["A1-1"]["rows"]] == ["매도"]
 
 
@@ -686,7 +684,7 @@ def test_the_tape_of_watch_is_what_the_judge_reads(run: Run, tmp_path: Path) -> 
     assert [row["odno"] for row in reads[0].rows()] == ["0000000001"]
     assert reads[0].asked("ORD_END_DT") > reads[1].asked("ORD_END_DT")
     code, _, said = run("judge", str(tmp_path / "out"), keys={})
-    assert code == 0 and "기록이 여는 것: 없음" in said
+    assert code == 0 and "기록에 모자란 것이 없는 기능: 없음" in said
     assert "B8-1.json: 모름인 칸 없음" in said
     lines = (tmp_path / "out").glob("*-live/reads.jsonl")
     page, mark = (json.loads(one) for one in next(lines).read_text().splitlines()[:2])

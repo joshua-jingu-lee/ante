@@ -753,12 +753,14 @@ def test_steps_says_the_short_inspection_and_asks_nobody(run: Run) -> None:
         assert f"- {one['opens']}: {', '.join(one['proofs'] + one['items'])}" in text
 
 
-def test_steps_says_what_the_tool_cannot_do_yet(run: Run) -> None:
-    """보낸 것의 초안은 뒤의 PR이 더한다. 그 PR이 이 글과 테스트를 함께 고친다."""
+def test_steps_leaves_nothing_of_the_orders_to_a_person(run: Run) -> None:
+    """보낸 것에서 채우는 다섯 항목은 도구가 채운다."""
+    items = tool.steps()["items"]
+    for item in ("A2", "A3", "A4", "A6", "A10"):
+        assert items[item] == {"by": "도구", "cells": {}}
     text = run("steps", keys={})[2]
-    assert "요지를 끌어내는 것은 뒤의 PR에서 생긴다. 그 앞에는 점검하지 않는다" in text
-    assert {"A4", "A10"} <= {*drafts.LATER}
-    assert "A4와 A10의 초안을 끌어내는 것도 아직 없다" in SPEC.read_text("utf-8")
+    assert "뒤의 PR" not in text and "아직 없다" not in text
+    assert "아직 없다(#4031)" in SPEC.read_text("utf-8")
 
 
 def test_the_tool_imports_the_adapter_and_the_clock_only() -> None:
