@@ -892,6 +892,14 @@ class BotManager:
         """관문: 그 봇의 것을 내지 않아야 하면 참. ``run`` 이 멈췄는지도 본다."""
         return not departs(Departure(departure), self._standing(bot_id, run))
 
+    async def may_revive(self, bot_id: str, order_id: str) -> bool:
+        """추적을 되살려도 되는 주문인지. 삭제와 정지의 표지를 저장된 것과 함께 본다."""
+        saved = await self._desired.may_revive(bot_id, order_id)
+        executor = self._executors.get(bot_id)
+        if executor is not None and executor.unmarked(order_id):
+            return False
+        return saved and self._standing(bot_id) is not Standing.DELETING
+
     def running(self, bot_id: str) -> object:
         """그 봇의 멈추지 않은 실행. 없으면 ``None`` 이다."""
         run = getattr(self._bots.get(bot_id), "_run", None)

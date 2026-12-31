@@ -60,7 +60,7 @@ def _hold(desk: Desk, place: str, held: Held) -> None:
         gateway._readiness_gate = held.before(gateway._readiness_gate)
     else:
         submissions: Any = getattr(desk.tracker, "submissions")  # noqa: B009
-        submissions._save = held.before(submissions._save)
+        submissions.save = held.before(submissions.save)
 
 
 def cells() -> list[str]:

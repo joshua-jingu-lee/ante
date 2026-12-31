@@ -43,7 +43,8 @@ HELD = "이 주문의 예약은 끝이 정해질 때까지 묶입니다."
 AT_LEAST = "매수의 예약은 적어도 끝이 정해질 때까지 묶입니다."
 MONEY = ("reserved", "budget", "idle")
 ALREADY_HELD = {"추적의 실패", DEAD}
-"고치기 전에도 끝낸 뒤까지 예약이 남던 제출의 끝."
+"""고치기 전에도 끝낸 뒤까지 예약이 남던 제출의 끝. 추적의 실패는 되살리지 않는 주문의
+것이다. 되살린 주문의 것은 ``test_revived_reservations.py`` 가 본다."""
 RELEASE_FAILED = {UNSAVED}
 """실패의 처리의 해제가 저장에 실패한 제출의 끝. 고치기 전에는 풀지 못한 예약이 봇의
 정지까지 남았고, 지금은 끝낸 뒤 풀린다. 이 표에서 예약이 전보다 일찍 풀리는 칸은
@@ -56,7 +57,7 @@ async def test_only_the_reservation_of_an_unknown_buy_is_freed_later(
     tmp_path: Path,
 ) -> None:
     before = unpacked(json.loads(BEFORE.read_text(encoding="utf-8")))
-    now = await table(tmp_path, CELLS)
+    now = await table(tmp_path, CELLS, unrevived=UNTRACKED)
     assert now.keys() == before.keys()
     changed, left, early, unreserved = set(), set(), set(), 0
     for cell, seen in now.items():
@@ -228,6 +229,7 @@ async def test_the_judge_finds_an_ended_order_that_was_not_freed(
     for name in broken:
         full = "reclaim_bot_reservations" if name == "reclaim" else name
         monkeypatch.setattr(Treasury, full, nothing)
+    at.keep_unrevived()
     await buy(at, "limit", ending, "체결 0")
     if stopped:
         await at.desk.stop()
@@ -243,7 +245,8 @@ async def test_the_judge_finds_an_ended_order_that_was_not_freed(
 
 
 async def _held_after_the_end(at: World, ending: str) -> None:
-    """예약이 남은 채 마지막 물음까지 지난 매수."""
+    """예약이 남은 채 마지막 물음까지 지난, 추적을 되살리지 않은 매수."""
+    at.keep_unrevived()
     await buy(at, "limit", ending, "부분 체결")
     for _ in range(2):
         at.exchange.close()
@@ -330,6 +333,7 @@ async def test_the_notice_does_not_promise_a_release_at_the_end(
     at: World, ending: str
 ) -> None:
     """실패의 통보 없이 모르게 된 매수의 예약은 끝난 뒤에도 남는다."""
+    at.keep_unrevived()
     await buy(at, "limit", ending, "체결 0")
     at.told.clear()
     at.hands.clock.advance(6 * 3600.0)

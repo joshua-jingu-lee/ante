@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Awaitable, Callable, Collection, Coroutine
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from enum import StrEnum
 from math import inf
@@ -397,8 +397,8 @@ class Doubt(NamedTuple):
     symbols: Collection[str] = ()
 
 
-async def _never(_: str) -> bool:
-    """환수를 물을 곳이 없으면 환수한 봇이 없는 것으로 본다."""
+async def _never(*_: str) -> bool:
+    """물을 곳이 없으면 환수한 봇도, 추적을 되살려도 되는 주문도 없다."""
     return False
 
 
@@ -420,11 +420,13 @@ class OrderTracker:
         outbox: FillOutbox | None = None,
         day_zone: Callable[[str], tzinfo] = lambda _: day_zone(None),
         refunded: Callable[[str], Awaitable[bool]] = _never,
+        may_revive: Callable[[str, str], Awaitable[bool]] = _never,
     ) -> None:
         self._db = db
         self._outbox = outbox
         self._day_zone = day_zone
         self._refunded = refunded
+        self._may_revive = may_revive
         self.submissions = OrderSubmissions(db)
         self._open_cache: dict[tuple[str, str, str], OrderTrackerRecord] = {}
         self._last = (0, "")
@@ -553,14 +555,15 @@ class OrderTracker:
         order_price: float | None = None,
         exchange: str | None = None,
         stop_price: float | None = None,
+        revived: Submission | None = None,
     ) -> None:
         """``OrderSubmittedEvent`` 로 추적 주문 seed.
 
         order_id PK 재제출(중복 이벤트)은 무시한다. 열린 주문이면 쓰기 잠금도 기다리지
         않는다 — 끊긴 제출의 기록을 마치는 길이 정지의 취소를 늦추지 않게 한다.
         같은 ``(account_id, broker_order_id, submitted_date)`` UNIQUE 충돌도
-        저장하지 않고, 다른 주문이면 오류 로그를 남긴다. 제출 기록은 같은
-        트랜잭션에서 지우고, 저장하지 못한 다른 주문이면 번호를 채워 남긴다.
+        저장하지 않고, 다른 주문이면 오류 로그를 남긴다. 제출 기록은 같은 트랜잭션에서
+        지우거나 번호를 채워 남긴다. ``revived`` 는 ``revive`` 만 준다.
 
         **외부 ``Database.transaction()`` 안에서 호출 금지(자체 commit 소유)**.
         """
@@ -569,6 +572,10 @@ class OrderTracker:
             return
 
         async def write() -> tuple[int | None, bool]:
+            if revived is not None:
+                if not await self._revivable(revived):
+                    return None, False
+                await self.submissions.save(revived)
             inserted = await self._db.execute_fetch_one(
                 """INSERT INTO order_tracker
                        (order_id, account_id, bot_id, strategy_id, broker_order_id,
@@ -597,13 +604,14 @@ class OrderTracker:
                 ),
             )
             known = inserted is not None or await self._read(order_id) is not None
-            await self.submissions.settle(order_id, None if known else broker_order_id)
+            kept = None if known and revived is None else broker_order_id
+            await self.submissions.settle(order_id, kept)
             return None if inserted is None else int(inserted["row"]), known
 
         def mirror(written: tuple[int | None, bool]) -> None:
             row, known = written
             if known:
-                self.submissions.tracked(order_id)
+                self.submissions.tracked(order_id, revived=revived is not None)
             if row is None:
                 return
             self._last = max(self._last, (row, order_id))
@@ -632,7 +640,7 @@ class OrderTracker:
                 mark.later.add(order_id)
 
         row, known = await self._saved(write, mirror)
-        if not known:
+        if not known and revived is None:
             logger.error(
                 "다른 주문이 쓰는 번호라 추적 기록을 만들지 못함: order=%s odno=%s",
                 order_id,
@@ -648,6 +656,25 @@ class OrderTracker:
             validated,
             row is not None,
         )
+
+    async def _revivable(self, order: Submission) -> bool:
+        """끝나지 않았고, 번호를 다른 주문이 쓰지 않고, 그 봇의 주문을 적어도 되는가."""
+        number, day = order.broker_order_id, order.submitted_date
+        return (
+            number is not None
+            and await self.submissions.revivable(order)
+            and await self.order_by_number(order.account_id, number, day) is None
+            and await self._may_revive(order.bot_id, order.order_id)
+        )
+
+    async def revive(self, order: Submission) -> None:
+        """번호를 받고도 추적하지 못한 주문을 조회 없이 추적에 적는다."""
+        if not await self._revivable(order):
+            return
+        sent = asdict(order)
+        del sent["absent_at"]
+        quantity, price = sent.pop("quantity"), sent.pop("price")
+        await self.open(**sent, ordered_qty=quantity, order_price=price, revived=order)
 
     async def open_submitted(self, event: OrderSubmittedEvent) -> None:
         """제출 이벤트로 추적 주문을 seed 한다 — 주문번호가 빠졌으면 건너뛴다."""
@@ -833,6 +860,8 @@ class OrderTracker:
         held = self._held.get(order_id, {}).values()
         if any(h.record.is_whole(confirmed_cumulative) for h in held):
             self._held.pop(order_id, None)
+        if new_status == OrderStatus.FILLED:
+            self.submissions.saw({order_id})
         for key, record in list(self._open_cache.items()):
             if key[2] != order_id:
                 continue
@@ -1631,13 +1660,17 @@ class OrderTracker:
         """삭제가 예산을 환수한 봇인지. 그런 봇의 주문에는 보류를 걸지 않는다."""
         return await self._refunded(bot_id)
 
-    async def close_held(self, account_id: str, bot_id: str) -> None:
-        """환수한 봇의 통보가 보류된 주문을 만료로 닫고 보류를 지운다."""
+    async def close_held(
+        self, account_id: str, bot_id: str, unseen: Collection[str] = ()
+    ) -> None:
+        """환수한 봇의 보류된 주문과 행을 못 봤던 주문을 만료로 닫고 보류를 지운다."""
 
         async def whole() -> None:
             for held in self.held_fills(account_id, bot_id):
                 await self.mark_terminal(held.record.order_id, OrderStatus.EXPIRED)
                 self._held.pop(held.record.order_id, None)
+            for order_id in unseen:
+                await self.mark_terminal(order_id, OrderStatus.EXPIRED)
 
         await run_to_end(whole())
 

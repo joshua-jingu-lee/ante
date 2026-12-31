@@ -364,6 +364,7 @@ async def test_the_ended_orders_with_a_reservation_are_told_together(
     at: World,
 ) -> None:
     """끝낸 뒤 예약이 남은 주문과, 마지막 물음을 읽지 못한 주문의 알림도 묶인다."""
+    at.keep_unrevived()
     await buy(at, "limit", UNTRACKED, "체결 0")
     real = at.desk.tracker.open
 

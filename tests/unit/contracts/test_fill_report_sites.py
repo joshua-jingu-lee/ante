@@ -324,7 +324,7 @@ def test_holds_are_made_and_let_go_in_a_closed_list() -> None:
     assert len(LIVES) == 11
     assert sites(_sources(), "_let_go") == [TAKE]
     assert sites(_sources(), "close_held") == [
-        ("bot/executor.py", "BotEffects._refund")
+        ("bot/executor.py", "BotEffects._refund"),
     ]
 
 

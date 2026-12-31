@@ -184,7 +184,9 @@ ENDS = {
 WRITES_LEFT = [
     ("OrderSubmissions.__init__", "self._left"),
     ("OrderSubmissions.initialize", "self._left"),
+    ("OrderSubmissions.initialize", "self._left[order_id]"),
     ("OrderSubmissions.tracked", "self._left.pop(order_id, None)"),
+    ("OrderSubmissions.saw", "self._left[order_id]"),
     ("OrderSubmissions.finish", "self._left[order_id]"),
     ("OrderSubmissions.end", "self._left[order_id]"),
     ("OrderSubmissions.end", "self._left.pop(order_id, None)"),
@@ -267,7 +269,8 @@ def finished_before_told(source: str) -> bool:
     tell = next(i for i, text in enumerate(fail) if "ending.tell(failed)" in text)
     told = ast.unparse(_function(source, "APIGateway._on_submit_told"))
     helper = _function(source, "APIGateway._finish_sending")
-    return mark in fail[:tell] and mark in told and isinstance(helper, ast.FunctionDef)
+    told_too = "self._finish_sending(submit, told=True)" in told
+    return mark in fail[:tell] and told_too and isinstance(helper, ast.FunctionDef)
 
 
 def test_a_submission_is_finished_before_its_end_is_told() -> None:

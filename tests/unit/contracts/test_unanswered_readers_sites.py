@@ -54,6 +54,7 @@ MATERIAL: set[tuple[_Site, str]] = {
     ((STORE, "OrderSubmissions.unanswered"), "unknown"),
     ((STORE, "OrderSubmissions.unknown"), "left"),
     ((STORE, "OrderSubmissions.nameless"), "unknown"),
+    ((POLLER, "FillReconcileScheduler._read_unseen"), "left"),
     ((ENDS, "UnansweredOrders.look"), "unknown"),
     ((ENDS, "UnansweredOrders._due"), "left"),
     ((ENDS, "UnansweredOrders._drop"), "left"),
@@ -61,15 +62,16 @@ MATERIAL: set[tuple[_Site, str]] = {
     ((ENDS, "UnansweredOrders.settle"), "left"),
     ((ENDS, "UnansweredOrders.settle"), "sending"),
 }
-"""재료를 직접 읽는 자리: 그 함수, 그 날의 번호 없는 체결, 모르는 주문의 알림과 끝,
+"""재료를 직접 읽는 자리: 그 함수, 모르는 주문의 알림과 끝,
 자금의 기동(실패의 통보가 기록된 주문을 고른다)."""
+ASKS = {"_may_live", "may_live", "unseen"}
 RELEASES: dict[_Site, bool] = {
-    (MONEY, "Treasury._on_order_cancelled"): False,
+    (MONEY, "Treasury._on_order_cancelled"): True,
     (MONEY, "Treasury._on_order_failed"): True,
     (MONEY, "Treasury._release_expired_reservations"): True,
 }
-"""예약의 해제를 부르는 자리와, 살아 있을 수 있는지를 앞에서 묻는가. 취소는 증권사가
-취소를 답한 주문이다."""
+"""예약의 해제를 부르는 자리와, 살아 있을 수 있거나 체결을 아직 반영하지 않았는지를
+앞에서 묻는가."""
 
 
 def given(sources: _Sources, name: str) -> dict[_Site, str]:
@@ -111,7 +113,7 @@ def releases(sources: _Sources) -> dict[_Site, bool]:
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
     ]
     return {
-        site: any(s == site and n == "_may_live" and at < line for s, n, at in calls)
+        site: any(s == site and n in ASKS and at < line for s, n, at in calls)
         for site, name, line in calls
         if name == "release_reservation"
     }
@@ -120,14 +122,19 @@ def releases(sources: _Sources) -> dict[_Site, bool]:
 def test_the_money_asks_before_it_releases() -> None:
     sources = _sources()
     assert releases(sources) == RELEASES
-    assert set(given(sources, "may_live")) == {(MONEY, "Treasury._may_live")}
+    assert set(given(sources, "may_live")) == {
+        (MONEY, "Treasury._may_live"),
+        (MONEY, "Treasury._release_expired_reservations"),
+    }
     assert set(given(sources, "_may_live")) == {
         (MONEY, "Treasury._on_order_failed"),
         (MONEY, "Treasury._order_still_open"),
-        (MONEY, "Treasury._release_expired_reservations"),
     }
-    old = "        if not self._may_live(event.order_id):\n"
-    assert releases(_changed(MONEY, old, "        if True:\n")) != RELEASES
+    asks = "        if not self._may_live(event.order_id):\n"
+    frees = "            await self.release_reservation(event.bot_id, event.order_id)\n"
+    assert releases(_changed(MONEY, asks, "        if True:\n")) != RELEASES
+    old = "not tracker.submissions.unseen(event.order_id):\n"
+    assert releases(_changed(MONEY, old + frees, "True:\n" + frees)) != RELEASES
 
 
 def times_of_absence(sources: _Sources) -> set[str]:

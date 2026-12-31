@@ -378,6 +378,7 @@ class NoRows(OrderTracker):
         return [
             SimpleNamespace(
                 order_id="o",
+                symbol="000001",
                 broker_order_id="7",
                 submitted_date=self.open_date,
                 order_type="stop_limit",

@@ -1492,7 +1492,8 @@ class Treasury:
                 others: float | None = None
                 if event.side == "buy" and self._order_tracker is not None:
                     record = await self._order_tracker.get(order_id)
-                    if record is not None and self._order_closed(record):
+                    unseen = self._order_tracker.submissions.unseen(order_id)
+                    if record is not None and not unseen and self._order_closed(record):
                         others = await self._others_cost(order_id)
                 before = replace(budget)
                 reservation_snapshot = self._reservations.get(order_id)
@@ -1660,7 +1661,9 @@ class Treasury:
         if not self._is_my_event(event):
             return
 
-        await self.release_reservation(event.bot_id, event.order_id)
+        tracker = self._order_tracker
+        if tracker is None or not tracker.submissions.unseen(event.order_id):
+            await self.release_reservation(event.bot_id, event.order_id)
 
     async def _on_order_failed(self, event: object) -> None:
         """주문 실패 시 예약 해제."""
@@ -1741,10 +1744,12 @@ class Treasury:
         try:
             expired: list[str] = []
             for order_id in list(self._reservations):
+                live = tracker.may_live(self._account_id, order_id)
+                owed = order_id in self._unsure
                 record = await tracker.get(order_id)
-                if (
-                    order_id in self._unsure and not self._may_live(order_id)
-                    if record is None
+                if not live and (
+                    owed
+                    if record is None or tracker.submissions.unseen(order_id)
                     else record.status in _RECLAIMED_ORDER_STATUSES
                     and record.account_id == self._account_id
                 ):

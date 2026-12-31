@@ -122,7 +122,11 @@ async def test_an_empty_day_is_an_error(at: World) -> None:
 async def test_an_order_with_a_number_ends_with_an_error(
     at: World, taken: bool
 ) -> None:
-    """증권사가 같은 날 같은 번호를 두 주문에 줬다. 뒤의 주문은 error로 끝난다."""
+    """증권사가 같은 날 같은 번호를 두 주문에 줬다. 뒤의 주문은 error로 끝난다.
+
+    ``taken`` 이 아니면 추적의 저장에 실패했고 되살리지 않는 주문이다.
+    """
+    at.keep_unrevived()
     await at.desk.give(replace(signal("limit"), symbol=OTHER))
     number = list(at.exchange.orders)[-1]
     kept = at.exchange.orders[number]

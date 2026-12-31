@@ -204,7 +204,7 @@ OrderRequestEvent preflight 도메인 검증(`side`/`order_type`/`symbol`/`price
 | `held_fill` | 통보가 보류된 주문이 있다([broker-adapter/18](../broker-adapter/18-fill-recovery.md) §5.4) | 온전한 통보의 반영, 체결이 없다는 답, 봇의 삭제 |
 | `unseen_day` | 다시 띄우기의 앞 `_LATE_FILL_WINDOW`(`src/ante/trade/order_tracker.py`) 안에 취소되거나 만료된 주문의 이력을 보지 못했거나, 고장이 길어 읽지 못한 채 감시의 창을 지난 주문이 있거나([broker-adapter/18](../broker-adapter/18-fill-recovery.md) §6.3), 이력을 물었으나 아래의 「읽은 폴」이 없다 | 그 날을 본 온전한 폴. 읽은 폴이 없는 것은 첫 읽은 폴 |
 | `unowned_fill` | 마지막으로 받은 이력에 번호 없는 체결이 있다(끊긴 목록의 받은 행도 본다) | 그런 행이 없는 온전한 폴, 그 날을 더 묻지 않는 폴 |
-| `unanswered_order` | 접수 여부를 모르는 주문이 있다([broker-adapter/18](../broker-adapter/18-fill-recovery.md) §4.8). 보내는 중인 주문은 들지 않는다 | 그 주문이 끝나는 폴(같은 문서 §4.7) |
+| `unanswered_order` | 접수 여부를 모르는 주문이 있다([broker-adapter/18](../broker-adapter/18-fill-recovery.md) §4.8). 보내는 중인 주문은 들지 않는다 | 그 주문이 끝나거나, 추적을 되살린 주문의 행이 보이는 폴(같은 문서 §4.7, §4.8) |
 | `history_overdue` | 읽은 폴이 있었고, 마지막 읽은 폴의 시작에서 기한이 지났다 | 다음 읽은 폴의 끝 |
 | `reconcile_pending` | 대사가 체결을 다 반영했다고 말할 수 없어 미룬 종목이 있다([trade/03-07](../trade/03-07-position-reconciler.md#대사가-미룬-종목의-표지-4000)). 주인은 그 대사가 맞추던 봇이다 | 까닭이 끝난 뒤 대사가 그 종목을 견줘 같거나, 고치거나, 고치지 않기로 정한 회의 끝 |
 
