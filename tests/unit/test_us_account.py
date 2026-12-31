@@ -304,6 +304,7 @@ QUANTITIES: dict[Any, bool] = {1: True, 2.0: True, 10**6: True, 0.5: False, 1.25
 
 @pytest.mark.parametrize("side", ["buy", "sell"])
 async def test_the_symbol_and_the_whole_quantity(us: Server, side: str) -> None:
+    told: set[tuple[bool, str]] = set()
     if side == "sell":
         for symbol, fits in SYMBOLS.items():
             if fits:
@@ -326,7 +327,10 @@ async def test_the_symbol_and_the_whole_quantity(us: Server, side: str) -> None:
                 f"Fractional quantity: {quantity} (US orders take whole shares)"
             )
         assert us.held() == before
-        assert us.of(NotificationEvent) == [], "꼴과 수량의 거부에는 알림이 없다"
+        first = side == "sell" and (fits, symbol) not in told
+        told.add((fits, symbol))
+        titles = [note.title for note in us.of(NotificationEvent)]
+        assert titles == ["매도가 거부됨 — 직접 확인 필요"] * first, "매수는 조용하다"
         after = await us.rows("trades")
         assert [r["status"] for r in after[len(filled) :]] == ["rejected"]
 

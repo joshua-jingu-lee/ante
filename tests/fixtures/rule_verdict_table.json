@@ -259,6 +259,7 @@
   ],
   "trace": [
    "OrderRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=10.0 price=-1.0 order_type='limit' reason='Negative price: -1.0 (price must be positive)' exchange='KRX'",
+   "NotificationEvent: level='error' title='매도가 거부됨 — 직접 확인 필요' message='계좌 `acc` · 봇 `bot-a`\\n매도 `005930` · 유형 `limit`\\n규칙 엔진이 이 매도를 거부했습니다. 보유가 있으면 전략이 다시 내지 않는 한 그대로 남습니다.\\n사유: `Negative price: -1.0 (price must be positive)`\\n전략이 낸 가격의 값이 틀렸습니다. 전략을 확인하세요.\\n같은 까닭으로 거부된 같은 주문은 6시간 동안 다시 알리지 않습니다.' category='trade'",
    "전략: status='rejected' symbol='005930' side='sell' reason='Negative price: -1.0 (price must be positive)'",
    "증권사: 0"
   ]
@@ -486,6 +487,7 @@
   ],
   "trace": [
    "OrderRejectedEvent: account_id='acc' bot_id='bot-a' strategy_id='s1' symbol='005930' side='sell' quantity=10.0 price=1000.0 order_type='limit' reason='OrderRequest preflight error (see logs)' exchange='KRX'",
+   "NotificationEvent: level='error' title='매도가 거부됨 — 직접 확인 필요' message='계좌 `acc` · 봇 `bot-a`\\n매도 `005930` · 유형 `limit`\\n규칙 엔진이 이 매도를 거부했습니다. 보유가 있으면 전략이 다시 내지 않는 한 그대로 남습니다.\\n사유: `OrderRequest preflight error (see logs)`\\n서버가 이 주문을 판정하지 못했습니다. 서버 로그의 오류와 `ante trade list --bot <봇 ID>`의 상태를 확인하세요.\\n같은 까닭으로 거부된 같은 주문은 6시간 동안 다시 알리지 않습니다.' category='trade'",
    "전략: status='rejected' symbol='005930' side='sell' reason='OrderRequest preflight error (see logs)'",
    "증권사: 0"
   ]

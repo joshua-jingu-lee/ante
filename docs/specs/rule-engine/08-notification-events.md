@@ -6,6 +6,8 @@
 
 Rule Engine이 발행하는 `NotificationEvent` 목록 (category: `"rule"`).
 
+새 주문의 거부를 까닭마다 알리는지는 [07](07-rule-engine-core.md) 「거부의 알림」이 정한다.
+
 ### 일일 손실 한도 초과
 
 **트리거**: `DailyLossLimitRule`에서 일일 손실률이 한도를 초과하여 매수 주문이 거부될 때

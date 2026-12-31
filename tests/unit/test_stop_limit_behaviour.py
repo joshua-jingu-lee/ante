@@ -190,19 +190,24 @@ async def test_an_order_outside_the_hours_is_refused_and_told(
     assert desk.titles() == ([] if accepted else [LOST])
 
 
+@pytest.mark.parametrize("side", ["buy", "sell"])
 @pytest.mark.parametrize(("hour", "accepted"), [(8, False), (9, True)])
-async def test_the_hours_rule_refuses_first_and_silently(
-    desk: Desk, hands: Hands, hour: int, accepted: bool
+async def test_the_hours_rule_refuses_first_and_tells_a_sell(
+    desk: Desk, hands: Hands, hour: int, accepted: bool, side: str
 ) -> None:
-    """기본 규칙이 실린 실전 국내 계좌의 8시 45분은 증권사에 닿기 전에 거부된다."""
+    """기본 규칙이 실린 실전 국내 계좌의 8시 45분은 증권사에 닿기 전에 거부된다.
+
+    매도의 거부만 알린다 (#3904).
+    """
     desk.exchange.hours = True
     desk.engine.load_rules_from_config(resolve_effective_rules(desk.account, None))
     at = datetime(2026, 12, 30, hour, 45, tzinfo=KST)
     hands.clock.advance((at - hands.clock.now(UTC)) / timedelta(seconds=1))
-    await desk.give(stop_limit("sell"))
+    await desk.give(stop_limit(side))
     assert len(desk.exchange.sent) == int(accepted)
     assert desk.script.statuses() == ["submitted" if accepted else "rejected"]
-    assert desk.titles() == []
+    told = not accepted and side == "sell"
+    assert desk.titles() == ["매도가 거부됨 — 직접 확인 필요"] * told
     rows = await desk.trades.get_trades(bot_id=BOT)
     assert [str(r.status) for r in rows] == ([] if accepted else ["rejected"])
 
