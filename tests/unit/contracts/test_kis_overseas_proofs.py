@@ -414,6 +414,21 @@ def test_every_branch_of_the_numbers() -> None:
     assert stood == [("처음", "같다", "같다", "같다")]
 
 
+def test_branches_told_apart_never_stand_even_for_one_run_of_numbers() -> None:
+    """스펙의 대가다. 앱과 도구의 채번지점이 다르면 번호가 이어져 커져도 서지 않는다."""
+    assert "앱과 도구의 채번지점이 다른 증권사에서는" in _section()
+    known = [("앱", place) for place in (PRE, BEFORE, AFTER, LATE_HOURS)]
+    for paths in itertools.product(("앱", "도구"), repeat=len(known)):
+        words = ("처음", *["크다"] * (len(known) - 1))
+        day = _day("A5", *zip(paths, (p for _, p in known), words, strict=True))
+        both = len(set(paths)) == 2
+        assert (ONCE in proofs.judge([day]).proofs) is both
+        for at, (one, other) in enumerate(itertools.pairwise(paths), start=1):
+            if one != other:
+                day = _with(day, (at, "branch_to_previous"), "다르다")
+        assert proofs.judge([day]).proofs == set()
+
+
 def _record_rule(record: dict[str, Any], skip: Iterable[str] = ()) -> str:
     """기록 하나의 답을 손으로 적은 표에서 다시 정한 것."""
     cells, row = TABLE[record["item"]]

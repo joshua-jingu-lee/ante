@@ -87,6 +87,22 @@ def steps_text() -> str:
 _ASKED: ContextVar[Row] = ContextVar("asked")
 
 
+class Straight:
+    """세션을 감싸 리다이렉트를 따라가지 않게 한다. 키가 표 밖의 주소로 가지 않는다."""
+
+    def __init__(self, session: Any) -> None:
+        self._plain = session
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._plain, name)
+
+    def get(self, url: str, **options: Any) -> Any:
+        return self._plain.get(url, **{**options, "allow_redirects": False})
+
+    def post(self, url: str, **options: Any) -> Any:
+        return self._plain.post(url, **{**options, "allow_redirects": False})
+
+
 class Reader(product_code.KISOverseasAdapter):
     """조회의 표의 GET만 보내고 응답의 원문을 가려 남기는 제품의 어댑터."""
 
@@ -97,6 +113,14 @@ class Reader(product_code.KISOverseasAdapter):
         if self.is_paper:
             raise probe.ProbeError("모의투자는 점검하지 않습니다.", 2)
         self._redactor, self._keep = redactor, keep
+
+    @property
+    def _session(self) -> Any:
+        return self._straight
+
+    @_session.setter
+    def _session(self, session: Any) -> None:
+        self._straight = Straight(session) if session is not None else None
 
     async def _send_http(
         self,

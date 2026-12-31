@@ -1,7 +1,8 @@
 """점검의 읽는 명령이 제품의 조회만 보내고 받은 것을 가려 남김을 잠근다 (#4031).
 
 - 관문(T4): 감싼 어댑터에 바로 불러도 조회의 표의 GET 말고는 하나도 나가지 않고,
-  나가는 조회는 관문이 없는 제품의 어댑터의 요청과 글자까지 같다.
+  나가는 조회는 관문이 없는 제품의 어댑터의 요청과 글자까지 같다. 다른 것은
+  리다이렉트를 따라가지 않는 것 하나다.
 - 확인(T5): 키나 확인의 인자가 없으면 토큰의 요청도 없다.
 - 가림(T6): 응답의 칸마다 심은 계좌번호, 이름, 키, 토큰이 화면과 파일에 없다.
 
@@ -29,6 +30,8 @@ from typing import Any
 
 import aiohttp
 import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 
 from ante.broker import kis, kis_overseas
 from ante.broker.base import BrokerAdapter, HistoryProof
@@ -220,6 +223,14 @@ READS: dict[str, Callable[[Any], Awaitable[Any]]] = {
 }
 
 
+def _straight(calls: list[tuple[str, str, dict[str, Any]]]) -> list[Any]:
+    """리다이렉트를 따라가는지를 뺀 요청."""
+    return [
+        (method, url, {k: v for k, v in options.items() if k != "allow_redirects"})
+        for method, url, options in calls
+    ]
+
+
 @pytest.mark.parametrize("name", list(READS))
 def test_every_read_is_sent_as_the_product_sends_it(name: str) -> None:
     async def scenario() -> None:
@@ -227,7 +238,9 @@ def test_every_read_is_sent_as_the_product_sends_it(name: str) -> None:
             plain, bare = overseas(broker())
             made, wire, kept = wrapped(broker())
             want, got = await READS[name](plain), await READS[name](made)
-        assert (got, wire.calls) == (want, bare.calls)
+        assert got == want
+        assert _straight(wire.calls) == _straight(bare.calls)
+        assert {o.get("allow_redirects") for _, _, o in wire.calls} == {False}
         assert wire.calls and {method for method, _, _ in wire.calls} == {"GET"}
         asked = [url for _, url, _ in wire.calls if url.startswith(LIVE)]
         assert [LIVE + one["request"]["path"] for one in kept] == asked
@@ -294,6 +307,57 @@ def test_control_the_product_sends_the_orders_the_gate_stops() -> None:
 def test_a_paper_account_is_not_built(config: dict[str, Any]) -> None:
     with pytest.raises(probe.ProbeError):
         tool.Reader({**CONFIG, **config}, probe.Redactor(), print)
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_a_redirect_is_not_followed_to_another_host(status: int) -> None:
+    """실제 세션으로 두 가짜 서버에 묻는다. 대조: 감싸지 않은 세션은 키를 들고 간다."""
+
+    async def scenario() -> None:
+        hits: list[str] = []
+
+        async def other(request: web.Request) -> web.Response:
+            hits.append(f"{request.method} {request.headers.get('appKey')}")
+            return web.json_response({"rt_cd": "0"})
+
+        elsewhere = web.Application()
+        elsewhere.router.add_route("*", "/read", other)
+        async with TestServer(elsewhere) as far:
+
+            async def moved(_: web.Request) -> web.Response:
+                return web.Response(status=status, headers={"Location": target})
+
+            target = str(far.make_url("/read"))
+            app = web.Application()
+            app.router.add_route("*", "/read", moved)
+            async with TestServer(app) as near, aiohttp.ClientSession() as plain:
+                url, keys = str(near.make_url("/read")), {"appKey": "fake-key"}
+                made, _, _ = wrapped({})
+                made._session = plain
+                for send in (made._session.get, made._session.post):
+                    async with send(url, headers=keys) as response:
+                        assert response.status == status
+                assert hits == []
+                async with plain.get(url, headers=keys) as response:
+                    assert response.status == 200
+                assert hits == ["GET fake-key"]
+
+    asyncio.run(scenario())
+
+
+def test_a_redirected_answer_is_kept_as_a_failed_read(run: Run, tmp_path: Path) -> None:
+    """토큰의 요청까지 모든 요청이 따라가지 않는다. 옮겨 간 주소의 답은 읽지 않는다."""
+    moved = Reply(status=302, location="https://example.invalid/other")
+    code, wire, _ = run(*WATCH, "--minutes", "0", replies=broker(fills=moved))
+    assert code == 0
+    assert {o.get("allow_redirects") for _, _, o in wire.calls} == {False}
+    kept = _kept(tmp_path)
+    assert kept[0]["response"]["status"] == 302
+    assert [k["error"] for k in kept if k.get("name") == "fills"] == ["APIError"] * 2
+    token = broker(token=Reply(status=307, location="https://example.invalid/other"))
+    kis._reset_token_cache()
+    code, wire, _ = run(*WATCH, "--minutes", "0", replies=token)
+    assert (code, len(wire.calls)) == (1, 1)
 
 
 def test_the_gate_reads_the_table_of_the_product() -> None:
