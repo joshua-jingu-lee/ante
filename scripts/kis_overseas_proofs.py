@@ -17,12 +17,13 @@ from typing import Any
 
 from ante.broker.base import HistoryProof
 from ante.broker.error_codes import GATEWAY_MSG_CODE_PREFIXES
+from ante.broker.fill_scheduler import UNSEEN_POLLS
 
 type Record = Mapping[str, Any]
 
 BROKER_TYPE = "kis-overseas"
 UNKNOWN, REAL, MADE = "모름", "실제", "만든 자료"
-SEEN_WITHIN = 3
+SEEN_WITHIN = UNSEEN_POLLS
 "보통의 주문이 내역에 보여야 하는 폴의 수."
 
 
@@ -97,6 +98,7 @@ DATES = {
     "when": Cell("한국의 자정 뒤"),
     "ord_dt": Cell("현지", "한국"),
     "dmst_ord_dt": Cell("현지,한국"),
+    "asked": Cell("현지의 오늘까지", "한국의 오늘까지만"),
 }
 POLLS = ",".join(f"폴 {n}" for n in range(1, SEEN_WITHIN + 1))
 UNFILLED = Cell("0의 글", "빈 글,없는 칸,다른 글")
@@ -238,7 +240,11 @@ LIVE_PROOFS = frozenset({HistoryProof.LOCAL_DATE, HistoryProof.NUMBER_ONCE})
 LIVE_ITEMS = ("A2", "A3", "A4", "A6")
 CONFIRM_PROOFS = LIVE_PROOFS | {HistoryProof.CANCEL_DONE, HistoryProof.FILLS_FINAL}
 CONFIRM_SITE = ("src/ante/gateway/cancel_confirm.py", "CancelConfirm._query")
-FEATURES = {"취소의 확인": (CONFIRM_PROOFS, CONFIRM_SITE)}
+UNKNOWN_SITE = ("src/ante/broker/fill_scheduler.py", "FillReconcileScheduler.__init__")
+FEATURES = {
+    "접수 여부를 모르는 주문의 정리": ({HistoryProof.LOCAL_DATE}, UNKNOWN_SITE),
+    "취소의 확인": (CONFIRM_PROOFS, CONFIRM_SITE),
+}
 "근거를 읽는 기능마다의 (드는 근거, ``history_proved`` 를 부르는 파일과 함수)."
 
 
@@ -267,13 +273,16 @@ def opened(
 def lock_faults(
     virtual_only: Collection[str],
     listed: Collection[HistoryProof],
-    records: Iterable[Record],
+    records: Collection[Record],
+    month: str,
 ) -> list[str]:
-    """기록 없이 연 것. 가상 전용의 집합과 어댑터의 ``history_proofs`` 를 받는다."""
+    """기록 없이 연 것. ``listed`` 는 ``history_proofs``, ``month`` 는 지금의 달이다."""
     try:
         found = judge(records)
     except ValueError as error:
         return [str(error)]
+    if any(UNKNOWN != one.get("month", UNKNOWN) > month for one in records):
+        return ["앞날의 달을 적은 기록이 있다"]
     unproved = sorted(proof.name for proof in set(listed) - found.proofs)
     faults = [f"기록이 세우지 않은 근거: {name}" for name in unproved]
     if BROKER_TYPE not in virtual_only:
@@ -292,7 +301,7 @@ def read_records(folder: Path) -> list[dict[str, Any]]:
     """그 자리의 기록 전부. 파일의 이름은 ``A4-1.json`` 처럼 항목과 차례뿐이다."""
     records = []
     for path in sorted(folder.iterdir()):
-        if path.name == ".gitkeep":
+        if path.name == ".gitkeep" and path.is_file() and not path.stat().st_size:
             continue
         name = re.fullmatch(r"([AB][1-9])-[1-9][0-9]?\.json", path.name)
         if name is None:

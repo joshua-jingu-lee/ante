@@ -23,13 +23,16 @@ import sys
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from ante.account.presets import VIRTUAL_ONLY_BROKER_TYPES
+from ante.broker import fill_scheduler
 from ante.broker.base import HistoryProof
 from ante.broker.kis import GATEWAY_MSG_CODE_PREFIXES
 from ante.broker.registry import BROKER_REGISTRY
+from ante.core import clock
 from ante.gateway.cancel_confirm import NEEDED
 from tests.unit.contracts.test_broker_departures import _changed, _sources, _walk
 from tests.unit.kis_overseas_replies import ROOT as REPLIES
@@ -38,6 +41,9 @@ ROOT = Path(__file__).resolve().parents[3]
 FOLDER = REPLIES / "proofs"
 SPEC = ROOT / "docs/specs/broker-adapter/09-kis-overseas-adapter.md"
 CONFIRM = "src/ante/gateway/cancel_confirm.py"
+POLLER = "src/ante/broker/fill_scheduler.py"
+NOW = "2032-06"
+"시험의 지금의 달. 지어낸 기록의 달보다 뒤다."
 
 
 def _load() -> Any:
@@ -75,6 +81,7 @@ TABLE: dict[str, tuple[dict[str, tuple[str, str]], dict[str, tuple[str, str]]]] 
             "when": ("한국의_자정_뒤", ""),
             "ord_dt": ("현지", "한국"),
             "dmst_ord_dt": ("현지 한국", ""),
+            "asked": ("현지의_오늘까지", "한국의_오늘까지만"),
         },
     ),
     "A2": (
@@ -483,6 +490,32 @@ def test_no_repeated_number_alone_does_not_stand() -> None:
     assert proofs.judge([_day("B1", *WHOLE)]).proofs == set()
 
 
+def test_a_history_cut_by_the_korean_date_is_against_the_local_date() -> None:
+    """응답의 날짜가 현지여도 제품이 묻는 기간에 그 행이 오지 않으면 서지 않는다."""
+    whole = _pretended("A1")
+    assert {row["ord_dt"] for row in whole["rows"]} == {"현지"}
+    assert proofs.judge([whole]).proofs == {LOCAL}
+    for at in range(len(whole["rows"])):
+        late = _with(whole, (at, "asked"), "한국의 오늘까지만")
+        found = proofs.judge([*_all_but("A1"), whole, late])
+        assert found.items["A1"] is Verdict.COUNTER
+        assert LOCAL not in found.proofs
+        assert proofs.opened(found.proofs, found.items) == set()
+
+
+def test_numbers_that_began_again_can_still_stand() -> None:
+    """스펙의 한계다. 정규장의 처음에 다시 시작해도 뒤의 번호가 크면 모른다."""
+    assert "다시 시작하거나" in _section()
+    for numbers, stands in (
+        ((100, 150, 900, 2000), True),
+        ((100, 50, 900, 2000), False),
+    ):
+        words = ["처음"]
+        words += ["크다" if a < b else "작다" for a, b in itertools.pairwise(numbers)]
+        rows = [(*row[:2], word) for row, word in zip(WHOLE, words, strict=True)]
+        assert (ONCE in proofs.judge([_day("A5", *rows)]).proofs) is stands
+
+
 def test_a_cancel_of_the_old_number_that_went_through_is_against_it() -> None:
     taken = _with(_pretended("B2"), (None, "sent"), "받아졌다")
     assert proofs.judge([_pretended("A4"), taken]).proofs == set()
@@ -511,7 +544,9 @@ def test_a_key_that_is_not_a_cell_is_refused(key: str, tmp_path: Path) -> None:
             faults = proofs.record_faults(record)
             assert len(faults) == 1 and key in faults[0]
             assert "지어낸 값" not in faults[0]
-            assert proofs.lock_faults(VIRTUAL_ONLY_BROKER_TYPES, (), [record]) != []
+            assert (
+                proofs.lock_faults(VIRTUAL_ONLY_BROKER_TYPES, (), [record], NOW) != []
+            )
             with pytest.raises(ValueError):
                 proofs.judge([record])
     (tmp_path / "A4-1.json").write_text(json.dumps({**_pretended("A4"), key: "모름"}))
@@ -542,7 +577,9 @@ def test_a_value_outside_the_list_is_refused(value: Any) -> None:
     for item in TABLE:
         for spot in _spots(item):
             record = _with(_pretended(item), spot, value)
-            assert len(proofs.record_faults(record)) == 1, (item, spot)
+            faults = proofs.record_faults(record)
+            assert len(faults) == 1, (item, spot)
+            assert not value or str(value) not in faults[0].replace(item, "")
         for record in ({**_pretended(item), "item": value}, value):
             assert proofs.record_faults(record) == ["항목을 모르는 기록"]
 
@@ -572,8 +609,9 @@ def test_the_cells_are_the_written_ones() -> None:
 
 def test_the_folder_takes_only_named_records(tmp_path: Path) -> None:
     text = json.dumps(_pretended("A4"), ensure_ascii=False)
-    (tmp_path / ".gitkeep").touch()
-    (tmp_path / "A4-1.json").write_text(text, "utf-8")
+    keep = tmp_path / ".gitkeep"
+    keep.touch()
+    (tmp_path / "A4-12.json").write_text(text, "utf-8")
     assert proofs.read_records(tmp_path) == [_pretended("A4")]
     twice = text.replace('"left"', '"left": "0이 아니다", "left"')
     for name, body in (
@@ -589,11 +627,19 @@ def test_the_folder_takes_only_named_records(tmp_path: Path) -> None:
         with pytest.raises(ValueError):
             proofs.read_records(tmp_path)
         extra.unlink()
+    keep.write_text("0", "utf-8")
+    with pytest.raises(ValueError):
+        proofs.read_records(tmp_path)
+    keep.unlink()
+    keep.mkdir()
+    with pytest.raises(ValueError):
+        proofs.read_records(tmp_path)
 
 
 # ── T2 메뉴 ─────────────────────────────────────────────────────────────────
 
 LIVE_ITEMS = {"A2", "A3", "A4", "A6"}
+LIVE = {"실전", "접수 여부를 모르는 주문의 정리"}
 
 
 def _subsets(items: Iterable[Any]) -> list[frozenset[Any]]:
@@ -610,7 +656,7 @@ def _answers(stood: Iterable[str]) -> dict[str, Any]:
 def test_an_order_that_outlived_the_day_closes_the_whole_menu() -> None:
     for verdict in Verdict:
         answers = _answers(LIVE_ITEMS) | {"B4": verdict}
-        want = set() if verdict is Verdict.COUNTER else {"실전", "취소의 확인"}
+        want = set() if verdict is Verdict.COUNTER else {*LIVE, "취소의 확인"}
         assert proofs.opened(ALL, answers) == want, verdict
 
 
@@ -623,26 +669,46 @@ def test_the_menu_is_the_written_one() -> None:
     assert len(opened) == 16 * 16
     whole = frozenset(LIVE_ITEMS)
     want = {
-        (frozenset({LOCAL, ONCE}), whole): {"실전"},
-        (frozenset({LOCAL, ONCE, DONE}), whole): {"실전"},
-        (frozenset({LOCAL, ONCE, FINAL}), whole): {"실전"},
-        (ALL, whole): {"실전", "취소의 확인"},
+        (frozenset({LOCAL, ONCE}), whole): LIVE,
+        (frozenset({LOCAL, ONCE, DONE}), whole): LIVE,
+        (frozenset({LOCAL, ONCE, FINAL}), whole): LIVE,
+        (ALL, whole): {*LIVE, "취소의 확인"},
     }
     assert {key: names for key, names in opened.items() if names} == want
 
 
+def _asks_nothing(tree: ast.AST) -> set[ast.AST]:
+    """``history_proved(..., frozenset())`` 의 이름."""
+    return {
+        node.func
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and len(node.args) == 2
+        and ast.unparse(node.args[1]) == "frozenset()"
+    }
+
+
 def callers(sources: dict[str, str]) -> list[tuple[str, str]]:
-    """``history_proved`` 를 쓰는 (파일, 함수). 다른 이름으로 가져온 것도 센다."""
+    """근거를 묻는 (파일, 함수). ``history_proved`` 를 다른 이름으로 가져온 것도 센다.
+
+    빈 집합을 그 자리에서 적어 부르는 것은 목록을 쓰는 어댑터인지만 물으므로 뺀다.
+    """
     name = "history_proved"
     return sorted(
         (path, owner)
         for path, source in sources.items()
         if name in source
-        for node, owner in _walk(ast.parse(source))
-        if (isinstance(node, ast.Attribute) and node.attr == name)
-        or (isinstance(node, ast.Name) and node.id == name)
-        or (isinstance(node, ast.Constant) and node.value == name)
-        or (isinstance(node, ast.alias) and node.name == name and node.asname)
+        for tree in [ast.parse(source)]
+        for plain in [_asks_nothing(tree)]
+        for node, owner in _walk(tree)
+        if node not in plain
+        and (
+            (isinstance(node, ast.Attribute) and node.attr == name)
+            or (isinstance(node, ast.Name) and node.id == name)
+            or (isinstance(node, ast.Constant) and node.value == name)
+            or (isinstance(node, ast.alias) and node.name == name and node.asname)
+        )
     )
 
 
@@ -651,8 +717,19 @@ def _sites() -> list[tuple[str, str]]:
 
 
 def test_every_reader_of_the_proofs_is_on_the_menu() -> None:
-    assert callers(_sources()) == _sites() == [(CONFIRM, "CancelConfirm._query")]
+    assert callers(_sources()) == _sites()
+    assert _sites() == [
+        (POLLER, "FillReconcileScheduler.__init__"),
+        (CONFIRM, "CancelConfirm._query"),
+    ]
     assert proofs.FEATURES["취소의 확인"][0] == NEEDED
+    assert proofs.FEATURES["접수 여부를 모르는 주문의 정리"][0] == fill_scheduler._DATED
+
+
+def test_control_a_question_for_no_proof_that_begins_to_ask_is_caught() -> None:
+    at = "        if history_proved(self._broker, frozenset()) is None:\n"
+    changed = _changed(POLLER, at, at.replace("frozenset()", "_DATED"))
+    assert callers(changed) != _sites()
 
 
 @pytest.mark.parametrize(
@@ -685,34 +762,49 @@ LISTED = frozenset({LOCAL, ONCE})
 def test_the_product_opens_nothing_without_a_record() -> None:
     listed = BROKER_REGISTRY["kis-overseas"].history_proofs
     records = proofs.read_records(FOLDER)
-    assert proofs.lock_faults(VIRTUAL_ONLY_BROKER_TYPES, listed, records) == []
+    now = f"{clock.now(ZoneInfo('Asia/Seoul')):%Y-%m}"
+    assert proofs.lock_faults(VIRTUAL_ONLY_BROKER_TYPES, listed, records, now) == []
+
+
+def test_a_record_of_a_month_to_come_is_caught() -> None:
+    """지어낸 기록의 달은 2031년 1월이다. 모르거나 빠진 달은 서지 않을 뿐이다."""
+    records = _all_but()
+    fault = ["앞날의 달을 적은 기록이 있다"]
+    for now, faults in (("2030-12", fault), ("2031-01", []), ("2031-02", [])):
+        assert proofs.lock_faults(OPEN, LISTED, records, now) == faults
+        assert proofs.lock_faults(CLOSED, (), records, now) == faults
+    for month in ("모름", None):
+        vague = _with(_pretended("A7"), (None, "month"), month)
+        assert proofs.lock_faults(CLOSED, (), [vague], "2030-12") == []
+    broken = _with(_pretended("A7"), (None, "month"), 203101)
+    assert proofs.lock_faults(CLOSED, (), [broken], "2030-12") not in ([], fault)
 
 
 def test_opening_without_records_is_caught() -> None:
     everything = ["LOCAL_DATE", "NUMBER_ONCE", "A2", "A3", "A4", "A6"]
     gaps = [f"실전에 모자란 것: {gap}" for gap in everything]
-    assert proofs.lock_faults(OPEN, frozenset(), []) == gaps
+    assert proofs.lock_faults(OPEN, frozenset(), [], NOW) == gaps
     for proof in HistoryProof:
         fault = f"기록이 세우지 않은 근거: {proof.name}"
-        assert proofs.lock_faults(CLOSED, {proof}, []) == [fault]
+        assert proofs.lock_faults(CLOSED, {proof}, [], NOW) == [fault]
 
 
 def test_opening_with_whole_records_passes() -> None:
     """실전의 행만 세운 것과 모두 세운 것."""
     live = [_pretended(item) for item in ("A1", "A2", "A3", "A4", "A5", "A6")]
-    assert proofs.lock_faults(OPEN, LISTED, live) == []
-    assert proofs.lock_faults(OPEN, ALL, _all_but()) == []
+    assert proofs.lock_faults(OPEN, LISTED, live, NOW) == []
+    assert proofs.lock_faults(OPEN, ALL, _all_but(), NOW) == []
 
 
 def test_a_proof_that_is_not_listed_does_not_open_the_live_account() -> None:
     for listed in ({LOCAL}, {ONCE}, set()):
-        assert proofs.lock_faults(OPEN, listed, _all_but()) != []
+        assert proofs.lock_faults(OPEN, listed, _all_but(), NOW) != []
 
 
 @pytest.mark.parametrize("item", ["A1", "A2", "A3", "A4", "A5", "A6"])
 def test_every_premise_that_does_not_stand_is_caught(item: str) -> None:
     for state, records in _states(item).items():
-        found = proofs.lock_faults(OPEN, LISTED, [*_all_but(item), *records])
+        found = proofs.lock_faults(OPEN, LISTED, [*_all_but(item), *records], NOW)
         assert (found == []) is (state == "서다"), state
 
 
@@ -722,7 +814,7 @@ def test_a_listed_proof_with_a_record_against_it_is_caught(
 ) -> None:
     records = [*_all_but(item), *_states(item)["반례"]]
     fault = f"기록이 세우지 않은 근거: {proof.name}"
-    assert proofs.lock_faults(CLOSED, ALL, records) == [fault]
+    assert proofs.lock_faults(CLOSED, ALL, records, NOW) == [fault]
 
 
 def test_an_order_that_outlived_the_day_keeps_the_live_account_shut() -> None:
@@ -731,8 +823,8 @@ def test_an_order_that_outlived_the_day_keeps_the_live_account_shut() -> None:
     for state, records in _states("B4").items():
         known = [*_all_but("B4"), *records]
         want = ["실전에 모자란 것: B4"] if state in ("아니다", "반례") else []
-        assert proofs.lock_faults(OPEN, LISTED, known) == want, state
-        assert proofs.lock_faults(CLOSED, LISTED, known) == [], state
+        assert proofs.lock_faults(OPEN, LISTED, known, NOW) == want, state
+        assert proofs.lock_faults(CLOSED, LISTED, known, NOW) == [], state
         assert proofs.judge(known).proofs == ALL
 
 
@@ -746,7 +838,7 @@ def test_the_limits_of_the_spec_are_those_of_the_lock() -> None:
     assert "여기에 없는 것은 판정하지 않고, 실전을 막지도 않는다" in said
     assert proofs.record_faults({"item": "A10"}) == ["항목을 모르는 기록"]
     live = [_pretended(item) for item in ("A1", "A2", "A3", "A4", "A5", "A6")]
-    assert proofs.lock_faults(OPEN, LISTED, live) == []
+    assert proofs.lock_faults(OPEN, LISTED, live, NOW) == []
     assert "B3의 5분은 점검에서 정해 둔 마지막 읽기의 때" in said
     early = _with(_pretended("B3"), (None, "read"), "1분 뒤")
     assert proofs.judge([early]).proofs == set()
@@ -782,7 +874,13 @@ def test_the_table_of_the_spec_is_the_judged_one() -> None:
     }
     noted = {item for item, row in rows.items() if row[2] == "적기만 한다"}
     assert noted == set(TABLE) - set(JUDGED)
-    assert proofs.SEEN_WITHIN == 3 and "셋째 폴" in rows["A2"][2]
+    assert proofs.SEEN_WITHIN == fill_scheduler.UNSEEN_POLLS == 3
+    assert "셋째 폴" in rows["A2"][2]
+    assert "제품이 묻는 기간(현지의 오늘까지)으로 물어 그 행이 왔는가" in rows["A1"][1]
+    assert "바로 앞의 구간과 바로 뒤의 구간에 행이 다 있다" in rows["A5"][2]
+    assert "5분 뒤나 더 늦게" in rows["B3"][1]
+    assert "B4의 반례의 기록이 없다" in _section()
+    assert "앞날의 달을 적은 기록이 없다" in _section()
 
 
 def test_the_menu_of_the_spec_is_the_script() -> None:
@@ -792,7 +890,7 @@ def test_the_menu_of_the_spec_is_the_script() -> None:
     for ground, name in _rows("**메뉴**"):
         held |= {HistoryProof[word] for word in re.findall(r"`([A-Z_]+)`", ground)}
         items |= set(re.findall(r"\b[AB][1-9]", ground))
-        opened += [name] if name != "없음" else []
+        opened += name.split(", ") if name != "없음" else []
         assert proofs.opened(held, _answers(items)) == set(opened)
         assert all(
             proofs.opened(held - {proof}, _answers(items)) != set(opened)
