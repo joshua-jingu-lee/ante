@@ -404,7 +404,9 @@ class NoRows(OrderTracker):
         )
         return [NumberedOrder(order, AnyDay(), True)]
 
-    async def expire_stale(self, account_id: str, before_date: str) -> int:
+    async def expire_stale(
+        self, account_id: str, before_date: str, only: None = None
+    ) -> int:
         self.before.append(before_date)
         return 0
 
