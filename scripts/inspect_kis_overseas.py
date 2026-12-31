@@ -47,7 +47,9 @@ WHEN = (
     "서머타임이면 06:00 뒤가 더 세다.",
     "자정 뒤에 내면 정규장의 자정 앞의 구간이 비어 그 날만으로는 NUMBER_ONCE가 서지 "
     "않는다. 빈 경계는 B1(지난 내역, 그래도 비면 주문을 더)로 채운다.",
-    "번호의 근거는 취소를 보내는 명령(아직 없다)의 행이 있어야 선다.",
+    "번호의 근거는 취소를 보내는 명령의 행이 있어야 선다. 그 명령이 생기기 전에는 "
+    "서지 않는다.",
+    "정규장이 일찍 끝나는 날에는 하지 않는다.",
     "체결되는 1주는 NYSE의 종목으로 권한다. 실전의 NASD의 범위가 함께 답이 나온다.",
     "주문은 증권사의 앱에서 낸다. watch는 주문의 앞에 켜 두고, 자정의 앞뒤와 체결의 "
     "앞뒤에 걸치게 한다. 앞의 읽기에 없던 행만 새 주문으로 본다.",
@@ -161,8 +163,21 @@ class Reader(product_code.KISOverseasAdapter):
         return await super()._handle_response(response)
 
 
-async def look(reader: Reader, days: int, keep: Callable[[Row], None]) -> bool:
-    """한 번의 읽기. 내역은 한국의 오늘까지와 현지의 오늘까지다. 하나라도 되면 참."""
+def refused(error: Exception) -> bool:
+    """증권사가 답한 거부인가. 연결, 시간 초과, 코드 없는 5xx, 차단기는 아니다."""
+    code = getattr(error, "error_code", "")
+    return bool(code and code not in probe.ANTE_TRANSIENT_CODES) or (
+        400 <= getattr(error, "status_code", 0) < 500
+    )
+
+
+async def look(
+    reader: Reader, days: int, keep: Callable[[Row], None]
+) -> tuple[bool, bool]:
+    """한 번의 읽기. (하나라도 됐는가, 증권사가 거부한 것이 있는가).
+
+    내역은 한국의 오늘까지와 현지의 오늘까지다.
+    """
     now = clock.now(UTC)
     local, korean = now.astimezone(NEW_YORK), now.astimezone(KOREA)
     start = f"{local - timedelta(days=days):%Y%m%d}"
@@ -175,7 +190,7 @@ async def look(reader: Reader, days: int, keep: Callable[[Row], None]) -> bool:
         ("open-orders", reader.get_pending_orders),
         ("balance", reader.get_account_balance),
     ]
-    worked = False
+    worked = said_no = False
     for name, ask in asks:
         error = ""
         try:
@@ -183,10 +198,10 @@ async def look(reader: Reader, days: int, keep: Callable[[Row], None]) -> bool:
         except probe.ProbeError:
             raise
         except Exception as exc:
-            error = type(exc).__name__
+            error, said_no = type(exc).__name__, said_no or refused(exc)
         worked = worked or not error
         keep({"name": name, "error": error, **probe._received_at(clock.now(UTC))})
-    return worked
+    return worked, said_no
 
 
 async def watch(
@@ -234,8 +249,9 @@ async def watch(
         for count in range(args.minutes * 60 // args.interval + 1):
             while (left := tick + count * args.interval - probe._monotonic()) > 0:
                 await probe._sleep(left)
-            failed = 0 if await look(reader, args.days, keep) else failed + 1
-            say(f"읽기 {count + 1}: {'실패' if failed else '받음'}")
+            worked, said_no = await look(reader, args.days, keep)
+            failed = 0 if worked else failed + said_no
+            say(f"읽기 {count + 1}: {'받음' if worked else '실패'}")
             if failed >= probe.MAX_REPEATED_ERROR_ROUNDS:
                 raise probe.ProbeError("모든 조회가 연달아 실패해 멈춥니다.")
     finally:
@@ -249,10 +265,12 @@ def main(argv: list[str] | None = None) -> int:
         description="미국 통장의 점검의 읽는 명령", allow_abbrev=False
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("steps", help="절차와 메뉴").add_argument(
+    commands.add_parser("steps", help="절차와 메뉴", allow_abbrev=False).add_argument(
         "--json", action="store_true"
     )
-    reading = commands.add_parser("watch", help="조회를 되풀이해 가린 기록을 남긴다")
+    reading = commands.add_parser(
+        "watch", help="조회를 되풀이해 가린 기록을 남긴다", allow_abbrev=False
+    )
     reading.add_argument(probe.CONFIRM_FLAG, dest="confirmed", action="store_true")
     reading.add_argument(
         "--minutes", type=probe._bounded(0, probe.MAX_WATCH_MINUTES), default=5

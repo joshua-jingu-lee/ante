@@ -37,6 +37,7 @@ from ante.broker import kis, kis_overseas
 from ante.broker.base import BrokerAdapter, HistoryProof
 from ante.broker.kis_overseas import KISOverseasAdapter
 from ante.broker.kis_response import KISOverseasPlace
+from ante.core import clock
 from tests.unit.contracts.test_broker_departures import _walk
 from tests.unit.kis_overseas_adapter_kit import (
     BALANCE_PATH,
@@ -425,6 +426,41 @@ def test_without_a_key_or_the_confirmation_nothing_is_asked(
     assert not any(secret in said for secret in SECRETS)
 
 
+def _shortened(option: str) -> list[str]:
+    """그 인자를 뒤에서부터 줄인 모든 꼴."""
+    return [option[:length] for length in range(3, len(option))]
+
+
+def test_a_shortened_confirmation_is_no_confirmation(run: Run, tmp_path: Path) -> None:
+    """앞머리 전부에서 끝의 값이 2이고 나간 요청이 없다. 온전한 꼴만 묻는다."""
+    passed = []
+    for short in _shortened(WATCH[1]):
+        with pytest.raises(SystemExit) as ended:
+            passed.append((short, run("watch", short, "--minutes", "0")))
+        assert ended.value.code == 2, short
+    assert (passed, (tmp_path / "out").exists()) == ([], False)
+    assert run(*WATCH, "--minutes", "0")[0] == 0
+
+
+@pytest.mark.parametrize(
+    ("option", "value"),
+    [("--minutes", "0"), ("--interval", "60"), ("--days", "1"), ("--json", "")],
+)
+def test_no_other_option_is_shortened(option: str, value: str, run: Run) -> None:
+    head = ("steps",) if option == "--json" else WATCH
+    for short in _shortened(option):
+        with pytest.raises(SystemExit) as ended:
+            run(*head, short, *filter(None, [value]))
+        assert ended.value.code == 2, short
+
+
+def test_a_shortened_place_is_refused(tmp_path: Path) -> None:
+    for short in _shortened("--out"):
+        with pytest.raises(SystemExit) as ended:
+            tool.main([*WATCH, short, str(tmp_path)])
+        assert ended.value.code == 2, short
+
+
 def test_a_place_inside_a_repository_is_refused(run: Run, tmp_path: Path) -> None:
     (tmp_path / ".git").mkdir()
     code, wire, _ = run(*WATCH, "--minutes", "0")
@@ -489,6 +525,58 @@ def test_rounds_that_all_fail_stop(run: Run) -> None:
     answers = broker(fills=refused, opens=refused, balance=refused)
     code, _, said = run(*WATCH, "--minutes", "30", replies=answers)
     assert code == 1 and said.count("실패\n") == probe.MAX_REPEATED_ERROR_ROUNDS
+
+
+OUTAGES: dict[str, Reply] = {
+    "connection": Reply(error=ConnectionResetError("끊겼다")),
+    "timeout": Reply(error=TimeoutError()),
+    "server error": Reply(status=503, chunks=(b"",)),
+}
+
+
+@pytest.mark.parametrize("name", list(OUTAGES))
+@pytest.mark.parametrize("seconds", [30, 250])
+def test_an_outage_does_not_end_the_watch(name: str, seconds: int, run: Run) -> None:
+    """간격 10초에서 장애 뒤에도 읽는다. 차단기의 거부도 세지 않는다."""
+    seen: list[datetime] = []
+
+    def answer(good: Answer) -> Callable[[dict[str, str]], Reply]:
+        def reply(params: dict[str, str]) -> Reply:
+            seen.append(clock.now(UTC))
+            if (seen[-1] - seen[0]).total_seconds() < seconds:
+                return OUTAGES[name]
+            return good if isinstance(good, Reply) else good(params)
+
+        return reply
+
+    urls = [LIVE + p for p in (FILLS_PATH, OPEN_ORDERS_PATH, BALANCE_PATH)]
+    good = broker()
+    answers = {**good, **{url: answer(good[url]) for url in urls}}
+    argv = (*WATCH, "--minutes", "60", "--interval", "10")
+    code, _, said = run(*argv, replies=answers)
+    assert code == 0
+    assert said.count("읽기 ") == 361 and said.count("실패\n") > 0
+    assert said.rstrip().endswith("받음")
+
+
+def test_answers_that_refuse_are_counted_across_an_outage(
+    run: Run, tmp_path: Path
+) -> None:
+    """코드가 있는 거부만 센다. 사이의 장애는 세지도 지우지도 않는다."""
+    no = Reply.of({"rt_cd": "1", "msg_cd": "APBK0001", "msg1": "거부"})
+    began: list[datetime] = []
+
+    def answer(_: dict[str, str]) -> Reply:
+        began.append(clock.now(UTC))
+        minute = int((began[-1] - began[0]).total_seconds() // 60)
+        return OUTAGES["server error"] if minute % 3 == 1 else no
+
+    answers = broker(fills=answer, opens=answer, balance=answer)
+    code, _, said = run(*WATCH, "--minutes", "60", replies=answers)
+    marks = [one["error"] for one in _kept(tmp_path) if "name" in one]
+    assert code == 1 and "받음" not in said
+    assert said.count("실패\n") > probe.MAX_REPEATED_ERROR_ROUNDS
+    assert len(marks) == 4 * said.count("실패\n")
 
 
 def test_a_refused_token_ends_without_a_read(run: Run, tmp_path: Path) -> None:
@@ -615,7 +703,7 @@ def test_steps_says_the_times_of_the_spec_and_asks_nobody(run: Run) -> None:
         assert part.split("\n")[0].rstrip(".") in text
     for place, winter, summer in re.findall(r"\| (.+?) \| (\d.+?) \| (\d.+?) \|", said):
         assert f"{place}: 한국 시각 겨울 {winter}, 서머타임 {summer}" in text
-    assert "취소를 보내는 명령(아직 없다)의 행이 있어야 선다" in text
+    assert "그 명령이 생기기 전에는 서지 않는다" in text
     for one in tool.steps()["menu"]:
         assert f"- {one['opens']}: {', '.join(one['proofs'] + one['items'])}" in text
 

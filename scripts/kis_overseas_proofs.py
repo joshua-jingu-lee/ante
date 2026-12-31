@@ -80,11 +80,13 @@ SESSIONS = ("프리장", "정규장의 자정 앞", "정규장의 자정 뒤", "
 FIRST = "처음"
 DAY = {"all_rows": Cell("모두", short="일부")}
 NUMBERS = {
-    "path": Cell("앱,도구"),
+    "path": Cell("앱", short="도구"),
     "session": Cell(",".join(SESSIONS)),
     "than_previous": Cell(f"{FIRST},크다", "같다,작다"),
     "branch_to_previous": Cell(f"{FIRST},같다", short="다르다"),
 }
+"""「도구」의 행은 취소를 보내는 명령이 생기는 PR이 받기 시작한다. 그 PR이 자정의 앞뒤의
+앱, 도구, 앱의 칸을 함께 넣는다. 그 앞에는 ``NUMBER_ONCE`` 가 서지 않는다."""
 SHAPE = {
     "number_to_order": Cell("다르다", "같다,없다"),
     "number_to_row": Cell("같다", "다르다,행이 없다"),
