@@ -313,6 +313,53 @@ async def test_the_first_notices_stay_one_for_each_order(at: World) -> None:
     assert again.count(f"묶인 예약 {money(COST, 'KRW')}") == 2
 
 
+async def test_nothing_of_the_bot_arrives_until_the_next_interval_when_both_are_lost(
+    at: World,
+) -> None:
+    """대가: 처음의 알림과 묶은 알림의 전송이 모두 실패하면 그 봇에 모르는 주문이 있다는
+    사실 자체가 다음 간격까지 닿지 않고, 다음 간격에 함께 닿는다."""
+    tried: list[str] = []
+    arrived: list[str] = []
+    down = True
+
+    async def send_rich(*, title: str, body: str, **_: Any) -> bool:
+        if title == TITLE:
+            tried.append(body)
+            if not down:
+                arrived.append(body)
+        return not down
+
+    adapter: Any = SimpleNamespace(send_rich=send_rich)
+    service = NotificationService(adapter, at.desk.bus)
+    service.subscribe()
+
+    async def sent(count: int) -> None:
+        await until(lambda: len(tried) >= count, "전송")
+        assert service._drain_task is not None
+        await within(service._drain_task)
+        assert len(tried) == count
+
+    try:
+        ids = await _lose_two(at)
+        await sent(2)
+        at.hands.clock.advance(6 * HOUR)
+        await at.poll()
+        await sent(3)
+        down = False
+        for passed in (60.0, 6 * HOUR - 61):
+            at.hands.clock.advance(passed)
+            await at.poll()
+            await sent(3)
+        assert arrived == []
+        at.hands.clock.advance(1.0)
+        await at.poll()
+        await sent(4)
+        [text] = arrived
+        assert all(order_id in text for order_id in ids)
+    finally:
+        await service.stop()
+
+
 async def test_the_ended_orders_with_a_reservation_are_told_together(
     at: World,
 ) -> None:

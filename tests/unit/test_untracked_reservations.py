@@ -23,7 +23,7 @@ from ante.ipc import registry
 from ante.ipc import requests as ipc_requests
 from tests.unit._account_day_totals import ante
 from tests.unit._async_test_utils import until
-from tests.unit._reservation_table import DEAD, UNTRACKED, buy
+from tests.unit._reservation_table import DEAD, UNTRACKED, _copied, buy
 from tests.unit._stop_limit_rig import ACCOUNT, BOT, COST, NO, signal
 from tests.unit._unanswered_rig import DAY, World
 from tests.unit._untracked_rig import (
@@ -274,6 +274,25 @@ async def test_a_refused_buy_that_was_not_released_stays_listed(
             [row] = (await _asked(at, serving(at.hands.path)))[BOT]
             assert (row["order_id"], row["state"]) == (order_id, state)
             at.hands.clock.advance(60.0)
+            await at.poll()
+
+
+async def test_a_reservation_left_by_an_older_version_is_unrecorded(
+    tmp_path: Path,
+) -> None:
+    """제출 기록이 없던 버전의 DB를 올려 띄운 뒤에도, 추적되지 않은 옛 예약은 되풀이해
+    물어도 ``unrecorded`` 로 남아 있다."""
+    async with live(tmp_path / "server") as at:
+        await at.desk.treasury.reserve_for_order(BOT, "old-1", 100.25)
+        await at.desk.db.execute("DROP TABLE order_submissions")
+        at.hands.path = _copied(at)
+        await at.reboot()
+        assert await at.desk.db.fetch_all("SELECT * FROM order_submissions") == []
+        where = serving(at.hands.path)
+        for _ in range(2):
+            found = await _asked(at, where)
+            assert found == {BOT: [{**NOTHING, "order_id": "old-1", "amount": 100.25}]}
+            at.hands.clock.advance(DAY)
             await at.poll()
 
 
