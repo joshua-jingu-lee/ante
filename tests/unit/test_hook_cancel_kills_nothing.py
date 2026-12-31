@@ -713,6 +713,7 @@ LOOPS = {
     (("bot/manager.py", "BotManager._sweep_account.lane"), "_request_cancel"): "출구",
     (("bot/manager.py", "BotManager._run_suspension_cleanup"), "_sweep_round"): "출구",
     (("bot/leftover_orders.py", "LeftoverOrders._sweep"), "_again"): "출구",
+    (("bot/leftover_orders.py", "LeftoverOrders._send_met"), "_again"): "출구",
     (("bot/leftover_orders.py", "LeftoverOrders._tell"), "publish"): "알림",
     (("bot/bot.py", "Bot._publish_actions.lane"), "publish"): "그 봇의 태스크",
     (("bot/bot.py", "Bot._publish_signals"), "_send"): "그 봇의 태스크",

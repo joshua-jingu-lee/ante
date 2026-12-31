@@ -345,6 +345,7 @@ class BotManager:
         self._shutting_down = False
         self._cancelling_order_ids: dict[str, asyncio.Event] = {}
         self._handed: dict[str, list[_Handed]] = {}
+        self.met: dict[str, OrderTrackerRecord] = {}
         self._suspension_cleanups: dict[str, asyncio.Task[None]] = {}
         self._suspension_rerun: set[str] = set()
         self._sleep = sleep
@@ -1200,8 +1201,9 @@ class BotManager:
                 return "closed"
             if skip is not None and skip(record):
                 return "skipped"
-            if self._confirm is not None and self._confirm.holds(order_id):
+            if self.waits(record, note=not retry and not wait):
                 return "sent"
+            self.met.pop(order_id, None)
             event = OrderCancelEvent(
                 account_id=record.account_id,
                 bot_id=record.bot_id,
@@ -1227,6 +1229,17 @@ class BotManager:
         finally:
             self._cancelling_order_ids.pop(order_id, None)
             done.set()
+
+    def waits(self, record: OrderTrackerRecord, note: bool = False) -> bool:
+        """확인이 맡고 있는지. ``note`` 면 끝난 뒤의 회차가 보낼 것으로 적는다."""
+        held = self._confirm is not None and self._confirm.holds(record.order_id)
+        if held and note:
+            self.met[record.order_id] = record
+        return held
+
+    def confirming(self, account_id: str, mine: set[str]) -> bool:
+        """``mine`` 이 아닌 취소가 그 계좌에 나가 있거나 확인을 기다리는지."""
+        return self._confirm is not None and self._confirm.busy(account_id, mine)
 
     async def recancel(
         self,

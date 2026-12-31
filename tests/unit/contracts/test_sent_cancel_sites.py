@@ -5,6 +5,9 @@
 - 취소의 출구는 이벤트를 내기 앞에 확인이 맡고 있는지를 보고, 그 사이에 기다림이 없다.
 - 「확인하지 못한 적이 있다」는 확인의 ``_end`` 하나가 적고 관리자의 물음 하나가 읽는다.
 - 확인을 관리자에 잇는 자리는 서버의 조립 하나다.
+- 정지가 만난 것을 적는 자리는 출구 하나이고 다시 취소와 삭제는 적지 않는다. 읽는
+  자리는 회차 하나이고 회차의 처음에 적힌 것만 본다. 그 회차가 보내지 않은 취소가 그
+  계좌에 나가 있거나 확인을 기다리면(만난 것 자신도 든다) 남은 것을 모두 넘긴다.
 
 뒤쪽 대조군은 실제 소스를 한 곳 바꿔 판정이 달라지는지 본다.
 """
@@ -28,6 +31,7 @@ MANAGER = "src/ante/bot/manager.py"
 EXECUTOR = "src/ante/bot/executor.py"
 CONFIRM = "src/ante/gateway/cancel_confirm.py"
 MAIN = "src/ante/main.py"
+ROUND = "src/ante/bot/leftover_orders.py"
 
 
 def readers(sources: dict[str, str], name: str) -> list[tuple[str, str]]:
@@ -95,13 +99,66 @@ def exit_faults(source: str) -> list[str]:
     leaves = _function(source, "BotManager._request_cancel")
     [tried] = [n for n in leaves.body if isinstance(n, ast.Try)]
     shown = [ast.unparse(s) for s in tried.body]
-    asked = [i for i, s in enumerate(shown) if "self._confirm.holds(order_id)" in s]
+    asked = [i for i, s in enumerate(shown) if "self.waits(record" in s]
     sent = [i for i, s in enumerate(shown) if ".publish(event)" in s]
     if len(asked) != 1 or len(sent) != 1:
         return ["묻지 않는다"]
     if asked[0] > sent[0]:
         return ["낸 뒤에 묻는다"]
     return ["사이에 기다린다"] * bool(_awaits(*tried.body[asked[0] : sent[0]]))
+
+
+def met_faults(sources: dict[str, str]) -> list[str]:
+    """정지가 만난 취소를 다음 회차가 한 번 다시 보내는 꼴 가운데 서지 않는 것."""
+    found = []
+    if readers(sources, "met") != [
+        (ROUND, "LeftoverOrders._send_met"),
+        (ROUND, "LeftoverOrders._sweep"),
+        (MANAGER, "BotManager.__init__"),
+        (MANAGER, "BotManager._request_cancel"),
+        (MANAGER, "BotManager.waits"),
+    ]:
+        found.append("적고 읽는 자리")
+    leaves = ast.unparse(_function(sources[MANAGER], "BotManager._request_cancel"))
+    if "if self.waits(record, note=not retry and (not wait)):" not in leaves or callers(
+        sources, "waits"
+    ) != [
+        (ROUND, "LeftoverOrders._again"),
+        (MANAGER, "BotManager._request_cancel"),
+    ]:
+        found.append("출구의 갈래")
+    counted = ast.unparse(_function(sources[ROUND], "LeftoverOrders._again"))
+    if (
+        "mine |= set() if manager.waits(record) else {record.order_id}\n"
+        "    outcome = await manager.recancel("
+        not in counted
+        or counted.count("mine") != 2
+    ):
+        found.append("이 회차가 보낸 것")
+    forced = [
+        owner
+        for source in (sources[ROUND], sources[MANAGER])
+        for node, owner in _walk(ast.parse(source))
+        if isinstance(node, ast.keyword)
+        and node.arg == "met"
+        and isinstance(node.value, ast.Constant)
+    ]
+    if forced != ["LeftoverOrders._send_met"]:
+        found.append(f"다시 보내는 자리: {forced}")
+    body = ast.unparse(_function(sources[ROUND], "LeftoverOrders._sweep"))
+    sends = ast.unparse(_function(sources[ROUND], "LeftoverOrders._send_met"))
+    if not body.index("before = [") < body.index("get_open_orders(") or (
+        "for record in [r for r in before if met.get(r.order_id) is r]:\n"
+        "        mine = set[str]().union(*seen.values())\n"
+        "        if self._manager.confirming(record.account_id, mine):\n"
+        "            return\n" not in sends
+    ):
+        found.append("회차의 처음에 적힌 것")
+    return found
+
+
+def test_only_what_a_halt_met_is_sent_again_while_waiting() -> None:
+    assert met_faults(_sources()) == []
 
 
 def test_only_a_delete_waits_for_the_confirmation() -> None:
@@ -160,18 +217,44 @@ def test_control_another_wait_is_caught(path: str, old: str, new: str) -> None:
     ("old", "new"),
     [
         (
-            "            if self._confirm is not None and "
-            "self._confirm.holds(order_id):\n"
-            '                return "sent"\n            event =',
-            "            event =",
+            "            if self.waits(record, note=not retry and not wait):\n",
+            "            if self._confirm is None:\n",
         ),
         (
-            '                return "sent"\n            event =',
+            '                return "sent"\n            self.met',
             '                return "sent"\n            await asyncio.sleep(0)\n'
-            "            event =",
+            "            self.met",
         ),
     ],
     ids=["unasked", "late"],
 )
 def test_control_a_changed_exit_is_caught(old: str, new: str) -> None:
     assert len(exit_faults(_changed(MANAGER, old, new)[MANAGER])) == 1
+
+
+@pytest.mark.parametrize(
+    ("path", "old", "new"),
+    [
+        (MANAGER, "note=not retry and not wait", "note=not retry"),
+        (
+            ROUND,
+            "            if self._manager.confirming(record.account_id, mine):\n",
+            "            if self._manager.confirming(record.account_id, mine) and 0:\n",
+        ),
+        (
+            ROUND,
+            "        mine |= set() if manager.waits(record) else {record.order_id}\n",
+            "        mine |= {record.order_id, *([0] * manager.waits(record))}\n",
+        ),
+        (ROUND, "if met.get(r.order_id) is r]:", "]:"),
+        (
+            MANAGER,
+            "    def may_hand(self, account_id: str) -> bool:\n",
+            "    def _other(self) -> object:\n        return self.met\n\n"
+            "    def may_hand(self, account_id: str) -> bool:\n",
+        ),
+    ],
+    ids=["delete", "others", "held", "again", "reader"],
+)
+def test_control_a_wider_repeat_is_caught(path: str, old: str, new: str) -> None:
+    assert len(met_faults(_changed(path, old, new))) == 1

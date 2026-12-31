@@ -574,6 +574,8 @@ class KISBaseAdapter(BrokerAdapter):
         self._timeout_order: float = config.get("timeout.order", DEFAULT_TIMEOUT_ORDER)
         self._timeout_query: float = config.get("timeout.query", DEFAULT_TIMEOUT_QUERY)
         self._timeout_auth: float = config.get("timeout.auth", DEFAULT_TIMEOUT_AUTH)
+        limits = (2 * self._timeout_auth, self._timeout_order, self._timeout_query)
+        self.answer_limit = sum(limits)
 
         cb_threshold = config.get(
             "circuit_breaker.failure_threshold", DEFAULT_CB_FAILURE_THRESHOLD
