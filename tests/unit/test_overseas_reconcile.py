@@ -19,6 +19,7 @@ from ante.broker import fill_scheduler
 from ante.broker.base import BrokerAdapter, history_proved
 from ante.broker.registry import BROKER_REGISTRY
 from ante.trade.order_tracker import FillDoubt
+from ante.trade.reconciler import _shares
 from tests.unit._overseas_reconcile import (
     APART,
     BEFORE,
@@ -176,6 +177,10 @@ async def test_the_type_of_the_quantity_does_not_stop_the_reconcile(
             assert len(fixed) == (bots == 1), (form, value)
             if bots == 1 and form in BOOKED:
                 assert await desk.book("AAPL") == (value, COST)
+
+
+def test_a_large_fraction_is_written_whole() -> None:
+    assert _shares(12345.678) == "12345.678"
 
 
 async def test_a_split_and_a_new_name_end_as_in_the_domestic_account(
