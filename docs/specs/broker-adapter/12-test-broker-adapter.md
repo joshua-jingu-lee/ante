@@ -64,7 +64,7 @@ GBM 모델로 현실적 가격 변동을 시뮬레이션한다. 일별 변동성
 
 - 판정은 `Account.trading_mode`로 한다. 어댑터 config의 `trading_mode`는 `broker_config`가 덮어쓸 수 있으므로 판정에 쓰지 않는다.
 - 가상 전용 브로커 타입의 집합은 한 곳에 두고 두 지점이 함께 쓴다.
-- `kis-overseas`를 이 집합에서 빼려면 [09 「실제 계좌의 점검」](09-kis-overseas-adapter.md#실제-계좌의-점검)의 근거와 전제를 실제의 기록이 세워야 한다. 빼면 매수와 매도와 함께 취소의 전송이 열린다. 모자라면 테스트가 실패한다.
+- `kis-overseas`를 이 집합에서 빼려면 [09 「실제 계좌의 점검」](09-kis-overseas-adapter.md#실제-계좌의-점검)의 전제가 모두 서야 한다. 날짜의 전제는 공개 자료의 기록이, 근거와 나머지 전제는 실제의 기록이 세운다. 빼면 매수와 매도와 함께 취소의 전송이 열린다. 모자라면 테스트가 실패한다.
 - 런타임 준비 상태의 면제 매트릭스에는 세 타입 모두 `virtual` 행만 둔다([account/02-design-decisions.md](../account/02-design-decisions.md) D-ACC-09).
 - `mock`은 필수 자격증명이 빈 목록이므로 계좌 생성 때 credential을 넘기면 `ACCOUNT_UNKNOWN_CREDENTIAL_KEY`로 거부된다([cli/03-commands.md](../cli/03-commands.md) `account create` 입력 계약).
 

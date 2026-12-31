@@ -35,7 +35,17 @@ from tests.unit._overseas_reconcile import (
     told,
 )
 from tests.unit._unfinished_rig import NOTICE
-from tests.unit._unseen_orders import DAY, FAILED, HOME_PAPER, PAPER, US, WHOLE, number
+from tests.unit._unseen_orders import (
+    DAY,
+    FAILED,
+    FILED,
+    HOME_PAPER,
+    NEXT,
+    PAPER,
+    US,
+    WHOLE,
+    number,
+)
 from tests.unit.kis_overseas_adapter_kit import CONFIG
 from tests.unit.kis_overseas_orders import ACCT, TODAY
 
@@ -119,6 +129,43 @@ async def test_a_late_fill_of_the_overseas_paper_account_waits_for_the_history(
     async with shop(tmp_path / "home.db", HOME_PAPER) as desk:
         order, asked = await _late(desk)
         assert (asked, await desk.traded()) == (1, {order: 10.0})
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+@pytest.mark.parametrize("korean", [False, True])
+async def test_the_window_of_a_mixed_trade_lasts_until_the_next_day_of_a_korean_cut(
+    tmp_path: Path, korean: bool, mixed: bool
+) -> None:
+    """스펙 18의 5.4절과 trade/03-07의 한계의 짝이다. 질의만 한국의 날짜로 거르는
+    증권사에서 그날의 폴이 하나면 체결이 다음 날에 온다. 앱의 거래가 섞이지 않으면
+    고치지 않고, 섞였으면 한 번 더 들고 다음 대사가 다시 맞춘다. 둘 다 알린다."""
+    said = " ".join(
+        (Path(BEFORE).parents[2] / "docs/specs/broker-adapter/18-fill-recovery.md")
+        .read_text("utf-8")
+        .split()
+    )
+    assert "의 창도 다음 날의 첫 본 조회까지 늘 수 있다" in said
+    async with shop(tmp_path / "us.db", US) as desk:
+        await desk.own("AAPL", 20.0)
+        order = await desk.send(0, "AAPL", "buy")
+        if korean:
+            desk.orders.rows[-1][FILED] = NEXT
+        desk.fill(0, "AAPL", 10.0)
+        await desk.go()
+        assert await desk.book("AAPL") == (20.0 if korean else 30.0, COST)
+        if mixed:
+            desk.trade("AAPL", 6.0)
+        fixed = [await desk.reconcile()]
+        await desk.go(DAY)
+        assert await desk.traded() == {order: 10.0}
+        twice = korean and mixed
+        true = desk.held["AAPL"][0]
+        assert (await desk.book("AAPL"))[0] == true + (10.0 if twice else 0.0)
+        fixed.append(await desk.reconcile())
+        assert [len(one) for one in fixed] == [int(mixed), int(twice)]
+        assert (await desk.book("AAPL"))[0] == true
+        loud = [n for n in desk.alerts if n.level == "critical"]
+        assert len(loud) == mixed + twice
 
 
 # ── 국내의 글과 분할과 병합 (R3) ───────────────────────────────────────────

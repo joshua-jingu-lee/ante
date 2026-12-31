@@ -2,8 +2,8 @@
 
 - 격자: 날짜의 뜻, 내역을 거르는 날짜, 시각의 뜻, 철을 바꾼 가짜 증권사의 기록에서 만든
   요지를 PR 1의 판정에 넣는다. 읽기나 칸이 빠지면 그 근거는 서지 않는다.
-- 잠금: 날짜가 섞인 행으로 만들지 않는다. 사람이 고친 칸을 덮지 않는다. 저장소 안에
-  쓰지 않는다. 이 도구의 요지만으로는 ``NUMBER_ONCE`` 가 서지 않는다.
+- 잠금: 사람이 고친 칸을 덮지 않는다. 저장소 안에 쓰지 않는다. 이 도구의 요지만으로는
+  ``NUMBER_ONCE`` 와 실전이 서지 않는다.
 - 요지에는 주문번호, 종목, 금액, 수량, 시각, 날짜가 없다.
 
 기록은 모두 지어낸 것이다.
@@ -20,12 +20,13 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from ante.broker.base import HistoryProof
 from tests.unit._one_test import in_one_test
 from tests.unit.kis_overseas_adapter_kit import FILLS_PATH
 from tests.unit.test_inspect_kis_overseas import (
     ROOT,
-    SPEC,
     WATCH,
     Run,
     _alone,
@@ -42,7 +43,6 @@ ZONES = {"현지": NEW_YORK, "한국": KOREA}
 LOCAL, ONCE = HistoryProof.LOCAL_DATE, HistoryProof.NUMBER_ONCE
 Verdict = proofs.Verdict
 WINTER, SUMMER = datetime(2031, 1, 15), datetime(2031, 7, 15)
-PRE, BEFORE, AFTER, LATE = proofs.SESSIONS
 
 
 @dataclass
@@ -53,7 +53,6 @@ class Order:
     number: str
     kind: str = "매수"
     filled: bool = False
-    branch: str = "01790"
     cut: str = ""
     cells: dict[str, Any] = field(default_factory=dict)
 
@@ -78,7 +77,6 @@ class World:
             "ord_dt": self.day(order, self.ord_dt),
             "dmst_ord_dt": self.day(order, self.dmst),
             "ord_tmd": self.day(order, self.clocked, "%H%M%S"),
-            "ord_gno_brno": order.branch,
             "sll_buy_dvsn_cd": "01" if order.kind == "매도" else "02",
             "rvse_cncl_dvsn": "02" if order.kind == "취소" else "00",
             "ft_ccld_qty": "7" if order.filled else "0",
@@ -288,105 +286,6 @@ def test_a_row_that_came_between_the_two_reads_is_no_cut(tmp_path: Path) -> None
     assert answer.items["A1"] is Verdict.STOOD
 
 
-# ── 격자: 번호 ──────────────────────────────────────────────────────────────
-
-NUMBERS: dict[str, tuple[list[str], list[str]]] = {
-    "커진다": (["101", "205", "309", "411"], ["처음", "크다", "크다", "크다"]),
-    "자정에 다시": (["101", "205", "3", "411"], ["처음", "크다", "작다", "크다"]),
-    "같다": (["101", "205", "205", "411"], ["처음", "크다", "같다", "크다"]),
-    "글자": (["101", "A5", "309", "411"], ["처음", "모름", "모름", "크다"]),
-}
-
-
-@in_one_test("name", list(NUMBERS))
-@in_one_test("clocked", list(ZONES))
-@in_one_test("day", [WINTER, SUMMER], ids=["winter", "summer"])
-def test_the_numbers_of_a_day(
-    day: datetime, clocked: str, name: str, tmp_path: Path
-) -> None:
-    world = whole(day, clocked=clocked)
-    numbers, than = NUMBERS[name]
-    for order, number in zip(world.orders, numbers, strict=True):
-        order.number = number
-    found = made(tmp_path, tape(world))["A5-1"]
-    assert found["all_rows"] == "모두"
-    assert [row["session"] for row in found["rows"]] == [PRE, BEFORE, AFTER, LATE]
-    assert [row["than_previous"] for row in found["rows"]] == than
-    assert [row["branch_to_previous"] for row in found["rows"]] == [
-        "처음",
-        "같다",
-        "같다",
-        "같다",
-    ]
-    assert {row["path"] for row in found["rows"]} == {"모름"}
-    counter = {"작다", "같다"} & set(than)
-    want = Verdict.COUNTER if counter else Verdict.VAGUE
-    assert proofs.judge([found]).items["A5"] is want
-
-
-def test_the_branches_of_a_day(tmp_path: Path) -> None:
-    words = {"01790": "같다", "00042": "다르다", "": "모름", "가": "모름"}
-    for n, (branch, word) in enumerate(words.items()):
-        world = whole(WINTER)
-        world.orders[1].branch = branch
-        rows = made(tmp_path / str(n), tape(world))["A5-1"]["rows"]
-        assert [row["branch_to_previous"] for row in rows][:2] == ["처음", word]
-        assert (rows[2]["branch_to_previous"], rows[3]["branch_to_previous"]) == (
-            word,
-            "같다",
-        )
-
-
-def test_a_tie_or_an_unread_time_leaves_the_order_unknown(tmp_path: Path) -> None:
-    tied, unread = whole(WINTER), whole(WINTER)
-    tied.orders[1].at = tied.orders[0].at
-    unread.orders[1].cells["ord_tmd"] = "250000"
-    for name, world in (("tied", tied), ("unread", unread)):
-        rows = made(tmp_path / name, tape(world))["A5-1"]["rows"]
-        assert len(rows) == 4
-        assert {value for row in rows for value in row.values()} == {"모름"}
-
-
-def test_rows_of_two_local_dates_make_no_record(tmp_path: Path) -> None:
-    """하루씩 따로 만든다. 섞어 부르면 만들지 않는다."""
-    today, before = whole(WINTER), whole(WINTER)
-    for order in before.orders:
-        order.at -= timedelta(days=1)
-        order.number = str(int(order.number) - 90)
-    both = World([*before.orders, *today.orders])
-    rows = [both.row(order) for order in both.orders]
-    for size in range(2, len(rows) + 1):
-        for some in itertools.combinations(rows, size):
-            one = len({row["ord_dt"] for row in some}) == 1
-            assert (drafts.day_record([*some], True) is not None) is one
-    assert drafts.day_record([], True) is None
-    found = made(tmp_path, tape(both))
-    assert [len(found[name]["rows"]) for name in ("A5-1", "B1-1")] == [4, 4]
-    assert "B1-2" not in found
-
-
-def test_a_day_the_last_read_does_not_show_whole_says_so(tmp_path: Path) -> None:
-    lines = tape(whole(WINTER))
-    lines[-1][0]["response"]["body"]["output"].pop(0)
-    assert made(tmp_path, lines)["A5-1"]["all_rows"] == "일부"
-
-
-def test_a_day_is_whole_only_after_it_ended(tmp_path: Path) -> None:
-    """한국의 다음 날 07:00 뒤의 읽기가 없으면 뒤의 주문을 모른다."""
-    for day, last in itertools.product((WINTER, SUMMER), range(1, 17)):
-        world = whole(day)
-        for minute in (-1, 0):
-            edge = ended(day) + timedelta(minutes=minute - 5)
-            at = [*times(world)[:last], edge]
-            place = tmp_path / f"{day:%m}{last}{minute}"
-            found = made(place, tape(world, at))["A5-1"]
-            assert found["all_rows"] == ("모름" if minute else "모두"), (last, minute)
-    for last in range(1, len(times(whole(WINTER)))):
-        world = whole(WINTER)
-        found = made(tmp_path / f"early{last}", tape(world, times(world)[:last]))
-        assert found.get("A5-1", {}).get("all_rows", "모름") == "모름", last
-
-
 # ── 다음 날의 기록을 더해 다시 부르기 ───────────────────────────────────────
 
 NEXT = timedelta(days=1)
@@ -415,15 +314,10 @@ def _blank(world: World) -> None:
     world.orders[5].cells["ft_ccld_qty"] = ""
 
 
-def _smaller(world: World) -> None:
-    world.orders[6].number = "0000000001"
-
-
 WORSE: dict[str, tuple[Callable[[World], None], str]] = {
     "korean date": (_korean, "A1"),
     "cut by the korean date": (_cut, "A1"),
     "blank quantity": (_blank, "A3"),
-    "smaller number": (_smaller, "A5"),
     "outlived": (lambda _: None, "B4"),
 }
 "둘째 날에 나타난 반례와 그 항목."
@@ -479,13 +373,13 @@ def test_the_same_reads_say_nothing_new(run: Run, tmp_path: Path) -> None:
     lines = tape(world)
     place = put(tmp_path / "same", lines[:12])
     run("judge", str(place), keys={})
-    path = place / "proofs" / "A9-1.json"
-    path.write_text(path.read_text("utf-8").replace("모름", "없다"), "utf-8")
+    path = place / "proofs" / "B7-1.json"
+    path.write_text(path.read_text("utf-8").replace("모름", "같다"), "utf-8")
     assert "다르다" not in run("judge", str(place), keys={})[2]
     put(place, lines[12:], "20310102T000000Z-live")
     _, _, said = run("judge", str(place), keys={})
-    assert "A5-1.json: 지금의 읽기와 다르다. 지우면 다시 만든다" in said
-    assert "A9-1.json: 지금의" not in said and "반례" not in said
+    assert "A2-1.json: 지금의 읽기와 다르다. 지우면 다시 만든다" in said
+    assert "B7-1.json: 지금의" not in said and "반례" not in said
 
 
 def test_an_order_that_outlived_the_day_is_seen_by_the_tool(tmp_path: Path) -> None:
@@ -515,15 +409,7 @@ def test_an_order_that_outlived_the_day_is_seen_by_the_tool(tmp_path: Path) -> N
         assert judged(found).items["B4"] is want
 
 
-# ── 낸 때와 구간 ────────────────────────────────────────────────────────────
-
-
-def _written(local: datetime) -> str:
-    """손으로 적은 구간. 겨울의 한국의 자정은 현지 10시, 서머타임은 11시다."""
-    hour = local.hour + local.minute / 60
-    midnight = 11 if local.dst() else 10
-    edges = (9.5, midnight, 16)
-    return str(proofs.SESSIONS[sum(hour >= edge for edge in edges)])
+# ── 낸 때 ───────────────────────────────────────────────────────────────────
 
 
 def test_every_time_of_a_day_is_read_as_one_moment() -> None:
@@ -538,31 +424,8 @@ def test_every_time_of_a_day_is_read_as_one_moment() -> None:
             at = start + timedelta(minutes=minute)
             found = drafts.moments(world.row(Order(at, "1")))
             assert found == {(at.astimezone(UTC), "현지", "한국")}, at
-            assert drafts.session(at) == _written(at), at
             count += 1
     assert count > 1300
-
-
-@in_one_test("day", ["2031-07-03", "2031-11-28", "2031-12-24"])
-def test_after_an_early_close_the_session_is_unknown(day: str) -> None:
-    """13시에 끝날 수 있는 날이다. 그 앞과 이웃한 날은 그대로다."""
-    said = "7월 3일, 11월의 넷째 목요일의 다음 날, 12월 24일)의 현지 13시 뒤의 구간은"
-    assert said in SPEC.read_text("utf-8")
-    noon = datetime.fromisoformat(day).replace(hour=12, minute=59, tzinfo=NEW_YORK)
-    one = timedelta(minutes=1)
-    assert drafts.session(noon) == AFTER
-    for hours in range(5):
-        assert drafts.session(noon + one + timedelta(hours=hours)) == "모름"
-    for near in (timedelta(days=-7), timedelta(days=7)):
-        assert drafts.session(noon + one + near) == AFTER
-
-
-def test_an_early_close_day_never_stands(tmp_path: Path) -> None:
-    found = made(tmp_path, tape(whole(datetime(2031, 12, 24))))["A5-1"]
-    assert [row["session"] for row in found["rows"]][-1] == "모름"
-    for row in found["rows"]:
-        row["path"] = "앱"
-    assert proofs.judge([{**found, "item": "B1"}]).items["B1"] is Verdict.VAGUE
 
 
 # ── 나머지 항목 ─────────────────────────────────────────────────────────────
@@ -624,9 +487,10 @@ def test_the_judge_shows_the_table_and_what_is_left(run: Run, tmp_path: Path) ->
     place = _folder(tmp_path)
     code, wire, said = run("judge", str(place), keys={})
     assert (code, wire.calls) == (0, [])
-    assert "A1: 섰다" in said and "A5: 애매하거나 빠졌다" in said
+    assert "A1: 섰다" in said and "A10: 애매하거나 빠졌다" in said
     assert "A6-1.json: 모름인 칸 quantity, price, amount" in said
-    assert "선 근거: LOCAL_DATE\n여는 것: 없음" in said
+    assert "선 근거: LOCAL_DATE\n기록이 여는 것: 없음" in said
+    assert "하나라도 없으면 위와 달리 실전은 열리지 않는다" in said
     files = [*(place / "proofs").iterdir()]
     assert {path.stat().st_mode & 0o777 for path in files} == {0o600}
 
@@ -641,7 +505,7 @@ def test_what_a_person_filled_is_not_written_over(run: Run, tmp_path: Path) -> N
     for row, cell in cells:
         _, _, said = run("judge", str(place), keys={})
         assert "A6: 애매하거나 빠졌다" in said
-        row[cell] = "같다"
+        row[cell] = proofs.FILLED[cell].good.split(",")[0]
         path.write_text(json.dumps(record, ensure_ascii=False), "utf-8")
     kept = path.read_text("utf-8")
     _, _, said = run("judge", str(place), keys={})
@@ -665,16 +529,34 @@ def test_steps_names_every_cell_a_person_fills(run: Run, tmp_path: Path) -> None
     items = tool.steps()["items"]
     assert list(items) == list(proofs.LOOKS)
     people = {item: set(how["cells"]) for item, how in items.items() if how["cells"]}
-    assert people == {i: c for i, c in left.items() if c and i != "A5"}
-    assert left["A5"] == {"path"} and items["A5"]["by"] == "도구"
-    later = {item for item, how in items.items() if "취소를 보내는" in how["by"]}
-    assert later == {*items} - {*left} - {"B1"} == {*drafts.LATER}
+    assert people == {i: c for i, c in left.items() if c}
+    later = {item for item, how in items.items() if "보내는 명령" in how["by"]}
+    assert later == {*items} - {*left} == {*drafts.LATER}
     _, _, text = run("steps", keys={})
     for item, cells in people.items():
         line = next(one for one in text.splitlines() if one.startswith(f"- {item}: "))
         assert line.startswith(f"- {item}: 사람") and all(
             cell in line for cell in cells
         )
+
+
+def test_steps_says_every_value_a_cell_takes(
+    run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """서는 값만 보이면 다른 것을 본 사람이 서는 값으로 끌린다. 지금 사람의 칸에는
+    모자란 값이 없어, 그것이 있는 B3의 칸을 사람의 것으로 두고 함께 본다."""
+    monkeypatch.setitem(drafts.HUMAN, "B3", ("filled", "read"))
+    assert proofs.LATER["filled"].short and proofs.LATER["read"].short
+    _, _, text = run("steps", keys={})
+    for item, keys in drafts.HUMAN.items():
+        look = proofs.LOOKS[item]
+        for key in keys:
+            cell = {**look.cells, **look.rows}[key]
+            known = ",".join((cell.good, cell.bad, cell.short)).split(",")
+            said = tool.steps()["items"][item]["cells"][key]
+            assert sorted(said) == sorted({*known, "모름"} - {""}), (item, key)
+            assert all(cell.weigh(value) is not None for value in said)
+            assert f"{key}({', '.join(said)})" in text
 
 
 def test_every_cell_a_person_can_fill_opens_nothing(tmp_path: Path) -> None:
@@ -689,7 +571,7 @@ def test_every_cell_a_person_can_fill_opens_nothing(tmp_path: Path) -> None:
     stood = {i for i, verdict in answer.items.items() if verdict is Verdict.STOOD}
     assert stood == {"A1", "A2", "A3", "A6", "B4"}
     assert answer.proofs == {LOCAL}
-    assert proofs.opened(answer.proofs, answer.items) == set()
+    assert proofs.opened(answer.proofs, answer.items, []) == set()
 
 
 def test_a_record_with_an_unknown_cell_does_not_stand() -> None:
@@ -747,11 +629,11 @@ def test_a_line_cut_by_a_dead_watch_is_dropped(run: Run, tmp_path: Path) -> None
 
 @in_one_test("word", ["03", "", None])
 def test_a_row_of_an_unknown_kind_is_no_order(word: Any, tmp_path: Path) -> None:
-    """구분을 모르는 행은 주문도 취소도 아니다. 번호의 행에는 남는다."""
+    """구분을 모르는 행은 주문도 취소도 아니다."""
     world = whole(WINTER)
     world.orders[2].cells["rvse_cncl_dvsn"] = word
     found = made(tmp_path, tape(world))
-    assert len(found["A2-1"]["rows"]) == 3 and len(found["A5-1"]["rows"]) == 4
+    assert len(found["A2-1"]["rows"]) == 3
     assert [row["row"] for row in found["A1-1"]["rows"]] == ["매도"]
 
 
@@ -804,7 +686,7 @@ def test_the_tape_of_watch_is_what_the_judge_reads(run: Run, tmp_path: Path) -> 
     assert [row["odno"] for row in reads[0].rows()] == ["0000000001"]
     assert reads[0].asked("ORD_END_DT") > reads[1].asked("ORD_END_DT")
     code, _, said = run("judge", str(tmp_path / "out"), keys={})
-    assert code == 0 and "여는 것: 없음" in said
+    assert code == 0 and "기록이 여는 것: 없음" in said
     assert "B8-1.json: 모름인 칸 없음" in said
     lines = (tmp_path / "out").glob("*-live/reads.jsonl")
     page, mark = (json.loads(one) for one in next(lines).read_text().splitlines()[:2])

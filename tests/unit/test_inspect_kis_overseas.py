@@ -20,7 +20,6 @@ import itertools
 import json
 import logging
 import os
-import re
 import sqlite3
 import sys
 from collections.abc import Awaitable, Callable, Iterator
@@ -715,9 +714,8 @@ def test_a_value_the_last_gate_finds_stops_the_run(
 
 def _answers(stood: set[str]) -> dict[str, Any]:
     verdicts = proofs.Verdict
-    return dict.fromkeys(proofs.JUDGED, verdicts.VAGUE) | dict.fromkeys(
-        stood, verdicts.STOOD
-    )
+    every = {*proofs.JUDGED, *proofs.LIVE_ITEMS}
+    return dict.fromkeys(every, verdicts.VAGUE) | dict.fromkeys(stood, verdicts.STOOD)
 
 
 def test_the_menu_is_read_from_the_judgement(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -725,31 +723,43 @@ def test_the_menu_is_read_from_the_judgement(monkeypatch: pytest.MonkeyPatch) ->
     assert [one["opens"] for one in menu] == [proofs.LIVE, *proofs.FEATURES]
     for one in menu:
         listed = {HistoryProof[name] for name in one["proofs"]}
-        items = set(one["items"])
-        assert one["opens"] in proofs.opened(listed, _answers(items))
+        day, *items = one["items"]
+        assert day == proofs.DAY
+        assert one["opens"] in proofs.opened(listed, _answers({*items}), [])
         for less in listed:
-            fewer = proofs.opened(listed - {less}, _answers(items))
+            fewer = proofs.opened(listed - {less}, _answers({*items}), [])
             assert one["opens"] not in fewer
         for less in items:
-            assert proofs.opened(listed, _answers(items - {less})) == set()
+            left = _answers({*items} - {less})
+            assert proofs.opened(listed, left, []) == set()
     added = {"새 기능": ({HistoryProof.FILLS_FINAL}, ("a", "b"))}
     monkeypatch.setattr(tool.proofs, "FEATURES", {**proofs.FEATURES, **added})
     assert tool.steps()["menu"][-1]["opens"] == "새 기능"
 
 
-def test_steps_says_the_times_of_the_spec_and_asks_nobody(run: Run) -> None:
+def test_steps_says_the_short_inspection_and_asks_nobody(run: Run) -> None:
     code, wire, text = run("steps", keys={})
     assert (code, wire.calls) == (0, [])
     code, wire, told = run("steps", "--json", keys={})
     assert (code, wire.calls, json.loads(told)) == (0, [], tool.steps())
-    said = SPEC.read_text("utf-8").split("**때**: ")[1].split("**메뉴**")[0]
-    for part in said.split("\n\n")[0].replace("NYSE의", "\nNYSE의").split(". "):
-        assert part.split("\n")[0].rstrip(".") in text
-    for place, winter, summer in re.findall(r"\| (.+?) \| (\d.+?) \| (\d.+?) \|", said):
-        assert f"{place}: 한국 시각 겨울 {winter}, 서머타임 {summer}" in text
-    assert "그 명령이 생기기 전에는 서지 않는다" in text
+    assert "점검은 정규장에서만 한다" in SPEC.read_text("utf-8")
+    assert "정규장 가운데 한 자리에서 한 번 한다" in text
+    assert "주문 셋과 취소 하나이고 모두 1주다" in text
+    assert "한국의 자정 뒤를 권한다. 같은 주문으로 날짜의 기준(A1)도" in text
+    assert "자정 뒤에 하면 같은 주문으로 A1도 답이 나오므로" in SPEC.read_text("utf-8")
+    for gone in ("프리장", "애프터장", "채번", "NUMBER_ONCE가"):
+        assert gone not in text
     for one in tool.steps()["menu"]:
         assert f"- {one['opens']}: {', '.join(one['proofs'] + one['items'])}" in text
+
+
+def test_steps_says_what_the_tool_cannot_do_yet(run: Run) -> None:
+    """order와 cancel은 뒤의 PR이 더한다. 그 PR이 이 글과 테스트를 함께 고친다."""
+    assert "보내는 명령 order와 cancel은 뒤의 PR에서 생긴다" in run("steps", keys={})[2]
+    for name in ("order", "cancel"):
+        with pytest.raises(SystemExit) as stopped:
+            run(name, keys={})
+        assert stopped.value.code == 2
 
 
 def test_the_tool_imports_the_adapter_and_the_clock_only() -> None:
