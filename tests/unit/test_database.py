@@ -4,6 +4,7 @@ import asyncio
 import logging
 import sqlite3
 import threading
+from pathlib import Path
 from unittest.mock import patch
 
 import aiosqlite
@@ -1051,3 +1052,19 @@ def test_is_missing_table(exc: BaseException, expected: bool) -> None:
     from ante.core.database import is_missing_table
 
     assert is_missing_table(exc) is expected
+
+
+async def test_execute_fetch_one_takes_no_row_beyond_the_first(tmp_path: Path) -> None:
+    """뒤의 행을 셈하다 나는 오류는 한 행만 받는 호출에 닿지 않는다."""
+    # abs(최소 정수)는 넘침 오류다. 커서는 받은 행의 다음 행까지 미리 셈한다.
+    sql = "SELECT abs(column1) AS v FROM (VALUES (1), (2), (-9223372036854775808))"
+    db = Database(str(tmp_path / "rows.db"))
+    await db.connect()
+    try:
+        assert await db.execute_fetch_one(sql) == {"v": 1}
+        async with db.transaction():
+            assert await db.execute_fetch_one(sql) == {"v": 1}
+        with pytest.raises(sqlite3.OperationalError):
+            await db.execute_fetch_all(sql)
+    finally:
+        await db.close()
