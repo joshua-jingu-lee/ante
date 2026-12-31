@@ -530,7 +530,7 @@ def test_steps_names_every_cell_a_person_fills(run: Run, tmp_path: Path) -> None
     assert list(items) == list(proofs.LOOKS)
     people = {item: set(how["cells"]) for item, how in items.items() if how["cells"]}
     assert people == {i: c for i, c in left.items() if c}
-    later = {item for item, how in items.items() if "보내는 명령" in how["by"]}
+    later = {item for item, how in items.items() if "아직 없다" in how["by"]}
     assert later == {*items} - {*left} == {*drafts.LATER}
     _, _, text = run("steps", keys={})
     for item, cells in people.items():

@@ -121,7 +121,7 @@ DEFAULT_DESCRIPTIONS: dict[str, str] = {
     "scripts/generate_event_catalog.py": "이벤트 카탈로그 문서 자동 생성",
     "scripts/generate_ipc_commands.py": "IPC 명령 문서 자동 생성",
     "scripts/generate_project_structure.py": "프로젝트 구조 Agent INDEX 생성/check",
-    "scripts/inspect_kis_overseas.py": "해외 통장의 점검의 절차와 읽는 명령",
+    "scripts/inspect_kis_overseas.py": "해외 통장의 점검의 절차와 읽고 보내는 명령",
     "scripts/kis_overseas_drafts.py": "해외 통장의 점검의 읽기에서 끌어낸 요지의 초안",
     "scripts/kis_overseas_proofs.py": "해외 통장의 점검의 판정과 기록의 꼴과 잠금",
     "scripts/probe_kis_overseas.py": "해외 주식의 실제 응답을 받는 읽기 전용 조회",

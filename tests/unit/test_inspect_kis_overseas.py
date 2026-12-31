@@ -754,12 +754,11 @@ def test_steps_says_the_short_inspection_and_asks_nobody(run: Run) -> None:
 
 
 def test_steps_says_what_the_tool_cannot_do_yet(run: Run) -> None:
-    """order와 cancel은 뒤의 PR이 더한다. 그 PR이 이 글과 테스트를 함께 고친다."""
-    assert "보내는 명령 order와 cancel은 뒤의 PR에서 생긴다" in run("steps", keys={})[2]
-    for name in ("order", "cancel"):
-        with pytest.raises(SystemExit) as stopped:
-            run(name, keys={})
-        assert stopped.value.code == 2
+    """보낸 것의 초안은 뒤의 PR이 더한다. 그 PR이 이 글과 테스트를 함께 고친다."""
+    text = run("steps", keys={})[2]
+    assert "요지를 끌어내는 것은 뒤의 PR에서 생긴다. 그 앞에는 점검하지 않는다" in text
+    assert {"A4", "A10"} <= {*drafts.LATER}
+    assert "A4와 A10의 초안을 끌어내는 것도 아직 없다" in SPEC.read_text("utf-8")
 
 
 def test_the_tool_imports_the_adapter_and_the_clock_only() -> None:
