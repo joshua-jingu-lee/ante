@@ -7,10 +7,12 @@
 from __future__ import annotations
 
 import json
+from decimal import Decimal
 from itertools import product
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 
 from ante.broker import fill_scheduler
@@ -23,6 +25,7 @@ from tests.unit._overseas_reconcile import (
     BOT,
     CELLS,
     COST,
+    OTHER_BOT,
     RENAMED,
     STORIES,
     Shop,
@@ -145,6 +148,33 @@ async def test_only_the_fractions_of_the_texts_differ_from_before(
     assert list(before) == CELLS
     found = await table(tmp_path, CELLS)
     assert found == {cell: _expected(cell, old) for cell, old in before.items()}
+
+
+FORMS = (int, float, np.int64, np.float64, np.float32, Decimal)
+"보유의 수량이 올 수 있는 자료형. 가상의 증권사는 주문이 준 형을 그대로 돌려준다."
+BOOKED = (int, float, np.float64)
+"봇 하나의 대사가 장부에 적고 다시 읽는 형."
+
+
+@pytest.mark.parametrize("bots", [1, 2])
+async def test_the_type_of_the_quantity_does_not_stop_the_reconcile(
+    tmp_path: Path, bots: int
+) -> None:
+    """어느 형이든 수량을 글로 적고 봇이 하나면 보정까지 간다."""
+    for form, (value, text) in product(FORMS, ((3, "3주"), (2.5, "2.5주"))):
+        whole_only = form in (int, np.int64)
+        if (whole_only and value == 2.5) or (form is Decimal and bots == 1):
+            continue
+        async with shop(tmp_path / f"{form.__name__}-{value}.db", "mock") as desk:
+            await desk.own("AAPL", OWNED)
+            desk.bots += [OTHER_BOT] * (bots - 1)
+            desk.held["AAPL"] = form(value), COST  # type: ignore[assignment]
+            fixed = await desk.reconcile()
+            [[_, _, message]] = desk.texts()
+            assert f"브로커: {text}\n" in message, (form, value)
+            assert len(fixed) == (bots == 1), (form, value)
+            if bots == 1 and form in BOOKED:
+                assert await desk.book("AAPL") == (value, COST)
 
 
 async def test_a_split_and_a_new_name_end_as_in_the_domestic_account(
@@ -294,6 +324,7 @@ async def unheld(path: Path, kind: str, cell: tuple[Any, ...]) -> dict[str, Any]
         found["then"] = await desk.book(symbol)
         await ended(desk, HELD, symbol, side)
         found["traded"] = await desk.traded()
+        found["after"] = (await desk.book(symbol))[0]
         for _ in range(2):
             await desk.go(DAY)
         await desk.reconcile()
@@ -306,9 +337,9 @@ async def test_before_a_reason_stands_the_reconcile_is_as_in_the_domestic_accoun
     tmp_path: Path,
 ) -> None:
     """열린 주문이 설명하는 차이는 고치지 않고 체결이 한 번만 든다. 설명하지 못하는 섞인
-    차이는 스펙 trade/03-07이 적은 혼재의 한계 그대로이고 국내와 같다."""
+    차이는 고치고, 스펙 trade/03-07의 혼재의 한계대로 끝난다. 해외와 국내가 같다."""
     cells = product((LATE, LATER, BOOTED), ("buy", "sell"), (4.0, 10.0), OUTSIDE)
-    explained = 0
+    explained, mixed, left = 0, 0, []
     for at, cell in enumerate(cells):
         _, side, filled, outside = cell
         seen = {
@@ -317,12 +348,24 @@ async def test_before_a_reason_stands_the_reconcile_is_as_in_the_domestic_accoun
         }
         assert seen[US] == seen[PAPER] == seen["국내"], cell
         assert list(seen[US]["traded"].values()) == [filled], cell
-        moved = (filled if side == "buy" else -filled) + outside
+        ours = filled if side == "buy" else -filled
+        moved = ours + outside
         if 0 <= (moved if side == "buy" else -moved) <= 10:
             explained += 1
             assert (seen[US]["fixed"], seen[US]["then"]) == ({APART}, (OWNED, COST))
             assert len(set(seen[US]["end"])) == 1, cell
-    assert explained == 30
+            continue
+        mixed += 1
+        assert seen[US]["fixed"] == {"KO", APART}, cell
+        assert seen[US]["then"] == (OWNED + moved, COST), cell
+        assert seen[US]["after"] == max(OWNED + moved + ours, 0.0), cell
+        book, held = seen[US]["end"]
+        assert held == OWNED + moved, cell
+        if book != held:
+            left.append((*cell, book))
+    assert (explained, mixed) == (30, 30)
+    whens = (LATE, LATER, BOOTED)
+    assert left == [(when, "sell", 10.0, -13.0, 0.0) for when in whens]
 
 
 @pytest.mark.parametrize("kind", [US, PAPER])

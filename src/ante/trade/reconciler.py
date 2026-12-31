@@ -32,7 +32,7 @@ REASON_SELL_UNCONFIRMED = "자기 매도의 체결을 다 확인하지 못해 �
 def _shares(quantity: float) -> str:
     """알림에 적는 수량. 정수가 아니면 소수까지 적는다."""
     whole = float(quantity).is_integer()
-    return f"{quantity:.0f}" if whole else f"{Decimal(repr(quantity)):f}"
+    return f"{quantity:.0f}" if whole else f"{Decimal(repr(float(quantity))):f}"
 
 
 def _compared(
