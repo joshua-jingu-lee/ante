@@ -736,6 +736,23 @@ def test_an_order_that_outlived_the_day_keeps_the_live_account_shut() -> None:
         assert proofs.judge(known).proofs == ALL
 
 
+def test_the_limits_of_the_spec_are_those_of_the_lock() -> None:
+    """꼴만 맞는 코드를 받고, 판정하지 않는 항목의 기록이 없어도 막지 않는다."""
+    said = _section()
+    assert "응답의 코드는 꼴만 본다" in said
+    for item in ("A4", "B2"):
+        unknown = _with(_pretended(item), (None, "code"), "ZZZZ9999")
+        assert proofs.record_faults(unknown) == []
+    assert "여기에 없는 것은 판정하지 않고, 실전을 막지도 않는다" in said
+    assert proofs.record_faults({"item": "A10"}) == ["항목을 모르는 기록"]
+    live = [_pretended(item) for item in ("A1", "A2", "A3", "A4", "A5", "A6")]
+    assert proofs.lock_faults(OPEN, LISTED, live) == []
+    assert "B3의 5분은 점검에서 정해 둔 마지막 읽기의 때" in said
+    early = _with(_pretended("B3"), (None, "read"), "1분 뒤")
+    assert proofs.judge([early]).proofs == set()
+    assert proofs.judge([_pretended("B3")]).proofs == {FINAL}
+
+
 # ── 스펙 ─────────────────────────────────────────────────────────────────────
 
 
