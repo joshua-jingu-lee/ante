@@ -255,12 +255,13 @@ async def test_the_rows_of_the_open_orders_and_the_status_of_one() -> None:
             "price": 101.0,
             "avg_fill_price": 100.0,
         }
+        assert await ask(orders, STATUS, "1") == await ask(orders, STATUS, FIRST)
         assert await ask(orders, STATUS, SECOND) == {
             **second,
             "price": 101.0,
             "avg_fill_price": None,
         }
-        for number in (THIRD, "0000000004", "0000000005", "1", "0000000009"):
+        for number in (THIRD, "0000000004", "0000000005", "0000000009"):
             assert isinstance(await ask(orders, STATUS, number), OrderNotFoundError)
 
 

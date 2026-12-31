@@ -243,6 +243,11 @@ def judge(records: Iterable[Record]) -> Judgement:
 
 
 LIVE = "실전"
+LIVE_MEANS = (
+    "실전이 열리면 매수와 매도와 취소의 전송이 함께 열린다. 취소의 확인이 열리기 "
+    "전에는 증권사가 받은 취소가 모두 「확인하지 못함」으로 알려지고, 그 주문과 예약은 "
+    "체결되지 않으면 하루가 바뀐 뒤의 만료까지 남는다."
+)
 LIVE_PROOFS = frozenset({HistoryProof.LOCAL_DATE, HistoryProof.NUMBER_ONCE})
 LIVE_ITEMS = ("A2", "A3", "A4", "A6")
 CONFIRM_PROOFS = LIVE_PROOFS | {HistoryProof.CANCEL_DONE, HistoryProof.FILLS_FINAL}

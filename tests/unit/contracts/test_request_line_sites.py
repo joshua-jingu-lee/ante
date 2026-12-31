@@ -62,8 +62,9 @@ ORDERS = {
     *("VTTC0012U", "TTTC0012U", "VTTC0011U", "TTTC0011U"),
     *("VTTC0013U", "TTTC0013U"),
     *("VTTT1002U", "TTTT1002U", "VTTT1001U", "TTTT1006U"),
+    *("VTTT1004U", "TTTT1004U"),
 }
-"국내의 새 주문과 취소와 정정, 해외의 새 주문의 거래 코드."
+"국내의 새 주문과 취소와 정정, 해외의 새 주문과 취소의 거래 코드."
 
 
 def _calls(sources: _Sources, name: str) -> dict[_Site, list[str]]:
@@ -138,7 +139,7 @@ def test_only_a_sell_asks_for_the_holdings_it_waits_for() -> None:
 
 def test_the_broker_orders_are_exactly_the_marked_codes() -> None:
     assert ORDERS == kis._ORDER_TR_IDS
-    abroad = [kis_overseas.BUY, kis_overseas.SELL]
+    abroad = [kis_overseas.BUY, kis_overseas.SELL, kis_overseas.CANCEL]
     assert {i for o in abroad for i in (o.live_tr_id, o.paper_tr_id)} <= ORDERS
     assert posts(_sources()) == {
         (KIS, "KISDomesticAdapter.place_order"): 1,

@@ -1,7 +1,7 @@
 """보낸 취소의 끝을 맡기고 내는 자리를 소스에서 잠근다 (#3965).
 
 - ``CancelUnconfirmedError`` 를 받는 자리는 게이트웨이의 취소의 처리기 하나이고
-  ``except Exception`` 의 앞이다. 그것을 올리는 제품의 자리는 아직 없다.
+  ``except Exception`` 의 앞이다. 그것을 올리는 제품의 자리는 해외 어댑터의 취소 하나다.
 - 끝을 맡기는 자리는 ``_hand_over`` 하나다. 맡긴 뒤의 문장은 확인에 넘기는 것 하나이고
   그 앞뒤에 기다림이 없다. 부르는 것은 그 갈래와, 번호를 받은 취소가 있는 주문의 분명한
   거부의 갈래 둘이다. 거부인지는 어댑터에 묻고 그 자리도 하나다.
@@ -313,9 +313,11 @@ def test_control_an_end_without_the_comparison_is_caught(old: str, new: str) -> 
     assert comparison_faults(_changed(CONFIRM, old, new)[CONFIRM]) != []
 
 
-def test_the_error_is_caught_in_one_place_and_raised_nowhere_yet() -> None:
+def test_the_error_is_caught_in_one_place_and_raised_in_one() -> None:
     assert catchers(_sources()) == [(_GATEWAY, HANDLER)]
-    assert raisers(_sources()) == []
+    # 만드는 부름과 ``raise`` 의 두 마디가 한 문장이다
+    [first, second] = raisers(_sources())
+    assert first == second and first.endswith("broker/kis_overseas.py")
 
 
 def test_only_the_cancel_handler_asks_whether_it_was_refused() -> None:

@@ -12,7 +12,7 @@
   ``test_overseas_adapter_sites.py`` 가 잠근다.
 
 막히는 자리의 테스트는 실제로 보내는 어댑터 위에서 돈다(#3963). 제품의 조립에서 나간
-주문은 0이고, 시험에서만 집합의 이름을 빼면 1이다.
+주문과 취소는 0이고, 시험에서만 집합의 이름을 빼면 1이다.
 
 대조군은 실제 소스를 한 곳 바꿔 판정이 달라지는지 본다. 이어 붙여 만든 이름과
 ``getattr`` 로 얻은 것은 보지 못한다.
@@ -69,9 +69,12 @@ from tests.unit._us_account import (
 from tests.unit.kis_overseas_adapter_kit import (
     BALANCE_PATH,
     BUYABLE_PATH,
+    CANCEL_PATH,
+    FILLS_PATH,
     LIVE,
     ORDER_PATH,
 )
+from tests.unit.kis_overseas_orders import fill_row
 from tests.unit.kis_overseas_replies import buyable_output
 from tests.unit.kis_overseas_wire import Answer, Reply
 
@@ -659,11 +662,15 @@ def _open_wire() -> dict[str, Answer]:
     empty = {"rt_cd": "0", "output1": []}
     cash = {"rt_cd": "0", "output": buyable_output(ovrs_ord_psbl_amt="1000.00")}
     placed = {"rt_cd": "0", "output": {"ODNO": "0000000007"}}
+    cancelled = {"rt_cd": "0", "output": {"ODNO": "0000000008"}}
+    left = [fill_row(f"odno-{side}", ord_dt="20270113") for side in ("buy", "sell")]
     return {
         **replies(),
         f"{LIVE}{BALANCE_PATH}": Reply.of(empty, tr_cont="D"),
         f"{LIVE}{BUYABLE_PATH}": Reply.of(cash),
         f"{LIVE}{ORDER_PATH}": Reply.of(placed),
+        f"{LIVE}{CANCEL_PATH}": Reply.of(cancelled),
+        f"{LIVE}{FILLS_PATH}": Reply.of({"rt_cd": "0", "output": left}, tr_cont="D"),
     }
 
 
@@ -736,3 +743,63 @@ async def test_the_gate_keeps_the_new_order_of_a_virtual_account_from_the_broker
             for side in ("buy", "sell"):
                 await within(made.bus.publish(_direct(side)))
             assert len(made.net.orders) == (0 if gated else 2)
+
+
+async def _cancel_known(made: Server, side: str) -> list[str]:
+    """어댑터가 목록에서 거래소를 아는 주문의 취소 하나와, 그것이 낸 요청."""
+    left = await _open_order(made, side)
+    try:
+        broker = await made.services.account_service.get_broker(US)
+    except InvalidBrokerTypeError:
+        pass
+    else:
+        await within(broker.get_order_history())
+        assert broker._known_order(f"odno-{side}").place.exchange == "NASD"
+    given = {"account_id": US, "bot_id": BOT, "strategy_id": STRATEGY}
+    await within(
+        made.bus.publish(OrderCancelEvent(**given, order_id=left, reason="시험"))
+    )
+    return made.net.orders
+
+
+@pytest.mark.parametrize("side", ["buy", "sell"])
+@pytest.mark.parametrize("named", [True, False], ids=["product", "name-removed"])
+async def test_only_the_set_keeps_the_cancel_of_a_live_row_from_the_broker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, named: bool, side: str
+) -> None:
+    """실전의 행의 취소가 제품에서는 0, 시험에서 집합의 이름을 빼면 1이다."""
+
+    async def at_once(_: Any) -> None:
+        return None
+
+    monkeypatch.setattr(KISOverseasAdapter, "_rate_limit_wait", at_once)
+    if not named:
+        opened = VIRTUAL_ONLY_BROKER_TYPES - {"kis-overseas"}
+        monkeypatch.setattr(service_module, SET, opened)
+    given = us_account(trading_mode=TradingMode.LIVE)
+    path = tmp_path / "a.db"
+    with clock.use_clock(ManualClock(NOON)):
+        async with server(path, monkeypatch, given, answers=_open_wire()) as made:
+            sent = await _cancel_known(made, side)
+            assert sent == ([] if named else [f"POST {LIVE}{CANCEL_PATH}"])
+
+
+@pytest.mark.parametrize("side", ["buy", "sell"])
+@pytest.mark.parametrize("gated", [True, False])
+async def test_the_gate_keeps_the_cancel_of_a_virtual_account_from_the_broker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gated: bool, side: str
+) -> None:
+    """가상 계좌의 취소가 제품에서는 0, 시험에서 계좌 모드의 관문을 떼면 1이다."""
+
+    async def opened(*_: Any, **__: Any) -> bool:
+        return False
+
+    if not gated:
+        monkeypatch.setattr(APIGateway, "_skips_broker_submit", opened)
+    path = tmp_path / "a.db"
+    with clock.use_clock(ManualClock(NOON)):
+        async with server(
+            path, monkeypatch, us_account(), answers=_open_wire()
+        ) as made:
+            sent = await _cancel_known(made, side)
+            assert sent == ([] if gated else [f"POST {LIVE}{CANCEL_PATH}"])
