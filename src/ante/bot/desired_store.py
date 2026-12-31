@@ -117,6 +117,14 @@ class DesiredStore:
         """지웠거나 삭제가 저장된 봇인지."""
         return await self._db.fetch_one(_DELETING, (bot_id,)) is not None
 
+    async def may_revive(self, bot_id: str, order_id: str) -> bool:
+        """추적을 되살려도 되는 주문인지. 지운 봇이나 정지의 표지에 없으면 아니다."""
+        if await self.is_deleting(bot_id):
+            return False
+        row = await self.load(bot_id)
+        marked = sent_orders(row)
+        return order_id in marked or not (last_order(row) or marked)
+
 
 def _row(row: dict[str, Any]) -> DesiredRow:
     """DB의 행을 모델의 값으로 읽는다."""

@@ -77,6 +77,10 @@ class LosingExchange(Exchange):
         return self.orders[number or list(self.orders)[-1]].row
 
 
+async def _refuse(*_: str) -> bool:
+    return False
+
+
 @dataclass
 class World:
     """칸 하나의 자리."""
@@ -93,13 +97,21 @@ class World:
     repeats: bool = False
     reclaims: bool = True
     """폴마다 회수를 돌린다. 앞의 소스로 뜬 표들은 회수 없이 떴으므로 돌리지 않는다."""
+    revives: bool = True
+    """거짓이면 정지의 표지에 없는 주문처럼, 추적하지 못한 주문을 되살리지 않는다."""
 
     def repeat(self) -> None:
         """모르는 주문과 같은 종목의 매수를 잇게 미복구 매수 가드를 끈다."""
         self.repeats = True
         self.desk.engine.set_unrecovered_buy_overlap(BOT, True)
 
+    def keep_unrevived(self) -> None:
+        self.revives = False
+        self.desk.tracker._may_revive = _refuse
+
     def listen(self) -> None:
+        if not self.revives:
+            self.keep_unrevived()
         if self.repeats:
             self.repeat()
         self.desk.bus.subscribe(NotificationEvent, self.told.append, priority=0)

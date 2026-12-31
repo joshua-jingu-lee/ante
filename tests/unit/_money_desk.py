@@ -144,7 +144,7 @@ class _Tracker:
 
     def __init__(self) -> None:
         self.expired: set[str] = set()
-        self.submissions = SimpleNamespace(left=lambda _: [])
+        self.submissions = SimpleNamespace(left=lambda _: [], unseen=lambda _: False)
 
     def may_live(self, *_: Any) -> bool:
         return False

@@ -56,7 +56,7 @@ _SAVE = """INSERT INTO order_submissions
 async def untracked_reservations(
     db: Database, account_id: str
 ) -> dict[str, list[dict[str, Any]]]:
-    """그 계좌의 추적 기록이 없는 예약. 봇마다 낸 차례다. DB만 읽는다.
+    """그 계좌의 추적 기록이 없거나 찾지 못해 끝낸 예약. 봇마다 낸 차례다.
 
     문장 하나로 읽어, 그 사이에 추적되거나 풀린 주문이 거짓 줄이 되지 않는다. 서버가
     아직 만들지 않은 표는 빈 것으로 본다.
@@ -73,8 +73,8 @@ async def untracked_reservations(
                  FROM treasury_reservations r
                  LEFT JOIN order_submissions s ON s.order_id = r.order_id
                 WHERE r.account_id = ?
-                  AND NOT EXISTS (SELECT 1 FROM order_tracker t
-                                   WHERE t.order_id = r.order_id)
+                  AND (s.absent_at IS NOT NULL OR NOT EXISTS (
+                       SELECT 1 FROM order_tracker t WHERE t.order_id = r.order_id))
                 ORDER BY s.submitted_at, r.order_id""",
             (account_id,),
         )
@@ -135,8 +135,10 @@ class OrderSubmissions:
     """제출 기록의 저장소. 이 표의 SQL은 이 파일에만 있다.
 
     보내는 중인 주문은 메모리로 가른다. 보내기를 마치고 남은 주문은 거울(``_left``)에
-    있다. 끝과 지움은 커밋의 뒤에만 옮기고, 새 주문은 저장의 앞에 둔다. ``notices``
-    는 마지막으로 알린 때이고 ``undated`` 는 이력으로 끝내지 않는 계좌다.
+    있다. 끝과 지움은 커밋의 뒤에만 옮기고, 새 주문은 저장의 앞에 둔다. ``_telling``
+    은 끝을 통보하는 중이고 ``_unseen`` 은 추적을 되살렸으나 그 행을 아직 못 본
+    주문이다. 그동안 거울에도 남아 다른 모르는 주문과 똑같이 다뤄진다.
+    ``notices`` 는 마지막으로 알린 때이고 ``undated`` 는 이력으로 끝내지 않는 계좌다.
     """
 
     def __init__(
@@ -146,15 +148,27 @@ class OrderSubmissions:
         self._sleep = sleep
         self._sending: dict[str, _Sending] = {}
         self._left: dict[str, Submission] = {}
+        self._telling: set[str] = set()
+        self._unseen: set[str] = set()
+        self._seen: set[str] = set()
         self._apart: dict[tuple[str, str], Collection[str]] = {}
         self.notices = NoticeInterval()
         self.undated: set[str] = set()
 
     async def initialize(self) -> None:
-        """표를 만들고 남은 행을 메모리로 읽는다."""
+        """표를 만들고 남은 행을 읽는다. 추적 기록이 있으면 되살린 주문이다."""
         await self._db.execute_script(ORDER_SUBMISSIONS_SCHEMA)
-        rows = await self._db.fetch_all("SELECT * FROM order_submissions")
-        self._left = {row["order_id"]: Submission(**row) for row in rows}
+        rows = await self._db.fetch_all(
+            """SELECT s.*, t.recorded_filled_qty >= t.ordered_qty AS done
+                 FROM order_submissions s LEFT JOIN order_tracker t USING (order_id)"""
+        )
+        self._left = {}
+        for row in rows:
+            order_id, done = row["order_id"], row.pop("done")
+            self._left[order_id] = Submission(**row)
+            self._unseen |= set() if done is None else {order_id}
+            if done:
+                self.saw({order_id})
 
     async def record(self, submission: Submission) -> bool:
         """적고 커밋했으면 참이다. 기한을 넘긴 쓰기는 끊지 않고 거짓을 준다.
@@ -162,7 +176,7 @@ class OrderSubmissions:
         돌아온 뒤에도, 취소된 뒤에도 ``close`` 를 불러 끝내야 한다.
         """
         order_id = submission.order_id
-        saving = self._tried("제출을 적지 못함", self._save(submission), [order_id])
+        saving = self._tried("제출을 적지 못함", self.save(submission), [order_id])
         write = asyncio.create_task(saving)
         self._sending[order_id] = sending = _Sending(submission, write)
         limit = asyncio.ensure_future(self._sleep(RECORD_LIMIT))
@@ -174,7 +188,7 @@ class OrderSubmissions:
             logger.error("제출의 적기가 기한을 넘김: order=%s", order_id)
         return sending.written
 
-    async def _save(self, submission: Submission) -> None:
+    async def save(self, submission: Submission) -> None:
         """행을 적는다. 이미 있으면 번호만 채운다."""
         await self._db.execute(_SAVE, astuple(submission))
 
@@ -196,19 +210,63 @@ class OrderSubmissions:
                 (number, order_id),
             )
 
-    def tracked(self, order_id: str) -> None:
-        """**post-commit 전용** 추적 기록이 생긴 주문을 메모리에서 뺀다."""
+    def tracked(self, order_id: str, *, revived: bool = False) -> None:
+        """**post-commit 전용** 추적 기록이 생긴 주문을 빼거나 행이 보일 때까지 둔다."""
         self._sending.pop(order_id, None)
-        self._left.pop(order_id, None)
+        if revived and order_id in self._left:
+            self._unseen.add(order_id)
+            logger.info("추적을 되살림: order=%s", order_id)
+        else:
+            self._left.pop(order_id, None)
 
-    def finish(self, order_id: str, *, alive: bool, number: str | None) -> None:
-        """보내기를 마쳤다. 살아 있을 수 있으면 모름으로 옮긴다. 한 번만 한다."""
+    def unseen(self, order_id: str) -> bool:
+        """추적을 되살렸으나 그 행을 온전한 목록에서 못 봤는가. 끝낸 것도 든다.
+
+        그런 주문은 번호로 취소를 보내는 것 말고는 되살리지 않은 주문과 같다."""
+        return order_id in self._unseen
+
+    def lost(self, order_id: str) -> bool:
+        """그 행을 보지 못한 채 찾지 못해 끝낸 주문인가. 뒤에 온 체결도 받지 않는다."""
+        return self.unseen(order_id) and bool(self._left[order_id].absent_at)
+
+    def saw(self, orders: Collection[str]) -> None:
+        """그 행이 보여 반영한 주문을 모름에서 뺀다. 뺀 뒤는 보통의 추적된 주문이다."""
+        for order_id in [i for i in self._unseen & set(orders) if not self.lost(i)]:
+            self._unseen.discard(order_id)
+            self._seen.add(order_id)
+            del self._left[order_id]
+
+    async def drop_seen(self) -> None:
+        """모름에서 뺀 주문의 남은 행을 지운다."""
+        done = sorted(self._seen)
+        await self.end((), "", done)
+        self._seen.difference_update(done)
+
+    async def revivable(self, order: Submission) -> bool:
+        """아직 모르는 주문이고 그 끝의 통보를 마쳤는가. 끝은 DB도 본다."""
+        ended = await self._db.fetch_one(
+            "SELECT absent_at FROM order_submissions WHERE order_id = ?",
+            (order.order_id,),
+        )
+        if self.unseen(order.order_id) or (ended and ended["absent_at"]):
+            return False
+        known = self._left.get(order.order_id) == order and order.absent_at is None
+        return known and order.order_id not in self._telling
+
+    def finish(
+        self, order_id: str, *, alive: bool, number: str | None, told: bool = False
+    ) -> None:
+        """보내기를 마쳤다. 살아 있을 수 있으면 모름으로 옮긴다. 한 번만 한다.
+        ``told`` 면 그 끝의 통보도 추적과 자금에 닿았거나 끊겼다."""
         sending = self._sending.get(order_id)
+        if told:
+            self._telling.discard(order_id)
         if sending is None or sending.over:
             return
         sending.over = True
         if alive:
             self._left[order_id] = replace(sending.submission, broker_order_id=number)
+            self._telling |= set() if told else {order_id}
 
     async def close(self, order_id: str, *, alive: bool, number: str | None) -> None:
         """보내기를 마친 제출을 끝낸다. 추적 기록이 생긴 주문이면 할 일이 없다.
@@ -227,7 +285,7 @@ class OrderSubmissions:
         await self._landed(order_id)
         if left.broker_order_id is not None or not sending.written:
             await self._tried(
-                "증권사에 있을 수 있는 주문을 적지 못함", self._save(left), [order_id]
+                "증권사에 있을 수 있는 주문을 적지 못함", self.save(left), [order_id]
             )
         self._sending.pop(order_id, None)
 
@@ -285,6 +343,7 @@ class OrderSubmissions:
             self._left[order_id] = replace(old, absent_at=old.absent_at or at)
         for order_id in dropped:
             self._left.pop(order_id, None)
+            self._unseen.discard(order_id)
 
     def left(self, account_id: str) -> list[Submission]:
         """그 계좌의 보내기를 마치고 남은 주문. 보낸 차례다. 끝낸 것도 든다."""

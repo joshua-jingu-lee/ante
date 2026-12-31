@@ -521,7 +521,7 @@ class BotEffects:
 
     async def _refund(self) -> None:
         """제출 중이거나 열린 주문이 없으면 예산을 환수한다(없으면 모든 Treasury)."""
-        await self._refuse_open_orders()
+        unseen = await self._refuse_open_orders()
         manager = self._ports.treasury
         if manager is None:
             return
@@ -539,12 +539,13 @@ class BotEffects:
                 if released > 0:
                     break
         if self._ports.tracker is not None:
-            await self._ports.tracker.close_held(self._bot.config.account_id, bot_id)
+            account_id = self._bot.config.account_id
+            await self._ports.tracker.close_held(account_id, bot_id, unseen)
         if released > 0:
             logger.info("봇 삭제 시 예산 환수: %s -- %s", bot_id, f"{released:,.0f}")
 
-    async def _refuse_open_orders(self) -> None:
-        """제출 중인 주문, 추적기의 열린 주문의 차례로 읽어 남았으면 예외를 낸다."""
+    async def _refuse_open_orders(self) -> list[str]:
+        """제출 중이거나 열린 주문이 남았으면 예외다. 행을 못 본 되살린 주문을 준다."""
         tracker, bot_id = self._ports.tracker, self._bot.bot_id
         reader = self._ports.pending_submits
         if reader is not None and (pending := reader()):
@@ -553,15 +554,18 @@ class BotEffects:
                 f"제출 중인 주문이 있어 예산을 환수하지 않는다: {bot_id} — {ids}"
             )
         if tracker is None:
-            return
+            return []
         records = await tracker.get_open_orders(self._bot.config.account_id)
         own = [r for r in records if r.bot_id == bot_id]
+        unseen = [i for r in own if tracker.submissions.unseen(i := r.order_id)]
+        own = [r for r in own if r.order_id not in unseen]
         closable = tracker.closable(own)
         left = [r.order_id for r in own if r.order_id not in closable]
         if left:
             raise RuntimeError(
                 f"열린 주문이 남아 예산을 환수하지 않는다: {bot_id} — {', '.join(left)}"
             )
+        return unseen
 
     async def _save_deleted(self) -> None:
         """삭제를 저장하고 관리자의 목록에서 뺀다."""
@@ -592,6 +596,11 @@ class BotEffects:
             mark = self._orders_now()
             self._mark = replace(mark, at=stamp(at, mark.last, mark.sent))
         return self._mark.at
+
+    def unmarked(self, order_id: str) -> bool:
+        """이 실행의 정지의 표지가 섰는데 그 주문의 ID가 없는지."""
+        mark, stopped = self._mark, self._state().run == self._marked_run
+        return stopped and bool(mark.last or mark.sent) and order_id not in mark.sent
 
     def _orders_now(self) -> StopMark:
         """지금 열렸거나 보냈거나 접수 여부를 모르는 주문의 표지. 못 읽으면 비었다."""

@@ -244,7 +244,7 @@ def wirings(sources: dict[str, str]) -> list[tuple[str, str, str]]:
 
 EXPECTED_REFUND = [("src/ante/bot/executor.py", "BotEffects._refund")] * 2
 EXPECTED_READS = [
-    "await self._refuse_open_orders()",
+    "unseen = await self._refuse_open_orders()",
     "reader",
     "get_open_orders",
     "기다림 ['get_open_orders']",

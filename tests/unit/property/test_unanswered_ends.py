@@ -26,10 +26,10 @@ from tests.unit.property.test_submission_match import asked, differs, rows_, sen
 
 
 class _Db:
-    """행을 주고 쓰기를 받아 적는 DB."""
+    """행을 주고 쓰기를 받아 적는 DB. 추적 기록이 함께 있는 행은 없다."""
 
     def __init__(self, rows: list[dict[str, Any]]) -> None:
-        self.rows, self.writes = rows, 0
+        self.rows, self.writes = [{**row, "done": None} for row in rows], 0
 
     async def execute_script(self, _: str) -> None: ...
 
@@ -53,6 +53,9 @@ class _Tracker:
 
     async def is_refunded(self, _: str) -> bool:
         return False
+
+    def held_fills(self, _: str) -> list[Any]:
+        return []
 
     async def numbers_on(self, *_: str) -> dict[str, str]:
         return dict.fromkeys(self.known, "")

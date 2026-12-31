@@ -12,6 +12,7 @@ import asyncio
 import dataclasses
 import logging
 from collections.abc import Coroutine
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -73,6 +74,7 @@ class FakeTracker:
 
     def __init__(self) -> None:
         self.rows: dict[str, Order] = {}
+        self.submissions = SimpleNamespace(unseen=lambda _: False)
 
     async def get(self, order_id: str) -> Order | None:
         row = self.rows.get(order_id)
@@ -84,7 +86,7 @@ class FakeTracker:
     def closable(self, records: list[Any]) -> set[str]:
         return set()
 
-    async def close_held(self, account_id: str, bot_id: str) -> None:
+    async def close_held(self, account_id: str, bot_id: str, unseen: Any) -> None:
         """보류된 주문이 없다."""
 
     def add(self, status: str, bot_id: str) -> None:
