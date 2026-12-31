@@ -39,7 +39,7 @@ RuleEngine은 룰을 로드하고 평가하는 메인 엔진입니다.
 - **평가 흐름**: RuleContext 생성 → 계좌 룰 평가 → 전략별 룰 평가 → 결과 통합 → 이벤트 발행
 - **결과 발행**: PASS/WARN → `OrderValidatedEvent` 발행 (WARN 시 `NotificationEvent` 추가), BLOCK/REJECT → `OrderRejectedEvent` 발행 + 조치 실행
 - **조치 실행**: `NOTIFY` → NotificationEvent, `STOP_BOT` → BotStopEvent, `HALT_ACCOUNT` → `AccountService.suspend(account_id)` 호출
-- **에러 처리**: 판정의 길(입력의 수집과 룰 평가)의 예외는 새 주문과 정정 모두 거부로 끝난다(fail-closed). 새 주문은 `OrderRejectedEvent`(사유 `OrderRequest preflight error (see logs)`), 정정은 `OrderModifyRejectedEvent`(사유 `Rule evaluation error`) + `_consumed`다. 룰의 결과가 `RuleResult`의 값이 아니면 이 예외로 다룬다(#3911). 정정의 주문 기록 조회의 실패도 이 거부다. 계좌 상태의 확인을 지난 뒤 계좌를 다시 읽지 못해도 이 거부다(거래 시간과 하루를 기본값으로 채우지 않는다). 계좌가 정지됐거나 그 상태를 읽지 못할 때 이 조회도 실패하면 정정은 이 거부 하나로 끝나고, 계좌 상태의 사유와 운영자 알림은 나가지 않는다(한계). 실패를 다른 사유로 거부하거나 값으로 채우게 따로 정한 조회(아래의 절들과 `RuleContext`의 필드 설명)는 그 정함을 따른다. 태스크의 취소는 거부가 아니라 중단이다 — 판정 중에 취소된 주문과 정정은 다음 단계로 가지 않는다
+- **에러 처리**: 판정의 길(입력의 수집과 룰 평가)의 예외는 새 주문과 정정 모두 거부로 끝난다(fail-closed). 새 주문은 `OrderRejectedEvent`(사유 `OrderRequest preflight error (see logs)`. 매도이면 아래 「거부의 알림」이 알리고 매수에는 알림이 없다), 정정은 `OrderModifyRejectedEvent`(사유 `Rule evaluation error`) + `_consumed`다. 룰의 결과가 `RuleResult`의 값이 아니면 이 예외로 다룬다(#3911). 정정의 주문 기록 조회의 실패도 이 거부다. 계좌 상태의 확인을 지난 뒤 계좌를 다시 읽지 못해도 이 거부다(거래 시간과 하루를 기본값으로 채우지 않는다). 계좌가 정지됐거나 그 상태를 읽지 못할 때 이 조회도 실패하면 정정은 이 거부 하나로 끝나고, 계좌 상태의 사유와 운영자 알림은 나가지 않는다(한계). 실패를 다른 사유로 거부하거나 값으로 채우게 따로 정한 조회(아래의 절들과 `RuleContext`의 필드 설명)는 그 정함을 따른다. 태스크의 취소는 거부가 아니라 중단이다 — 판정 중에 취소된 주문과 정정은 다음 단계로 가지 않는다
 
 ### Account readiness gate (계층 1, #2396)
 
@@ -86,7 +86,7 @@ Reject payload 정규화 (`_build_safe_rejected_event`):
 
 계좌가 받는 유형은 [broker-adapter/04 「받는 주문 유형」](../broker-adapter/04-broker-adapter-interface.md#받는-주문-유형)이 정본이다. 거부의 사유는 `Order type not accepted by this account: 'stop' (accepted: limit, market)`의 꼴로 받는 유형을 적는다. 유형이 문자열이 아니면 사유는 `Invalid order type`으로 시작한다. 둘 다 거래 행과 전략의 `rejected`가 거부마다 남고, 거부 뒤에 알림 「받지 않는 주문 유형 — 주문을 내지 않음」을 발행한다(매도는 error, 매수는 warning).
 
-계좌가 받는 `stop_limit`이 `price`나 `stop_price`의 값으로 거부되면(위 검증 항목) 알림 「스톱지정가의 가격이 틀려 주문을 내지 않음 — 직접 확인 필요」를 거부 뒤에 발행한다(수준은 위와 같다). 다른 유형의 가격의 거부에는 알림이 없다. 아래는 두 알림에 모두 적용된다.
+계좌가 받는 `stop_limit`이 `price`나 `stop_price`의 값으로 거부되면(위 검증 항목) 알림 「스톱지정가의 가격이 틀려 주문을 내지 않음 — 직접 확인 필요」를 거부 뒤에 발행한다(수준은 위와 같다). 다른 유형의 가격의 거부는 매도이면 아래 「거부의 알림」이 알리고, 매수에는 알림이 없다. 아래는 두 알림에 모두 적용된다.
 
 - 같은 봇, 전략, 종목, 방향, 유형의 알림은 거부의 사유가 달라도 마지막 발행에서 6시간이 지나야 다시 발행한다. 서버를 다시 띄우면 그 안에도 다시 발행한다.
 - 알림을 만들거나 발행하는 호출이 실패하면 거부는 그대로 하나이고, 다음 거부에서 다시 발행한다.
@@ -96,6 +96,8 @@ Reject payload 정규화 (`_build_safe_rejected_event`):
 
 새 주문을 거부하는 까닭과, 까닭마다 매수와 매도의 거부를 사람에게 알리는 방식은 `src/ante/rule/refusals.py`의 `Refusal`과 `REFUSAL_NOTICES`가 정본이다. 방식의 뜻은 같은 파일의 `Notice`가 적는다. 까닭은 거부를 만드는 자리가 적고, 내장 룰은 `RuleEvaluation.refusal`에 적는다.
 
+- 보유를 줄이려던 주문이 거부되면 까닭이 무엇이든 알린다. 까닭에 따로 정한 알림이 없으면 「매도가 거부됨 — 직접 확인 필요」(error, `trade`)를 발행한다. 방향이 매수도 매도도 아닌 거부는 매도로 세지 않는다. 종목, 가격, 수량, 거래 시간, 판정의 오류로 거부된 매수에는 알림이 없다(스톱지정가의 가격은 위의 알림이 난다).
+- 이 알림은 같은 까닭, 봇, 전략, 종목, 방향, 유형마다 마지막 발행에서 6시간이 지나야 다시 발행한다. 까닭이 다르면 따로 발행하므로 앞서 난 다른 까닭의 알림이 가리지 않는다. 서버를 다시 띄우면 그 안에도 다시 발행한다. 「받지 않는 주문 유형」의 알려진 한계는 이 알림에도 그대로다.
 - 알림은 거부를 낸 뒤에 만든다. 알림을 만들다 예외가 나면 거부는 그대로 하나이고 오류 로그가 남는다.
 - 룰의 조치(`RuleAction`)의 실패는 이렇게 가두지 않는다. 판정의 오류로 드러난다.
 - 이 표는 엔진이 새 주문을 거부하는 것만 담는다. 정정의 거부, 자금과 게이트웨이와 증권사의 거부는 담지 않는다.

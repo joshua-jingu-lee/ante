@@ -839,8 +839,13 @@ async def test_a_stop_limit_with_a_wrong_price_is_told(
 async def test_the_other_wrong_values_stay_untold(
     real: Chain, kind: str, over: dict[str, Any]
 ) -> None:
-    await real.ask(kind, **over)
+    """받지 않는 유형이나 스톱지정가의 가격의 알림이 아니다. 매도만 따로 알린다."""
+    await real.ask(kind, "buy", **over)
     assert real.counts() == {"거부": 1}
+    await real.ask(kind, "sell", **over)
+    assert real.counts() == {"거부": 2, "알림": 1}
+    [note] = real.seen[NotificationEvent]
+    assert note.title == "매도가 거부됨 — 직접 확인 필요"
 
 
 async def test_a_wrong_price_is_told_again_after_the_interval_and_not_lost(

@@ -81,6 +81,7 @@ _FILLS = "rule-engine/07의 「빠진 체결이 있는 동안의 매수」(#4000
 _EXPOSURE = "동기화의 알림이 까닭을 말한다(#3955)"
 _ACTIONS = "rule-engine/06의 「조치의 범위」"
 _KEPT = "전부터 알리지 않는다"
+_SELL = "매수는 전부터 알리지 않고, 매도가 거부되면 보유가 남을 수 있다(#3904)"
 
 REFUSAL_NOTICES: dict[Refusal, RefusalNotice] = {
     Refusal.ACCOUNT_SUSPENDED: RefusalNotice(_EACH, _EACH, _GATE),
@@ -90,26 +91,41 @@ REFUSAL_NOTICES: dict[Refusal, RefusalNotice] = {
     Refusal.RULES_UNAVAILABLE: RefusalNotice(_EACH, _EACH, _RULE_LOAD),
     Refusal.SIDE: RefusalNotice(_SILENT, _SILENT, _NO_SIDE),
     Refusal.ORDER_TYPE: RefusalNotice(_PACED, _PACED, _ORDER_TYPE),
-    Refusal.SYMBOL: RefusalNotice(_SILENT, _SILENT, _KEPT),
+    Refusal.SYMBOL: RefusalNotice(_SILENT, _PACED, _SELL),
     Refusal.STOP_LIMIT_PRICE: RefusalNotice(_PACED, _PACED, _ORDER_TYPE),
-    Refusal.PRICE: RefusalNotice(_SILENT, _SILENT, _KEPT),
-    Refusal.QUANTITY: RefusalNotice(_SILENT, _SILENT, _KEPT),
+    Refusal.PRICE: RefusalNotice(_SILENT, _PACED, _SELL),
+    Refusal.QUANTITY: RefusalNotice(_SILENT, _PACED, _SELL),
     Refusal.UNRECOVERED_BUY: RefusalNotice(_SILENT, _ABSENT, _KEPT),
     Refusal.TREASURY_UNAVAILABLE: RefusalNotice(_EACH, _ABSENT, _INPUTS),
     Refusal.POSITIONS_UNAVAILABLE: RefusalNotice(_EACH, _ABSENT, _INPUTS),
     Refusal.MARKET_QUOTE: RefusalNotice(_SILENT, _ABSENT, _QUOTE),
     Refusal.HOLDING_QUOTE: RefusalNotice(_SILENT, _ABSENT, _HOLDING),
     Refusal.FILLS_UNSETTLED: RefusalNotice(_PACED, _ABSENT, _FILLS),
-    Refusal.PREFLIGHT_ERROR: RefusalNotice(_SILENT, _SILENT, _KEPT),
+    Refusal.PREFLIGHT_ERROR: RefusalNotice(_SILENT, _PACED, _SELL),
     Refusal.DAILY_LOSS: RefusalNotice(_ACTION, _ABSENT, _ACTIONS),
     Refusal.TOTAL_EXPOSURE: RefusalNotice(_ACTION, _ABSENT, _ACTIONS),
     Refusal.EXPOSURE_UNAVAILABLE: RefusalNotice(_SILENT, _ABSENT, _EXPOSURE),
-    Refusal.TRADING_HOURS_CLOSED: RefusalNotice(_SILENT, _SILENT, _ACTIONS),
-    Refusal.TRADING_HOURS_TIMEZONE: RefusalNotice(_SILENT, _SILENT, _ACTIONS),
+    Refusal.TRADING_HOURS_CLOSED: RefusalNotice(_SILENT, _PACED, _SELL),
+    Refusal.TRADING_HOURS_TIMEZONE: RefusalNotice(_SILENT, _PACED, _SELL),
     Refusal.POSITION_SIZE: RefusalNotice(_ACTION, _ABSENT, _ACTIONS),
     Refusal.UNREALIZED_LOSS: RefusalNotice(_ACTION, _ABSENT, _ACTIONS),
     Refusal.TRADE_FREQUENCY: RefusalNotice(_SILENT, _ABSENT, _ACTIONS),
     Refusal.TRADE_COUNT_UNAVAILABLE: RefusalNotice(_SILENT, _ABSENT, _KEPT),
+}
+
+SELL_HINTS: dict[Refusal, str] = {
+    Refusal.SYMBOL: "전략이 낸 종목의 값이 틀렸습니다. 전략을 확인하세요.",
+    Refusal.PRICE: "전략이 낸 가격의 값이 틀렸습니다. 전략을 확인하세요.",
+    Refusal.QUANTITY: "전략이 낸 수량의 값이 틀렸습니다. 전략을 확인하세요.",
+    Refusal.TRADING_HOURS_CLOSED: "계좌의 거래 시간 밖에 낸 매도입니다.",
+    Refusal.TRADING_HOURS_TIMEZONE: (
+        "계좌의 시간대를 읽지 못했습니다. 서버를 멈춘 뒤 "
+        "`ante account repair-timezone`으로 고치세요."
+    ),
+    Refusal.PREFLIGHT_ERROR: (
+        "서버가 이 주문을 판정하지 못했습니다. 서버 로그의 오류와 "
+        "`ante trade list --bot <봇 ID>`의 상태를 확인하세요."
+    ),
 }
 
 

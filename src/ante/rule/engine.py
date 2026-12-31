@@ -57,7 +57,7 @@ from ante.rule.global_rules import (
     TotalExposureLimitRule,
     TradingHoursRule,
 )
-from ante.rule.refusals import Notice, Refusal, refusal_notice
+from ante.rule.refusals import SELL_HINTS, Notice, Refusal, refusal_notice
 from ante.rule.strategy_rules import (
     PositionSizeRule,
     TradeFrequencyRule,
@@ -229,6 +229,26 @@ def _stop_limit_price_notification(
             f"{'매도' if selling else '매수'} {_code_span(event.symbol)}\n"
             "지정가(`price`)와 조건 가격(`stop_price`)이 모두 있어야 합니다.\n"
             f"사유: {_code_span(reason)}\n" + _refusal_notice_pace()
+        ),
+        category="trade",
+    )
+
+
+def _sell_refusal_notification(
+    account_id: str, event: OrderRequestEvent, refusal: Refusal, reason: str
+) -> NotificationEvent:
+    """따로 정한 알림이 없는 까닭으로 매도를 거부한 알림."""
+    return NotificationEvent(
+        level="error",
+        title="매도가 거부됨 — 직접 확인 필요",
+        message=(
+            f"계좌 {_code_span(account_id)} · 봇 {_code_span(event.bot_id)}\n"
+            f"매도 {_code_span(event.symbol)} · 유형 {_code_span(event.order_type)}\n"
+            "규칙 엔진이 이 매도를 거부했습니다. 보유가 있으면 전략이 다시 내지 않는 "
+            "한 그대로 남습니다.\n"
+            f"사유: {_code_span(reason)}\n{SELL_HINTS[refusal]}\n"
+            f"같은 까닭으로 거부된 같은 주문은 {NOTICE_INTERVAL_HOURS}시간 동안 다시 "
+            "알리지 않습니다."
         ),
         category="trade",
     )
@@ -1114,34 +1134,44 @@ class RuleEngine:
         build: Callable[[], NotificationEvent] | None = None,
         key: tuple[str, ...] = (),
     ) -> None:
-        """새 주문의 거부를 낸 뒤 알린다. 까닭의 두 칸이 조용하면 ``build``가 없다."""
+        """새 주문의 거부를 낸 뒤 알린다. ``build``가 없으면 매도만 알리는 까닭이다."""
         await self._eventbus.publish(
             _build_safe_rejected_event(
                 account_id=self._account_id, event=event, reason=reason
             )
         )
-        if refusal is not None and build is not None:
-            await self._tell_refusal(event, refusal, build, key)
+        if refusal is not None:
+            await self._tell_refusal(event, refusal, reason, build, key)
 
     async def _tell_refusal(
         self,
         event: OrderRequestEvent,
         refusal: Refusal,
-        build: Callable[[], NotificationEvent],
+        reason: str,
+        build: Callable[[], NotificationEvent] | None,
         key: tuple[str, ...],
     ) -> None:
-        """표의 칸대로 알린다. 간격은 주문마다이고, 실패하면 다음 거부에서 알린다."""
-        key = key or tuple(
-            _safe_str(part)
-            for part in (
-                event.bot_id,
-                event.strategy_id,
-                event.symbol,
-                event.side,
-                event.order_type,
-            )
-        )
+        """표의 칸대로 알린다. ``build``가 없는 까닭의 간격은 까닭마다이기도 하다."""
         try:
+            key = key or tuple(
+                _safe_str(part)
+                for part in (
+                    event.bot_id,
+                    event.strategy_id,
+                    event.symbol,
+                    event.side,
+                    event.order_type,
+                )
+            )
+            if build is None:
+                key = (refusal, *key)
+                build = functools.partial(
+                    _sell_refusal_notification,
+                    self._account_id,
+                    event,
+                    refusal,
+                    reason,
+                )
             notice = refusal_notice(refusal, event.side)
             if notice is Notice.EACH:
                 await self._eventbus.publish(build())

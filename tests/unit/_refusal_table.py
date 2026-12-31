@@ -8,9 +8,8 @@
 - ``둘``: 잇따른 두 흠이 겹친 주문. 무엇이 이기는지를 적는다.
 - ``섞음``: 정해진 씨앗으로 고른 흠 여럿의 주문.
 
-고치기 전의 소스에서도 돌아서 새 이름을 쓰지 않는다. ``fixtures/refusal_notices_table.
-json`` 을 다시 뜨려면 고치기 전의 커밋을 빈 폴더에 풀고 이 파일과 이 파일이 읽는
-``tests/unit`` 의 틀을 덮은 뒤 그 폴더에서 ``PYTHONPATH=src:. python -m
+거부를 한 자리로 모으기 전의 소스에서도 돈다. ``fixtures/refusal_notices_table.
+json`` 을 다시 뜨려면 저장소의 폴더에서 ``PYTHONPATH=src:. python -m
 tests.unit._refusal_table <낼 파일> [섞음의 수]`` 를 돌린다.
 """
 

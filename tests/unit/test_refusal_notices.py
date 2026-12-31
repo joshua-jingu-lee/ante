@@ -4,8 +4,9 @@
 ``fixtures/refusal_notices_table.json`` 의 글과 견준다. 칸을 만드는 틀은
 ``_refusal_table`` 이다. 까닭마다의 알림의 유무는 ``ante.rule.refusals`` 의 표와 견준다.
 
-고치기 전과 다른 것은 하나다. 거부마다 알리는 까닭의 알림을 만들다 예외가 나면 거부
-하나와 오류 로그로 끝난다. 그 칸은 자료에 없고 끝의 테스트가 본다.
+자료는 거부를 한 자리로 모으기 전의 소스로 떴고, 매도의 여섯 까닭의 알림의 줄만 그 뒤에
+더했다. 자료에 없는 바뀜은 하나다. 거부마다 알리는 까닭의 알림을 만들다 예외가 나면 거부
+하나와 오류 로그로 끝난다. 그 칸은 끝의 테스트가 본다.
 """
 
 from __future__ import annotations
@@ -204,7 +205,7 @@ def test_a_cause_without_a_row_is_not_silent(monkeypatch: pytest.MonkeyPatch) ->
         refusal_notice(R.SIDE, "buy")
 
 
-@pytest.mark.parametrize("cause", [R.SIDE, R.RULES_UNAVAILABLE, R.ORDER_TYPE])
+@pytest.mark.parametrize("cause", [R.SIDE, R.SYMBOL, R.RULES_UNAVAILABLE, R.ORDER_TYPE])
 def test_a_refusal_waits_for_nothing_but_the_bus(cause: Refusal) -> None:
     """거부와 그 알림은 버스의 구독자 말고는 기다리지 않는다. 거부가 먼저다."""
     bus, out = EventBus(), []
@@ -213,10 +214,10 @@ def test_a_refusal_waits_for_nothing_but_the_bus(cause: Refusal) -> None:
     event: Any = SimpleNamespace(
         bot_id="b", strategy_id="s", symbol="005930", side="sell", order_type="limit"
     )
-    build = None if cause is R.SIDE else NotificationEvent
+    build = None if cause in (R.SIDE, R.SYMBOL) else NotificationEvent
     with pytest.raises(StopIteration):
         engine._refuse(event, cause, "사유", build).send(None)
-    told = [] if build is None else [NotificationEvent]
+    told = [] if cause is R.SIDE else [NotificationEvent]
     assert [type(one) for one in out] == [OrderRejectedEvent, *told]
 
 

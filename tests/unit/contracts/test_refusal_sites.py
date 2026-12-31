@@ -3,7 +3,8 @@
 - 까닭의 값과 표의 행이 같다.
 - 규칙 모듈의 거부는 모두 까닭을 적고, 까닭을 적는 자리와 그 수가 목록과 같다.
 - 거부의 이벤트를 만드는 자리는 하나이고 그것을 부르는 자리는 ``_refuse`` 하나다.
-- 알림을 만드는 함수는 표의 칸이 알리라고 적은 까닭에만 넘긴다.
+- 알림을 만드는 함수는 매수도 알리는 까닭에만 넘긴다. 매도만 알리는 까닭은 글 하나를
+  함께 쓰고 까닭마다의 줄이 있다.
 - 표의 「조치」의 칸과 룰이 내는 ``NOTIFY`` 가 같다.
 
 거부를 낸 갈래가 바로 돌아가는지는 ``test_rule_verdict_handlers`` 가 본다. 뒤쪽 대조군은
@@ -43,7 +44,7 @@ GLOBAL = "rule/global_rules.py"
 STRATEGY = "rule/strategy_rules.py"
 HANDLER = "RuleEngine._on_order_request"
 TOLD = {"EACH", "PACED"}
-"엔진이 알림을 만드는 방식."
+"엔진이 알림을 내는 방식."
 
 SITES = {
     (ENGINE, "RuleEngine._query_treasury_data", "TREASURY_UNAVAILABLE"): 4,
@@ -170,15 +171,26 @@ def misbuilt(sources: _Source) -> list[str]:
     for _, _, node in _calls(sources, "_refuse"):
         cause = node.args[1]
         causes = _causes(cause) or named[ast.unparse(cause)]
-        cells = {
-            cell.name
-            for refusal, row in rows.items()
-            if refusal.name in causes
-            for cell in (row.buy, row.sell)
-        }
-        if bool(cells & TOLD) != (len(node.args) > 3):
+        cells = {row.buy.name for one, row in rows.items() if one.name in causes}
+        given = [*node.args[3:4], *(k.value for k in node.keywords if k.arg == "build")]
+        built = bool(given) and ast.unparse(given[0]) != "None"
+        if bool(cells & TOLD) != built:
             found.append(ast.unparse(cause))
     return found
+
+
+def unhinted(sources: _Source) -> set[str]:
+    """매도만 알리는 까닭과 까닭마다의 줄 가운데 짝이 없는 것."""
+    module: Any = _table(sources)
+    rows = module.REFUSAL_NOTICES.items()
+    told = {c for c, row in rows if row.sell.name in TOLD and row.buy.name not in TOLD}
+    return {cause.name for cause in told ^ module.SELL_HINTS.keys()}
+
+
+def quiet_sells(sources: _Source) -> set[str]:
+    """매도의 거부를 알리지 않는 까닭."""
+    rows: Any = _table(sources).REFUSAL_NOTICES
+    return {cause.name for cause, row in rows.items() if row.sell.name == "SILENT"}
 
 
 def unpaired_actions(sources: _Source) -> set[str]:
@@ -221,6 +233,15 @@ def test_a_new_order_is_refused_in_one_place() -> None:
 
 def test_a_notice_is_built_only_for_a_cause_the_table_tells() -> None:
     assert misbuilt(_sources()) == []
+
+
+def test_every_cause_told_only_for_a_sell_has_its_line() -> None:
+    assert unhinted(_sources()) == set()
+
+
+def test_only_an_unreadable_side_is_a_quiet_sell() -> None:
+    """매도의 거부는 까닭이 무엇이든 알린다."""
+    assert quiet_sells(_sources()) == {"SIDE"}
 
 
 def test_the_action_cells_are_the_refusals_that_notify() -> None:
@@ -272,16 +293,25 @@ def test_control_a_neighbouring_cause_is_found() -> None:
 
 @pytest.mark.parametrize(
     ("cause", "old", "new"),
-    [("SYMBOL", "_SILENT", "_EACH"), ("RULES_UNAVAILABLE", "_EACH", "_SILENT")],
+    [
+        ("SYMBOL", "_SILENT, _PACED", "_PACED, _PACED"),
+        ("RULES_UNAVAILABLE", "_EACH, _EACH", "_SILENT, _EACH"),
+    ],
 )
 def test_control_a_cell_without_its_notice_is_found(
     cause: str, old: str, new: str
 ) -> None:
-    line = f"    Refusal.{cause}: RefusalNotice({old}, {old}, "
-    changed = _changed(
-        TABLE, line, f"    Refusal.{cause}: RefusalNotice({new}, {new}, "
-    )
+    line = f"    Refusal.{cause}: RefusalNotice({old}, "
+    changed = _changed(TABLE, line, f"    Refusal.{cause}: RefusalNotice({new}, ")
     assert misbuilt(changed) == [f"Refusal.{cause}"]
+
+
+def test_control_a_quiet_sell_is_found() -> None:
+    line = "    Refusal.QUANTITY: RefusalNotice(_SILENT, _PACED, "
+    new = "    Refusal.QUANTITY: RefusalNotice(_SILENT, _SILENT, "
+    changed = _changed(TABLE, line, new)
+    assert quiet_sells(changed) == {"SIDE", "QUANTITY"}
+    assert unhinted(changed) == {"QUANTITY"}
 
 
 def test_control_an_action_without_its_cell_is_found() -> None:
